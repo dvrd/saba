@@ -11,9 +11,9 @@
     {
       "name": "aws",
       "source": "https://github.com/dvrd/aws.git",
-      "tag": "v0.4.0",
-      "commit": "6c5710cc509f1dfb4496f5d75f76db8f552d12ca",
-      "hash": "af93dd78604b4e59e0db654664311fb371938831d8e028ac2be481f95108fbaa"
+      "tag": "v0.5.0",
+      "commit": "6d97e01faef91dacf042bb51bd1b455c47994b90",
+      "hash": "dd1c5316dc44cd8a64841f6c19e93a15b71dde53f91135fb24dc212599134e6f"
     },
     {
       "name": "kakunou",

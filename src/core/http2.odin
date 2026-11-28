@@ -24,15 +24,29 @@ H2_BODY_BUFFER :: 64 * 1024
 H2_BODY_CHUNKS :: 8
 H2_EVENTS :: 16
 H2_CONTROL_FRAMES :: 8
-// The engine queues a DATA frame as two parts: its 9-byte header, and its
-// payload, sent from the body chunk itself. One write carries one part, so a
-// queue of H2_CONTROL_FRAMES frames is at most this many writes.
+// What a feed or a lifecycle step may do when it has nothing to parse: one
+// walk over the streams of a connection.
+H2_IDLE_WORK :: 64
+// Writes a turn may complete in a row. A TLS write completes a turn after it
+// starts, so the bound is only met by a transport that takes writes at once.
 H2_WRITES :: 2 * H2_CONTROL_FRAMES
 // Bodies reach the engine in chunks of one full DATA frame. The engine cuts
 // a frame to the chunk, the peer's SETTINGS_MAX_FRAME_SIZE (never below
 // H2_FRAME_BYTES) and the flow-control windows, so a chunk leaves no short
 // frame behind it.
 H2_SEND_CHUNK_BYTES :: H2_FRAME_BYTES
+// A write completes a turn after it starts, so the number of writes, not
+// their size, bounds how fast output leaves. One write therefore carries as
+// much of the queued output as fits: the frames are packed into a staging
+// buffer, as large as the chunks HTTP/1.1 writes.
+H2_STAGING_BYTES :: RESPONSE_WRITE_CHUNK_BYTES
+// Output that fits here is packed inside the session. A connection holds the
+// larger buffer only while it has streams.
+H2_STAGING_SMALL :: 1024
+// How many frames of one stream may wait for the wire before the stream
+// stops queueing more: enough to fill a write. A stream queues ahead of its
+// first frame only while the engine's send pool has room for every stream.
+H2_LOOKAHEAD_FRAMES :: H2_STAGING_BYTES / H2_FRAME_BYTES
 H2_INGRESS :: 16 * 1024
 // Response field tables cover the request-side header count limit plus the
 // generated :status and content-length. Larger responses become a 500.
@@ -83,14 +97,24 @@ HTTP2_Session :: struct {
 	// Turns in a row that ended with nothing to do: paces the heartbeat of
 	// h2_arm_timers.
 	stalls:                                    uint,
-	// Turns the connection's task has run. A waiting connection takes few.
-	turns:                                     u64,
+	// Turns the connection's task has run, and the passes over its work they
+	// made. A waiting connection takes few turns, a busy one few passes for
+	// each thing it does.
+	turns, passes:                             u64,
 	// Set during a pass by a stream producer that yielded: it armed no timer
 	// and asks for another turn.
 	yielded:                                   bool,
 	// The final GOAWAY is written and the connection waits for the peer to
 	// close (H2_LINGER).
 	lingering:                                 bool,
+	// The engine's output lent to the write in flight, and how many writes
+	// the connection has started.
+	output_token:                              h2.Output_Token,
+	output_lent:                               bool,
+	writes:                                    u64,
+	// Where the parts of one write are packed (H2_STAGING_BYTES).
+	staging:                                   []u8,
+	staging_small:                             [H2_STAGING_SMALL]u8,
 	ingress:                                   [H2_INGRESS]u8,
 	ingress_len:                               int,
 	upgrades:                                  []^H2_Upgrade,
@@ -230,6 +254,7 @@ h2_begin :: proc(task: ^Connection_Task) -> bool {
 
 h2_session_free :: proc(session: ^HTTP2_Session) {
 	allocator := session.allocator
+	delete(session.staging, allocator)
 	delete(session.requests, allocator)
 	delete(session.reap, allocator)
 	delete(session.upgrades, allocator)
@@ -257,8 +282,9 @@ h2_destroy :: proc(task: ^Connection_Task) {
 	task.http2 = nil
 
 	if session.engine_ready {
-		if view, borrowed := h2.connection_output_front(&session.engine); borrowed {
-			_ = h2.connection_output_advance(&session.engine, view.token, 0)
+		if session.output_lent {
+			session.output_lent = false
+			_ = h2.connection_output_advance(&session.engine, session.output_token, 0)
 		}
 
 		for _ in 0 ..< H2_EVENTS {
@@ -308,7 +334,7 @@ h2_remember :: proc(session: ^HTTP2_Session, handle: h2.Stream_Handle) {
 // HEADERS frame. The grace barrier can outlive the lease; spare slots cover that.
 h2_settle :: proc(task: ^Connection_Task) {
 	session := task.http2
-	if session == nil || !session.engine_ready || session.failed {
+	if session == nil || !session.engine_ready || session.failed || session.reap_count == 0 {
 		return
 	}
 
@@ -641,7 +667,14 @@ h2_feed :: proc(task: ^Connection_Task) -> bool {
 	progress := false
 	source := session.ingress[:session.ingress_len] if !session.failed else nil
 	h2_refill(session)
-	fed := h2.connection_feed(&session.engine, source, u32(session.limits.work_per_feed))
+	// The budget counts octets parsed, and also streams visited: with nothing
+	// to parse, a feed spends all of it walking the streams over and over.
+	work := u32(session.limits.work_per_feed) if len(source) > 0 else H2_IDLE_WORK
+	fed := h2.connection_feed(&session.engine, source, work)
+	// Only input the engine took is progress. Its own work counts every
+	// stream it visits, with or without anything to do for it: taken for
+	// progress, that kept a busy connection running pass after pass while it
+	// waited for a write, at eight times the cost of the requests it served.
 
 	if fed.consumed > 0 {
 		remain := session.ingress_len - fed.consumed
@@ -667,10 +700,6 @@ h2_feed :: proc(task: ^Connection_Task) -> bool {
 		}
 	}
 
-	if fed.work_used > 0 {
-		progress = true
-	}
-
 	return progress
 }
 
@@ -685,7 +714,7 @@ h2_output_pending :: proc(session: ^HTTP2_Session) -> bool {
 // is waiting for the transport.
 h2_write :: proc(task: ^Connection_Task) -> (progress: bool, waiting: bool) {
 	for _ in 0 ..< H2_WRITES {
-		moved, blocked := h2_write_frame(task)
+		moved, blocked := h2_write_once(task)
 		progress ||= moved
 
 		if blocked {
@@ -700,7 +729,9 @@ h2_write :: proc(task: ^Connection_Task) -> (progress: bool, waiting: bool) {
 	return progress, false
 }
 
-h2_write_frame :: proc(task: ^Connection_Task) -> (bool, bool) {
+// One write of queued output: every frame the engine lends, up to what the
+// staging buffer holds, goes out together.
+h2_write_once :: proc(task: ^Connection_Task) -> (bool, bool) {
 	session := task.http2
 	state := task.tls_state
 	if state == nil {
@@ -715,63 +746,130 @@ h2_write_frame :: proc(task: ^Connection_Task) -> (bool, bool) {
 		max(0, time.tick_diff(time.tick_now(), h2_write_deadline(task))),
 	)
 
-	if state.write_started {
-		n, error := transport_write(task, nil, task.deadline)
-		if error.kind == .Pending {
-			return false, true
+	if !state.write_started {
+		if !h2_output_pending(session) {
+			return false, false
 		}
-		view, borrowed := h2.connection_output_front(&session.engine)
-
-		if borrowed {
-			if error.kind == .None && n > 0 {
-				if h2.connection_output_advance(&session.engine, view.token, n).kind != .None {
-					session.failed = true
-				} else if task.observed {
-					task.event.bytes_sent += u64(n)
-				}
-			} else {
-				_ = h2.connection_output_advance(&session.engine, view.token, 0)
-				session.peer_gone = true
-			}
+		parts: [h2.OUTPUT_GATHER_PARTS][]u8
+		token, count := h2.connection_output_gather(&session.engine, parts[:])
+		if count == 0 {
+			return false, false
 		}
+		session.output_token, session.output_lent = token, true
+		sync.atomic_add(&session.writes, 1)
+		n, error := transport_write(task, h2_pack_output(session, parts[:count]), task.deadline)
 
-		return n > 0, false
+		return h2_written(task, n, error)
 	}
 
-	if !h2_output_pending(session) {
-		return false, false
+	n, error := transport_write(task, nil, task.deadline)
+
+	return h2_written(task, n, error)
+}
+
+// Takes the result of the write in flight, if it has one yet. A pass does
+// this before its streams queue more: only then does the engine's queue show
+// what still waits for the wire, and the next write starts with a full load.
+h2_write_settle :: proc(task: ^Connection_Task) -> bool {
+	state := task.tls_state
+	if state == nil || !state.write_started {
+		return false
 	}
-	view, borrowed := h2.connection_output_front(&session.engine)
-	if !borrowed {
-		return false, false
-	}
-	n, error := transport_write(task, view.bytes, task.deadline)
+	task.deadline = async.deadline_after(
+		&task.runtime.executor,
+		max(0, time.tick_diff(time.tick_now(), h2_write_deadline(task))),
+	)
+	n, error := transport_write(task, nil, task.deadline)
+	moved, _ := h2_written(task, n, error)
+
+	return moved
+}
+
+// Takes the result of a write and returns the lent output to the engine: n
+// bytes of it left, the rest is lent again by the next write.
+h2_written :: proc(task: ^Connection_Task, n: int, error: async.Error) -> (bool, bool) {
+	session := task.http2
 	if error.kind == .Pending {
 		return false, true
 	}
 
+	if !session.output_lent {
+		return n > 0, false
+	}
+	session.output_lent = false
+
 	if error.kind != .None || n <= 0 {
-		_ = h2.connection_output_advance(&session.engine, view.token, 0)
+		_ = h2.connection_output_advance(&session.engine, session.output_token, 0)
 		session.peer_gone = true
+
 		return false, false
 	}
 
-	if h2.connection_output_advance(&session.engine, view.token, n).kind != .None {
+	if h2.connection_output_advance(&session.engine, session.output_token, n).kind != .None {
 		session.failed = true
 	} else if task.observed {
 		task.event.bytes_sent += u64(n)
 	}
+
 	return true, false
+}
+
+// The bytes of one write: a single part as it is, several parts packed in
+// wire order into the session's staging buffer, as many as it holds. What
+// does not fit stays with the engine for the next write.
+h2_pack_output :: proc(session: ^HTTP2_Session, parts: [][]u8) -> []u8 {
+	if len(parts) == 1 {
+		return parts[0]
+	}
+
+	total := 0
+	for part in parts {
+		total += len(part)
+	}
+
+	staging := session.staging_small[:]
+	if total > len(staging) {
+		if session.staging == nil {
+			// Without it the write is only smaller.
+			session.staging, _ = make([]u8, H2_STAGING_BYTES, session.allocator)
+		}
+		if session.staging != nil {
+			staging = session.staging
+		}
+	}
+
+	used := 0
+	for part in parts {
+		used += copy(staging[used:], part)
+		if used == len(staging) {
+			break
+		}
+	}
+
+	return staging[:used]
+}
+
+// An idle connection holds no staging buffer.
+h2_release_staging :: proc(task: ^Connection_Task) {
+	session := task.http2
+	if session.staging == nil || session.output_lent || h2_has_streams(task) || h2_output_pending(session) {
+		return
+	}
+	delete(session.staging, session.allocator)
+	session.staging = nil
 }
 
 h2_pump_engine :: proc(task: ^Connection_Task) {
 	session := task.http2
 	work := u32(session.limits.work_per_feed)
 
-	for _ in 0 ..< 4 {
-		_ = h2.connection_feed(&session.engine, nil, work)
+	// One round frames one chunk at most. Another is worth its walk over the
+	// streams only while the last one changed what is queued.
+	for _ in 0 ..< H2_CONTROL_FRAMES {
+		before, _ := h2.connection_stats(&session.engine)
+		fed := h2.connection_feed(&session.engine, nil, H2_IDLE_WORK)
 		flushed := h2.connection_flush(&session.engine, work)
-		life := h2.connection_lifecycle(&session.engine, 32)
+		life := h2.connection_lifecycle(&session.engine, H2_IDLE_WORK)
 		if h2_connection_fatal(flushed.error.kind) {
 			session.failed = true
 		}
@@ -779,6 +877,13 @@ h2_pump_engine :: proc(task: ^Connection_Task) {
 			session.failed = true
 		}
 		if session.failed {
+			break
+		}
+		after, _ := h2.connection_stats(&session.engine)
+		if fed.consumed == 0 &&
+		   after.output_count == before.output_count &&
+		   after.output_bytes == before.output_bytes &&
+		   after.local_settings_pending == before.local_settings_pending {
 			break
 		}
 	}
@@ -928,6 +1033,7 @@ h2_step :: proc(task: ^Connection_Task) -> async.Resume_Result {
 
 	for _ in 0 ..< 8 {
 		progress := false
+		sync.atomic_add(&session.passes, 1)
 		session.yielded = false
 		h2_settle(task)
 		if h2_check_deadlines(task) {
@@ -946,6 +1052,9 @@ h2_step :: proc(task: ^Connection_Task) -> async.Resume_Result {
 		if h2_pump_events(task) {
 			progress = true
 		}
+		if h2_write_settle(task) {
+			progress = true
+		}
 
 		if h2_requests_pump(task) {
 			progress = true
@@ -955,6 +1064,12 @@ h2_step :: proc(task: ^Connection_Task) -> async.Resume_Result {
 			progress = true
 		}
 		h2_pump_engine(task)
+		if h2_requests_finish(task) {
+			// Their streams are reaped before the write, so that what the
+			// engine sends for a closed stream leaves with its last frames.
+			h2_settle(task)
+			progress = true
+		}
 		if h2_pump_events(task) {
 			progress = true
 		}
@@ -981,6 +1096,7 @@ h2_step :: proc(task: ^Connection_Task) -> async.Resume_Result {
 
 		// Nothing moved this pass: the turn ends, and the task sleeps until
 		// something it waits for wakes it.
+		h2_release_staging(task)
 		timed := h2_arm_timers(task, read_wait, write_wait)
 
 		if waiting || timed {
@@ -1633,9 +1749,12 @@ H2_Request :: struct {
 	// The peer has not ended its side of the stream; it may still be sending a
 	// body the server has stopped reading (an early 413 or 400).
 	body_open:                                                         bool,
-	// The response is complete and queued; the stream is reset with NO_ERROR
-	// once that output has drained, unless the peer ends its side first.
-	awaiting_reset:                                                    bool,
+	// The response is complete and queued. The request is held while any of
+	// its body waits for flow-control credit, so that a peer that grants
+	// none meets the response deadline, and given back once the engine has
+	// framed it all. A stream whose peer is still sending is reset with
+	// NO_ERROR first, after the response is written.
+	finishing:                                                         bool,
 	expected, limit, body_len, offset, producer_offset:                int,
 	body_deadline, response_deadline:                                  time.Tick,
 	response:                                                          Response,
@@ -2022,19 +2141,44 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 		return false
 	}
 
-	if pending, ok := h2.connection_stream_output_pending(engine, request.handle); !ok || pending {
+	output, known := h2.connection_stream_output(engine, request.handle)
+	if !known {
+		// The engine keeps no stream of this handle any more: nothing of a
+		// complete response is left to write.
+		if request.finishing {
+			h2_request_release(request, true, .Completed)
+			return true
+		}
 		return false
 	}
+	queued := output.chunks + output.frames
+	pending := queued > 0 || output.end
 
-	// RFC 9113 section 8.1: a server that answered before the request was
-	// complete may reset the stream with NO_ERROR, so the client stops
-	// sending a body that will not be read.
-	if request.awaiting_reset {
+	if request.finishing {
+		// A frame has its flow-control credit and waits only for the
+		// transport, so a response that is framed in full will leave: its
+		// request is given back. Body still unframed waits for credit a
+		// peer may never give, and is held for the response deadline.
+		if output.chunks > 0 || output.end {
+			return false
+		}
+		// RFC 9113 section 8.1: a server that answered before the request
+		// was complete may reset the stream with NO_ERROR, so the client
+		// stops sending a body that will not be read. The reset follows
+		// the response, once that is written.
 		if request.body_open {
+			if pending {
+				return false
+			}
 			_ = h2.connection_reset(engine, request.handle, .No_Error)
 		}
 		h2_request_release(request, true, .Completed)
 		return true
+	}
+
+	// The head of the response waits until what the stream queued is written.
+	if pending && !request.headers_sent {
+		return false
 	}
 
 	if !request.headers_sent {
@@ -2051,6 +2195,13 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 
 		request.headers_sent = true
 		return true
+	}
+
+	// The body queues ahead of frames that still wait for the wire, so that
+	// one write can carry several: a few frames deep, and only while the
+	// send pool has room for every stream's next chunk.
+	if pending && (output.end || !output.lookahead || queued >= H2_LOOKAHEAD_FRAMES) {
+		return false
 	}
 
 	source: []u8
@@ -2169,12 +2320,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 		h2_shutdown(request.parent)
 	}
 
-	if request.body_open {
-		request.awaiting_reset = true
-		return true
-	}
-
-	h2_request_release(request, true, .Completed)
+	request.finishing = true
 
 	return true
 }
@@ -2225,7 +2371,15 @@ h2_requests_pump :: proc(parent: ^Connection_Task) -> bool {
 			continue
 		}
 
-		progress = h2_request_output(request) || progress
+		// Head, body and end of a response are steps of their own. Taking
+		// what is ready of them in one pass lets one write carry them all;
+		// a step that releases the request clears its slot.
+		for _ in 0 ..< H2_LOOKAHEAD_FRAMES + 2 {
+			if session.requests[index] != request || !h2_request_output(request) {
+				break
+			}
+			progress = true
+		}
 	}
 
 	if count > 0 {
@@ -2233,6 +2387,21 @@ h2_requests_pump :: proc(parent: ^Connection_Task) -> bool {
 	}
 
 	return progress
+}
+// Gives back the requests whose responses the engine has framed in full.
+// Run after the engine was pumped, so that a response queued in this pass
+// frees its request, and its stream is reaped, before the write.
+h2_requests_finish :: proc(parent: ^Connection_Task) -> bool {
+	session := parent.http2
+	released := false
+
+	for request in session.requests {
+		if request != nil && request.finishing && !request.failed && h2_request_output(request) {
+			released = true
+		}
+	}
+
+	return released
 }
 h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, end_stream: bool) -> bool {
 	session := task.http2_request

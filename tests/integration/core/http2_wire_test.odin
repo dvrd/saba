@@ -4,6 +4,7 @@ import "shared:async/tls"
 import tlscredentials "shared:async/tls/credentials"
 import credential_store "shared:async/tls/credentials/store"
 import "core:fmt"
+import "core:strings"
 import "core:sync"
 import "core:testing"
 import "core:thread"
@@ -87,6 +88,9 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 	sync.atomic_add(&state.handled, 1)
 	if conn != nil && conn._task != nil && conn._task.http2_request != nil {
 		sync.atomic_store(&state.parent, conn._task.http2_request.parent)
+	}
+	if strings.has_prefix(request.path, "/pattern/") {
+		return h2o_pattern_response(request)
 	}
 
 	switch request.path {

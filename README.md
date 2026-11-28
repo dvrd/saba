@@ -84,10 +84,15 @@ dependencies, not sibling working copies. `--shared PATH` (or
   the request did not allocate is refused and logged. Set
   `handler_allocator = runtime.heap_allocator()` to give every handler the
   process heap instead.
-- **Response bodies.** A body allocated with the request's heap or arena is
-  sent from where it is. Any other body is copied into the request first. Both
-  count against `resources.operation_limits` (32 MiB a request by default)
-  until the request ends: stream what is larger.
+- **Request bodies.** `request_body_limit` says how large a body a request
+  may send (4 KiB unless raised). Storage follows the bytes received and is
+  charged once to the request's budget (`resources.operation_limits`, 32 MiB
+  by default), so a body can be as large as that budget has room for. One
+  that does not fit is answered 503.
+- **Response bodies.** A body allocated with the request's heap or arena, and
+  the request's own body handed back, are sent from where they are. Any other
+  body is copied into the request first. All of it counts against the
+  request's budget until the request ends: stream what is larger.
 - **Deprecated blocking helpers.** The facade's `read_connection`,
   `write_connection` and `send_response` block the calling worker on the raw
   socket and fail on TLS connections. Return a `Response` instead.

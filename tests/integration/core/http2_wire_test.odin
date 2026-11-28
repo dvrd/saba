@@ -8,6 +8,7 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import async "shared:async"
+import budget "shared:async/budget"
 import h2 "shared:async/http/v2"
 
 // Loopback wire regressions for the HTTP/2 owner: one real TLS listener and a
@@ -33,6 +34,8 @@ H2W_Server :: struct {
 	// Nonzero replaces the header timeout, which a connection's first read
 	// waits out before it takes a turn by itself.
 	header:   time.Duration,
+	// Nonzero replaces the bytes one request may hold (operation_limits).
+	operation: int,
 	// Nonzero replaces H2W_RESPONSE, which also bounds how long a closing
 	// connection waits for the peer to acknowledge its GOAWAY.
 	response: time.Duration,
@@ -198,6 +201,9 @@ h2w_run :: proc(t: ^testing.T, state: ^H2W_Server, exchange: proc(t: ^testing.T,
 	}
 	if state.header != 0 {
 		state.config.timeouts.header = state.header
+	}
+	if state.operation != 0 {
+		state.config.resources.operation_limits = budget.Limits{u64(state.operation), 1, 1}
 	}
 	if state.response != 0 {
 		state.config.timeouts.response = state.response
@@ -701,22 +707,28 @@ h2_request_body_buffer_grows_with_received_data :: proc(t: ^testing.T) {
 	defer release_task_storage(task)
 	request.limit = 64 * 1024 * 1024
 	testing.expect_value(t, len(task.request.body), 0)
-	testing.expect(t, h2_request_body_reserve(request, 10))
-	testing.expect_value(t, len(task.request.body), H2_BODY_INITIAL)
+	// A small body takes one block of the request's arena.
+	testing.expect_value(t, request_body_reserve(task, 10, 0, request.limit), Body_Growth.Grown)
+	testing.expect_value(t, len(task.request.body), REQUEST_BODY_INITIAL)
+	testing.expect(t, task.body_store == nil)
 	copy(task.request.body, "0123456789")
 	request.body_len = 10
-	testing.expect(t, h2_request_body_reserve(request, H2_BODY_INITIAL + 1))
-	testing.expect_value(t, len(task.request.body), 2 * H2_BODY_INITIAL)
+	// Past it, storage doubles in a block of its own, and keeps what arrived.
+	testing.expect_value(t, request_body_reserve(task, REQUEST_BODY_INITIAL + 1, request.body_len, request.limit), Body_Growth.Grown)
+	testing.expect_value(t, len(task.request.body), 2 * REQUEST_BODY_INITIAL)
+	testing.expect(t, task.body_store != nil)
 	testing.expect_value(t, string(task.request.body[:10]), "0123456789")
-	testing.expect(t, h2_request_body_reserve(request, 100_000))
+	testing.expect_value(t, request_body_reserve(task, 100_000, request.body_len, request.limit), Body_Growth.Grown)
 	testing.expect(t, len(task.request.body) >= 100_000 && len(task.request.body) < 1024 * 1024)
+	testing.expect_value(t, string(task.request.body[:10]), "0123456789")
 	// A known content-length never reserves beyond itself.
+	release_request_body(task)
 	request.limit = 5000
 	request.body_len = 0
 	task.request.body = nil
-	testing.expect(t, h2_request_body_reserve(request, 4097))
-	testing.expect_value(t, len(task.request.body), 4097)
-	testing.expect(t, h2_request_body_reserve(request, 4098))
+	testing.expect_value(t, request_body_reserve(task, 4097, 0, request.limit), Body_Growth.Grown)
+	testing.expect_value(t, len(task.request.body), 5000)
+	testing.expect_value(t, request_body_reserve(task, 5001, 0, request.limit), Body_Growth.Full)
 	testing.expect_value(t, len(task.request.body), 5000)
 }
 
@@ -726,7 +738,7 @@ h2_request_body_is_assembled_across_data_frames :: proc(t: ^testing.T) {
 		limit = 1,
 	}
 	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
-		SIZE :: 3 * H2_BODY_INITIAL + 17
+		SIZE :: 3 * REQUEST_BODY_INITIAL + 17
 		body := make([]u8, SIZE)
 		defer delete(body)
 		for &byte, i in body {

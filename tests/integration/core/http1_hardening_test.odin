@@ -173,21 +173,30 @@ declared_body_length_reserves_no_storage_until_bytes_arrive :: proc(t: ^testing.
 	// Storage doubles with the bytes received and stops exactly at the ceiling.
 	fixture.task.body_used = len(fixture.task.request.body)
 	previous := len(fixture.task.request.body)
-	testing.expect(t, request_body_grow(&fixture.task))
+	testing.expect_value(t, request_body_grow(&fixture.task), Body_Growth.Grown)
 	testing.expect_value(t, len(fixture.task.request.body), 2 * REQUEST_BODY_INITIAL)
 	testing.expect(t, len(fixture.task.request.body) > previous)
 
 	for len(fixture.task.request.body) < fixture.task.body_target {
 		fixture.task.body_used = len(fixture.task.request.body)
-		if !testing.expect(t, request_body_grow(&fixture.task)) {
+		if !testing.expect_value(t, request_body_grow(&fixture.task), Body_Growth.Grown) {
 			return
 		}
 	}
 
 	testing.expect_value(t, len(fixture.task.request.body), H1_BODY_LIMIT)
-	testing.expect(t, !request_body_grow(&fixture.task))
+	testing.expect_value(t, request_body_grow(&fixture.task), Body_Growth.Full)
 	grown, _ := budget.snapshot(fixture.runtime.resources)
 	testing.expect(t, grown.used.bytes >= u64(H1_BODY_LIMIT))
+	// The storage was charged once at every step: growing never held the
+	// outgrown block beside the new one.
+	testing.expectf(
+		t,
+		grown.peak.bytes < u64(H1_BODY_LIMIT) + 256 * mem.Kilobyte,
+		"a body of %d bytes cost up to %d while it grew",
+		H1_BODY_LIMIT,
+		grown.peak.bytes,
+	)
 	release_request_body(&fixture.task)
 	released, _ := budget.snapshot(fixture.runtime.resources)
 	testing.expect(t, released.used.bytes < 256 * mem.Kilobyte, "outgrown body storage is returned with the request")

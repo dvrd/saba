@@ -44,7 +44,6 @@ H2_FIELD_CAP :: REQUEST_HEADER_COUNT_LIMIT + 8
 // h2_refill; a peer that outruns it is closed with ENHANCE_YOUR_CALM.
 H2_RESET_BURST :: 200
 H2_RESET_REFILL :: 50
-H2_BODY_INITIAL :: 4096
 
 Http2_Config :: struct {
 	// Zero selects 32; values through 256 bound ordinary and WebSocket streams.
@@ -1888,14 +1887,23 @@ h2_request_data :: proc(request: ^H2_Request, event: h2.Event_View, value: h2.Da
 	if ok && request.receiving && !request.failed {
 		if len(bytes) > request.limit - request.body_len {
 			_ = h2_request_emergency(&request.task, .Content_Too_Large)
-		} else if !h2_request_body_reserve(request, request.body_len + len(bytes)) {
-			request.failed = true
 		} else {
-			copy(request.task.request.body[request.body_len:], bytes)
-			request.body_len += len(bytes)
+			// The body's storage follows the bytes actually received. A
+			// HEADERS frame alone never commits the whole limit, however
+			// large the application sets it.
+			switch request_body_reserve(&request.task, request.body_len + len(bytes), request.body_len, request.limit) {
+			case .Grown:
+				copy(request.task.request.body[request.body_len:], bytes)
+				request.body_len += len(bytes)
 
-			if request.task.observed {
-				request.task.event.bytes_received += u64(len(bytes))
+				if request.task.observed {
+					request.task.event.bytes_received += u64(len(bytes))
+				}
+			case .Refused:
+				// As on HTTP/1.1: the request's budget is spent.
+				_ = h2_request_emergency(&request.task, .Service_Unavailable)
+			case .Full, .Failed:
+				request.failed = true
 			}
 		}
 	}
@@ -1913,28 +1921,6 @@ h2_request_data :: proc(request: ^H2_Request, event: h2.Event_View, value: h2.Da
 
 	return true
 }
-// The body buffer follows the bytes actually received. A HEADERS frame alone
-// never commits the whole limit, however large the application sets it.
-h2_request_body_reserve :: proc(request: ^H2_Request, need: int) -> bool {
-	body := request.task.request.body
-
-	if need <= len(body) {
-		return true
-	}
-
-	capacity := max(need, min(request.limit, max(2 * len(body), H2_BODY_INITIAL)))
-	grown, error := mem.alloc_bytes_non_zeroed(capacity, 1, mem.dynamic_arena_allocator(&request.task.arena))
-
-	if error != nil {
-		return false
-	}
-
-	copy(grown, body[:request.body_len])
-	request.task.request.body = grown
-
-	return true
-}
-
 // Headers are copied by the engine before these bounded stack buffers expire.
 h2_request_headers :: proc(request: ^H2_Request, trailers: bool) -> h2.Error {
 	fields: [H2_FIELD_CAP]hpack.Field

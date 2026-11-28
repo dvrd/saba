@@ -119,10 +119,10 @@ Connection_Task :: struct {
 	upgrade_established:                               bool,
 	upgrade:                                           Upgrade,
 	upgrade_prefetched:                                []u8,
-	// Request body storage that outgrew its first arena block. It is owned by
-	// the request and released with it; body_target is the size it may reach.
-	body_owned:                                        []u8,
-	body_allocator:                                    mem.Allocator,
+	// Request body storage that outgrew its first arena block (Request_Body).
+	// It is owned by the request and released with it; body_target is the
+	// size it may reach.
+	body_store:                                        ^Request_Body,
 	body_target:                                       int,
 	// "100 Continue" owed before the body is read, and how much of it is written.
 	continue_pending:                                  bool,
@@ -284,12 +284,11 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 
 			if task.body_used == len(task.request.body) && task.body_used < task.body_target {
 				// Storage follows the bytes that arrived, never the declared length.
-				if !request_body_grow(task) {
-					if resource_pressure(task) {
-						resource_reject(task)
-						continue
-					}
-
+				#partial switch request_body_grow(task) {
+				case .Refused:
+					resource_reject(task)
+					continue
+				case .Failed, .Full:
 					observe_failure(task, .Allocation_Error)
 					return .Done
 				}
@@ -413,12 +412,10 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 
 			// The decoder stops without progress only when the destination is full.
 			if !done && consumed == 0 && written == 0 && len(conn.read_buffer) > 0 {
-				if !request_body_grow(task) {
-					if resource_pressure(task) {
-						resource_reject(task)
-						continue
-					}
-
+				#partial switch request_body_grow(task) {
+				case .Refused:
+					resource_reject(task)
+				case .Failed, .Full:
 					if !queue_response(task, {status = .Content_Too_Large, close_connection = true}) {
 						return .Done
 					}
@@ -700,50 +697,144 @@ REQUEST_BODY_INITIAL :: 8 * mem.Kilobyte
 // Slowest average rate a transfer may sustain before its total budget ends.
 MIN_TRANSFER_RATE :: 4 * mem.Kilobyte
 
-// Doubles body storage up to body_target. Storage beyond the first arena block
-// comes from the request's charged allocator so the outgrown buffer is returned.
-request_body_grow :: proc(task: ^Connection_Task) -> bool {
+// Request body storage that outgrew its first arena block: a heap block the
+// request owns, charged to its operation for its capacity. Growing replaces
+// the charge with the new capacity and lets the heap move the block, so a body
+// never counts twice and can fill the request's budget.
+Request_Body :: struct {
+	storage: []u8,
+	lease:   budget.Lease,
+}
+
+Body_Growth :: enum {
+	Grown,
+	// The storage already holds everything the request may send.
+	Full,
+	// The request's budget has no room for more.
+	Refused,
+	Failed,
+}
+
+// Doubles body storage up to body_target.
+request_body_grow :: proc(task: ^Connection_Task) -> Body_Growth {
 	current := len(task.request.body)
 	if current >= task.body_target {
-		return false
+		return .Full
 	}
-	capacity := min(task.body_target, max(2 * current, 2 * REQUEST_BODY_INITIAL))
+
+	return request_body_reserve(task, current + 1, task.body_used, task.body_target)
+}
+
+// Makes room for need bytes of request body, of which the first used are
+// filled, without passing target. Storage follows the bytes that arrived: it
+// doubles, never more, and no further than the request's own budget has room
+// for, so a body can grow until it fills that budget.
+request_body_reserve :: proc(task: ^Connection_Task, need, used, target: int) -> Body_Growth {
+	current := len(task.request.body)
+	if need <= current {
+		return .Grown
+	}
+	if need > target {
+		return .Full
+	}
+
+	capacity := max(need, min(target, max(2 * current, REQUEST_BODY_INITIAL)))
+	store := task.body_store
+
+	// A first, small block comes from the request's arena and goes with it.
+	if store == nil && capacity <= REQUEST_BODY_INITIAL {
+		block, error := mem.alloc_bytes_non_zeroed(capacity, 1, mem.dynamic_arena_allocator(&task.arena))
+		if error != nil || len(block) != capacity {
+			return .Refused if resource_pressure(task) else .Failed
+		}
+		copy(block, task.request.body[:used])
+		task.request.body = block
+
+		return .Grown
+	}
+
+	managed := scope_managed(task.resource_operation)
+	held := 0
+	if store != nil {
+		held = len(store.storage)
+	}
+
+	if managed {
+		// What the operation can still hold, with what the body holds now.
+		if view, error := budget.snapshot(task.resource_operation); error == .None {
+			free := view.limits.bytes - min(view.used.bytes, view.limits.bytes)
+			room := int(min(free, u64(max(int) - held))) + held
+			if capacity > room {
+				capacity = max(need, room)
+			}
+		}
+	}
+
+	heap := rt.heap_allocator()
+	if store == nil {
+		fresh, error := new(Request_Body, heap)
+		if error != nil {
+			return .Failed
+		}
+		store = fresh
+		task.body_store = store
+	}
+
+	if managed {
+		cost := budget.Cost {
+			bytes = u64(capacity),
+		}
+		admission: budget.Error
+		if held == 0 {
+			store.lease, admission = budget.reserve(task.resource_operation, cost)
+		} else {
+			admission = budget.replace(&store.lease, cost)
+		}
+		if admission != .None {
+			return .Refused
+		}
+	}
+
 	grown: []u8
 	error: mem.Allocator_Error
-
-	if task.body_owned != nil {
-		grown, error = mem.resize_bytes_non_zeroed(task.body_owned, capacity, allocator = task.body_allocator)
-	} else {
-		allocator := task.request.backing_allocator
-		if allocator.procedure == nil {
-			allocator = rt.heap_allocator()
-		}
-		grown, error = mem.alloc_bytes_non_zeroed(capacity, allocator = allocator)
+	if held == 0 {
+		grown, error = mem.alloc_bytes_non_zeroed(capacity, 1, heap)
 		if error == nil && len(grown) == capacity {
-			copy(grown, task.request.body[:task.body_used])
-			task.body_allocator = allocator
+			copy(grown, task.request.body[:used])
 		}
+	} else {
+		// Byte alignment lets the heap extend or move the block itself.
+		grown, error = mem.resize_bytes_non_zeroed(store.storage, capacity, 1, heap)
 	}
 
 	if error != nil || len(grown) != capacity {
-		return false
+		// The block is as it was, and so is its charge again.
+		if held == 0 {
+			budget.release(&store.lease)
+		} else if managed {
+			_ = budget.replace(&store.lease, {bytes = u64(held)})
+		}
+
+		return .Failed
 	}
 
-	task.body_owned = grown
+	store.storage = grown
 	task.request.body = grown
 
-	return true
+	return .Grown
 }
 
 release_request_body :: proc(task: ^Connection_Task) {
-	if task.body_owned != nil {
-		if raw_data(task.request.body) == raw_data(task.body_owned) {
+	if store := task.body_store; store != nil {
+		if raw_data(task.request.body) == raw_data(store.storage) {
 			task.request.body = nil
 		}
-		delete(task.body_owned, task.body_allocator)
+		budget.release(&store.lease)
+		heap := rt.heap_allocator()
+		delete(store.storage, heap)
+		free(store, heap)
 	}
-	task.body_owned = nil
-	task.body_allocator = {}
+	task.body_store = nil
 	task.body_target = 0
 }
 
@@ -1560,6 +1651,7 @@ finish_operation_resources :: proc(task: ^Connection_Task) {
 	budget.release_scope(&task.resource_operation)
 }
 release_task_storage :: proc(task: ^Connection_Task) {
+	release_request_body(task)
 	mem.dynamic_arena_destroy(&task.arena)
 	request_heap_release(task)
 	finish_operation_resources(task)
@@ -1633,6 +1725,15 @@ arena_owns :: proc(arena: ^mem.Dynamic_Arena, bytes: []u8) -> bool {
 request_keeps_body :: proc(task: ^Connection_Task, body: []u8) -> bool {
 	if len(body) == 0 || arena_owns(&task.arena, body) {
 		return true
+	}
+
+	// The request's own body, handed back: its storage is charged already
+	// and stays until the request ends.
+	if store := task.body_store; store != nil && len(store.storage) > 0 {
+		first, base := uintptr(raw_data(body)), uintptr(raw_data(store.storage))
+		if first >= base && first + uintptr(len(body)) <= base + uintptr(len(store.storage)) {
+			return true
+		}
 	}
 
 	if !request_heap_owns(task, body) {

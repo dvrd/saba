@@ -57,6 +57,9 @@ rm_handler :: proc(_: rawptr, conn: ^Connection, request: ^Request) -> Response 
 		return rm_held(conn, request)
 	case "/default":
 		return rm_default(conn)
+	case "/size":
+		text := fmt.aprintf("%d", len(request.body), allocator = request.allocator)
+		return {status = .OK, body = transmute([]u8)text}
 	case "/leak":
 		// Never freed, and neither is the body: both end with the request.
 		left := make([]u8, RM_LEFT)

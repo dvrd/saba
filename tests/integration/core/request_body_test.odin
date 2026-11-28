@@ -262,3 +262,128 @@ rb_h2_post :: proc(t: ^testing.T, peer: ^H2W_Peer, path: string, size: int) -> (
 		}
 	}
 }
+
+// The entries of a SETTINGS frame, by identifier.
+rb_setting :: proc(frame: H2W_Frame, identifier: u16) -> (value: u32, found: bool) {
+	payload := frame.payload
+	for at := 0; at + 6 <= len(payload); at += 6 {
+		if u16(payload[at]) << 8 | u16(payload[at + 1]) == identifier {
+			value = u32(payload[at + 2]) << 24 | u32(payload[at + 3]) << 16 | u32(payload[at + 4]) << 8 | u32(payload[at + 5])
+			found = true
+		}
+	}
+	return
+}
+
+// Sends a body of size bytes on stream 1 in one write, without waiting for
+// any credit, and reads until the stream or the connection ends: the status,
+// the response body, and the error code of a reset or GOAWAY (-1 when none).
+// settings is the server's SETTINGS_INITIAL_WINDOW_SIZE; first is the first
+// credit it gave the connection, and largest the largest it gave the stream.
+RB_Burst :: struct {
+	status:                   string,
+	body:                     string,
+	code:                     int,
+	settings, first, largest: int,
+}
+
+rb_h2_burst :: proc(t: ^testing.T, peer: ^H2W_Peer, size: int) -> (result: RB_Burst) {
+	result.code = -1
+	result.settings = H2_MIN_RECEIVE_WINDOW
+	payload := make([]u8, size)
+	defer delete(payload)
+	wire: [dynamic]u8
+	defer delete(wire)
+	h2w_headers(&wire, 1, false, {{":method", "POST"}, {":scheme", "https"}, {":authority", "localhost"}, {":path", "/length"}})
+	for at := 0; at < size; at += 16384 {
+		end := min(size, at + 16384)
+		h2w_frame(&wire, 0, 0x1 if end == size else 0, 1, payload[at:end])
+	}
+	if !testing.expect(t, h2w_preface(peer) && h2w_send(peer, wire[:])) {
+		return
+	}
+	decoder: H2W_Decoder
+	h2w_decoder_init(&decoder)
+	defer h2w_decoder_destroy(&decoder)
+	body: [dynamic]u8
+	defer delete(body)
+	for {
+		frame, ok := h2w_next(peer, true)
+		if !ok {
+			break
+		}
+		switch {
+		case frame.kind == 4 && frame.flags & 1 == 0:
+			if value, found := rb_setting(frame, 4); found {
+				result.settings = int(value)
+			}
+		case frame.kind == 8 && len(frame.payload) == 4:
+			credit := int(u32(frame.payload[0]) << 24 | u32(frame.payload[1]) << 16 | u32(frame.payload[2]) << 8 | u32(frame.payload[3]))
+			if frame.stream == 0 && result.first == 0 {
+				result.first = credit
+			}
+			if frame.stream == 1 {
+				result.largest = max(result.largest, credit)
+			}
+		case frame.kind == 7 || frame.kind == 3 && frame.stream == 1:
+			result.code = int(h2w_code(frame))
+			result.body = strings.clone(string(body[:]), context.temp_allocator)
+			return
+		case frame.kind == 1 && frame.stream == 1:
+			if fields, decoded := h2w_decode(&decoder, frame); decoded {
+				if value, found := h2w_field(fields, ":status"); found {
+					result.status = strings.clone(value, context.temp_allocator)
+				}
+			}
+		case frame.kind == 0 && frame.stream == 1:
+			append(&body, ..frame.payload)
+		}
+		if frame.stream == 1 && frame.kind <= 1 && frame.flags & 1 != 0 {
+			break
+		}
+	}
+	result.body = strings.clone(string(body[:]), context.temp_allocator)
+	return
+}
+
+// A client may have a megabyte under way before the server returns credit:
+// the server says so in its SETTINGS and opens the connection window to match
+// at once. With the protocol's 65535 an upload moved one window per round
+// trip.
+@(test)
+h2_server_advertises_a_megabyte_of_receive_window :: proc(t: ^testing.T) {
+	state := H2W_Server {
+		limit = 1,
+		idle  = H2W_PATIENCE,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		SIZE :: 900 * mem.Kilobyte
+		result := rb_h2_burst(t, peer, SIZE)
+		testing.expect_value(t, result.settings, H2_RECEIVE_WINDOW)
+		testing.expect_value(t, result.first, H2_RECEIVE_WINDOW - H2_MIN_RECEIVE_WINDOW)
+		testing.expect_value(t, result.code, -1)
+		testing.expect_value(t, result.status, "200")
+		testing.expect_value(t, result.body, fmt.tprintf("%d", SIZE))
+	})
+}
+
+// A server configured with the protocol's own window advertises nothing
+// larger: no SETTINGS entry beyond it, no opening of the connection window,
+// and credit that comes back in parts of that window.
+@(test)
+h2_configured_receive_window_is_the_one_advertised :: proc(t: ^testing.T) {
+	state := H2W_Server {
+		limit  = 1,
+		idle   = H2W_PATIENCE,
+		window = H2_MIN_RECEIVE_WINDOW,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		SIZE :: 900 * mem.Kilobyte
+		result := rb_h2_burst(t, peer, SIZE)
+		testing.expect_value(t, result.settings, H2_MIN_RECEIVE_WINDOW)
+		testing.expectf(t, result.first > 0 && result.first <= H2_MIN_RECEIVE_WINDOW, "the first connection credit was %d", result.first)
+		testing.expectf(t, result.largest > 0 && result.largest <= H2_MIN_RECEIVE_WINDOW, "the largest stream credit was %d", result.largest)
+		testing.expect_value(t, result.status, "200")
+		testing.expect_value(t, result.body, fmt.tprintf("%d", SIZE))
+	})
+}

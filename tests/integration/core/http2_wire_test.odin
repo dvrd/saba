@@ -3,6 +3,7 @@ package saba_core
 import "shared:async/tls"
 import tlscredentials "shared:async/tls/credentials"
 import credential_store "shared:async/tls/credentials/store"
+import "core:fmt"
 import "core:sync"
 import "core:testing"
 import "core:thread"
@@ -36,6 +37,8 @@ H2W_Server :: struct {
 	header:   time.Duration,
 	// Nonzero replaces the bytes one request may hold (operation_limits).
 	operation: int,
+	// Nonzero replaces the receive window the server advertises.
+	window:    int,
 	// Nonzero replaces H2W_RESPONSE, which also bounds how long a closing
 	// connection waits for the peer to acknowledge its GOAWAY.
 	response: time.Duration,
@@ -130,6 +133,8 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 		return {status = .OK, body = make([]u8, 4 * 1024 * 1024, request.allocator)}
 	case "/echo":
 		return {status = .OK, body = request.body}
+	case "/length":
+		return {status = .OK, body = transmute([]u8)fmt.aprintf("%d", len(request.body), allocator = request.allocator)}
 	case "/empty":
 		return {status = .No_Content}
 	case "/close":
@@ -205,6 +210,7 @@ h2w_run :: proc(t: ^testing.T, state: ^H2W_Server, exchange: proc(t: ^testing.T,
 	if state.operation != 0 {
 		state.config.resources.operation_limits = budget.Limits{u64(state.operation), 1, 1}
 	}
+	state.config.http2.receive_window_bytes = state.window
 	if state.response != 0 {
 		state.config.timeouts.response = state.response
 	}

@@ -643,7 +643,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
       <tr><td>Idle keep-alive</td><td>Header timeout at most</td><td>The connection closes quietly.</td></tr>
       <tr><td>Workers</td><td>One per logical core, at least 4</td><td>All busy: nothing is accepted or read until one returns. <code>dedicated_poller</code> keeps timers and accepts on time.</td></tr>
       <tr><td>Budgets</td><td><code>Resource_Config</code></td><td>503 for a request; a connection that cannot be admitted gets no plaintext response.</td></tr>
-      <tr><td>HTTP/2</td><td><code>max_concurrent_streams</code>, rapid-reset budget</td><td>RST_STREAM for a stream; GOAWAY for an abusive connection. An early response to an unfinished upload resets the stream with NO_ERROR.</td></tr>
+      <tr><td>HTTP/2</td><td><code>max_concurrent_streams</code>, rapid-reset budget, 1 MiB receive window</td><td>RST_STREAM for a stream; GOAWAY for an abusive connection. An early response to an unfinished upload resets the stream with NO_ERROR.</td></tr>
       <tr><td>HTTP/3</td><td>128 fields, 16 KiB of fields, 32 connections, 8 per address</td><td>431 for the request; new connections are refused or asked to Retry.</td></tr>
       <tr><td>Drain</td><td>5 s</td><td>SIGTERM or SIGINT closes the listener and lets admitted requests finish; a second signal ends the process.</td></tr>
     </tbody></table></div>

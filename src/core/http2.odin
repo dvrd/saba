@@ -45,9 +45,24 @@ H2_FIELD_CAP :: REQUEST_HEADER_COUNT_LIMIT + 8
 H2_RESET_BURST :: 200
 H2_RESET_REFILL :: 50
 
+// The receive window a server advertises unless configured, the protocol's
+// own initial window, which is the smallest, and the largest the setting takes.
+H2_RECEIVE_WINDOW :: 1024 * 1024
+H2_MIN_RECEIVE_WINDOW :: 65535
+H2_MAX_RECEIVE_WINDOW :: 16 * 1024 * 1024
+
 Http2_Config :: struct {
 	// Zero selects 32; values through 256 bound ordinary and WebSocket streams.
 	max_concurrent_streams: int,
+	// The flow-control window the server advertises, for each stream and for
+	// the connection: the bytes of request body or tunnel data a client may
+	// have under way before the server returns credit. A client's upload
+	// speed is at most this window per round trip, so the protocol's 65535
+	// holds an upload on a 50 ms path near 1.3 MiB/s. It is also what a
+	// connection may hold of data the application has not read yet. Zero
+	// selects H2_RECEIVE_WINDOW (1 MiB); H2_MIN_RECEIVE_WINDOW through
+	// H2_MAX_RECEIVE_WINDOW otherwise.
+	receive_window_bytes:   int,
 }
 HTTP2_Session :: struct {
 	engine:                                    h2.Connection,
@@ -103,7 +118,22 @@ h2_make_limits :: proc(streams: int) -> h2.Limits {
 }
 
 http2_config_valid :: proc(config: Http2_Config) -> bool {
-	return config.max_concurrent_streams >= 0 && config.max_concurrent_streams <= H2_MAX_STREAMS
+	window := config.receive_window_bytes
+
+	return(
+		config.max_concurrent_streams >= 0 &&
+		config.max_concurrent_streams <= H2_MAX_STREAMS &&
+		(window == 0 || window >= H2_MIN_RECEIVE_WINDOW && window <= H2_MAX_RECEIVE_WINDOW) \
+	)
+}
+
+// The receive window a configuration selects.
+h2_receive_window :: proc(config: Http2_Config) -> int {
+	if config.receive_window_bytes == 0 {
+		return H2_RECEIVE_WINDOW
+	}
+
+	return config.receive_window_bytes
 }
 
 h2_stream_allowance :: proc(task: ^Connection_Task) -> int {
@@ -144,8 +174,12 @@ h2_begin :: proc(task: ^Connection_Task) -> bool {
 	}
 
 	limits := h2_make_limits(allowance)
-	limits.body_chunks = max(H2_BODY_CHUNKS, 2 * allowance)
-	limits.retained_body_bytes = max(H2_BODY_BUFFER, 2 * allowance * H2_FRAME_BYTES)
+	// The engine keeps what a peer may send inside the window until it is
+	// read, so its body storage is at least a window, in full frames.
+	window := h2_receive_window(task.runtime.config.http2)
+	limits.receive_window_bytes = window
+	limits.body_chunks = max(H2_BODY_CHUNKS, 2 * allowance, (window + H2_FRAME_BYTES - 1) / H2_FRAME_BYTES)
+	limits.retained_body_bytes = max(H2_BODY_BUFFER, 2 * allowance * H2_FRAME_BYTES, window)
 	if h2.limits_validate(limits).kind != .None {
 		return false
 	}

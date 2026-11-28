@@ -108,6 +108,14 @@ dependencies, not sibling working copies. `--shared PATH` (or
   worker is busy. A ready connection still waits for a free worker: it keeps
   bookkeeping timely but does not make blocking handlers safe. Each readiness
   costs one thread handoff.
+- **HTTP/2 receive window** (`Http2_Config.receive_window_bytes`). The server
+  advertises a 1 MiB flow-control window for each stream and for the
+  connection. A client's upload moves at most one window per round trip, so
+  the protocol's own 65535 held an upload on a 50 ms path near 1 MiB/s; with
+  1 MiB the same upload measured 11 MiB/s. The window is also what a
+  connection may hold of tunnel data the application has not read yet: set it
+  lower, down to 65535, to hold less, or up to 16 MiB for faster uploads on
+  long paths.
 - **HTTP/3 listener limits** (`Http3_Config`). `max_request_fields` (default
   128, the maximum) and `max_request_field_bytes` (default 16 KiB, at most
   48 KiB) bound one request's field section; a request over either answers

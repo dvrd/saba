@@ -18,7 +18,16 @@ import "core:strconv"
 // upgrade contexts. Policy grants are bounded by explicit resources/config.
 H2_DEFAULT_STREAMS :: 32
 H2_MAX_STREAMS :: 256
-H2_STREAM_SLOTS :: 8 // Initial metadata only; reserve grows up to the policy bound.
+H2_STREAM_SLOTS :: 8
+// What a connection asks of the engine before it has served anything: records
+// for two streams, the one being served and the one before it, which waits to
+// be given back; and two header sections, one more than the one a HEADERS
+// event borrows until it is released. The engine keeps what it was given for
+// the life of the connection, so an idle connection pays for all of it: about
+// 4 KiB for a stream record (h2_feed adds one each time the connection needs
+// another at once) and 14 KiB for a header section.
+H2_INITIAL_STREAMS :: 2
+H2_HEADER_SECTIONS :: 2
 H2_FRAME_BYTES :: 16384
 H2_BODY_BUFFER :: 64 * 1024
 H2_BODY_CHUNKS :: 8
@@ -208,7 +217,12 @@ h2_begin :: proc(task: ^Connection_Task) -> bool {
 	window := h2_receive_window(task.runtime.config.http2)
 	limits.receive_window_bytes = window
 	limits.stream_receive_window_bytes = window
-	limits.body_chunks = max(H2_BODY_CHUNKS, 2 * allowance)
+	// The send pool holds a chunk for every stream the connection allows, so
+	// none waits for another's to be written before it has queued its first.
+	// A stream queues further ahead only while that leaves the others their
+	// room. Every stream record carries a queue as long as the pool, which is
+	// why the pool is no larger than this.
+	limits.body_chunks = max(H2_BODY_CHUNKS, allowance)
 	limits.retained_body_bytes = max(H2_BODY_BUFFER, 2 * allowance * H2_FRAME_BYTES, window)
 	if h2.limits_validate(limits).kind != .None {
 		return false
@@ -233,7 +247,7 @@ h2_begin :: proc(task: ^Connection_Task) -> bool {
 	if ready {
 		options := h2.Engine_Options {
 			max_stream_capacity     = capacity,
-			header_sections         = 4,
+			header_sections         = H2_HEADER_SECTIONS,
 			enable_push             = false,
 			promise_policy          = .Decline,
 			enable_connect_protocol = true,
@@ -241,7 +255,7 @@ h2_begin :: proc(task: ^Connection_Task) -> bool {
 
 		// An absent connection scope is the zero Scope, which leaves the engine unbudgeted.
 		ready =
-			h2.connection_init(&session.engine, {role = .Server, limits = limits, initial_stream_capacity = min(H2_STREAM_SLOTS, capacity), scope = task.resource_connection}, options, allocator).kind ==
+			h2.connection_init(&session.engine, {role = .Server, limits = limits, initial_stream_capacity = min(H2_INITIAL_STREAMS, capacity), scope = task.resource_connection}, options, allocator).kind ==
 			.None
 	}
 
@@ -689,7 +703,10 @@ h2_feed :: proc(task: ^Connection_Task) -> bool {
 		stats, ok := h2.connection_stats(&session.engine)
 
 		if ok && stats.metadata_capacity < stats.max_stream_capacity {
-			capacity := min(stats.max_stream_capacity, max(2 * stats.metadata_capacity, 1))
+			// One record more, not twice as many: the engine never gives a
+			// record back, so a connection keeps what its busiest moment
+			// needed and nothing beyond it.
+			capacity := stats.metadata_capacity + 1
 
 			if h2.connection_reserve_streams(&session.engine, capacity).kind == .None {
 				progress = true

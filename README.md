@@ -104,6 +104,14 @@ dependencies, not sibling working copies. `--shared PATH` (or
   connections, the HTTP/3 socket and the connections the upstream client
   opens are all close-on-exec, so such a program cannot keep a port bound or
   a connection open after the server stops.
+- **What a connection holds.** `max_connections` (4096 unless set) counts
+  connections; `resources.global_limits` (256 MiB unless set) bounds what
+  they and their requests hold together, and a connection it has no room for
+  is refused. An idle connection holds nothing of that budget on plain
+  HTTP/1.1, about 76 KiB over TLS and about 200 KiB on HTTP/2, plus 4 KiB
+  for each stream an HTTP/2 connection has had open at once beyond two. The
+  default budget therefore has room for about 3500 idle TLS connections or
+  1300 idle HTTP/2 connections: raise `global_limits` for more.
 - **`backlog`** sets the listen queue length. Zero keeps 128; the kernel may
   clamp larger values.
 - **`dedicated_poller`** (off by default) runs the reactor on its own thread,

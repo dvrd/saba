@@ -223,11 +223,13 @@ h2_one_write_carries_several_frames :: proc(t: ^testing.T) {
 		testing.expect_value(t, frames, 4 * mem.Megabyte / H2_FRAME_BYTES)
 		testing.expectf(t, writes > 0 && int(writes) * 3 <= frames, "%d writes for %d frames", writes, frames)
 
-		// Idle again: what the connection holds is what it held before.
+		// Idle again: the buffer its writes were packed in is given back. A
+		// stream record the connection came to need stays, and is a fraction
+		// of that buffer.
 		after, _ := budget.snapshot(parent.resource_connection)
 		testing.expectf(
 			t,
-			after.used.bytes <= idle.used.bytes,
+			after.used.bytes < idle.used.bytes + H2_STAGING_BYTES / 2,
 			"an idle connection holds %d bytes, %d before its downloads",
 			after.used.bytes,
 			idle.used.bytes,

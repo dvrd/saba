@@ -25,7 +25,7 @@ H2_STREAM_SLOTS :: 8
 // event borrows until it is released. The engine keeps what it was given for
 // the life of the connection, so an idle connection pays for all of it: about
 // 4 KiB for a stream record (h2_feed adds one each time the connection needs
-// another at once) and 14 KiB for a header section.
+// another at once) and 13 KiB for a header section.
 H2_INITIAL_STREAMS :: 2
 H2_HEADER_SECTIONS :: 2
 H2_FRAME_BYTES :: 16384

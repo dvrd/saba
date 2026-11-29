@@ -7,7 +7,7 @@ import "core:time"
 import budget "shared:async/budget"
 
 // What a connection may hold once it has served one stream at a time and
-// gone quiet: TLS (about 76 KiB), the session with its input buffer, and what
+// gone quiet: TLS (about 74 KiB), the session with its input buffer, and what
 // the engine keeps before it serves anything. The server's whole budget
 // divided by this is how many idle HTTP/2 connections it can hold, so growth
 // here is growth of every deployment's memory. Measured: 201134 bytes.

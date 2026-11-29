@@ -108,7 +108,7 @@ dependencies, not sibling working copies. `--shared PATH` (or
   connections; `resources.global_limits` (256 MiB unless set) bounds what
   they and their requests hold together, and a connection it has no room for
   is refused. An idle connection holds nothing of that budget on plain
-  HTTP/1.1, about 76 KiB over TLS and about 200 KiB on HTTP/2, plus 4 KiB
+  HTTP/1.1, about 74 KiB over TLS and about 196 KiB on HTTP/2, plus 4 KiB
   for each stream an HTTP/2 connection has had open at once beyond two. The
   default budget therefore has room for about 3500 idle TLS connections or
   1300 idle HTTP/2 connections: raise `global_limits` for more.

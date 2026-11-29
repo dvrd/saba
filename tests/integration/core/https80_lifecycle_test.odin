@@ -184,8 +184,12 @@ https80_lifecycle_run :: proc(
 		https80_wait_flag(&probe.initialized)
 
 		if hello {
-			// Only how long the server takes to start, not what the test checks:
-			// generous, so a loaded machine does not fail it.
+			// The server holds its lease only while it signs its flight, a
+			// moment this thread can sleep through on a loaded machine. Once
+			// the flight has reached the peer, or the connection has ended,
+			// that moment is over: waiting on for a lease would never end.
+			// The deadline is only how long the server takes to start.
+			assert(net.set_blocking(peer, false) == nil)
 			deadline := time.tick_add(time.tick_now(), 60 * time.Second)
 
 			for {
@@ -196,9 +200,15 @@ https80_lifecycle_run :: proc(
 					break
 				}
 
+				flight: [1]u8
+				if arrived, _ := net.recv_tcp(peer, flight[:]); arrived > 0 || sync.atomic_load(&probe.done) {
+					break
+				}
+
 				assert(time.tick_diff(time.tick_now(), deadline) > 0, "credential flight lease")
 				thread.yield()
 			}
+			assert(net.set_blocking(peer, true) == nil)
 		}
 
 		if rotate {

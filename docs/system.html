@@ -638,7 +638,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
     <thead><tr><th>Limit</th><th>Default</th><th>When it is exceeded</th></tr></thead>
     <tbody>
       <tr><td>Request header</td><td>8 KiB, 5 s</td><td>431, or 408 when the headers are not received in time.</td></tr>
-      <tr><td>Request body</td><td>4 KiB unless <code>request_body_limit</code> says more; 5 s stall budget</td><td>413. A slow but live upload is served; a stalled or trickling one is cut off.</td></tr>
+      <tr><td>Request body</td><td>4 KiB unless <code>request_body_limit</code> says more; 5 s stall budget</td><td>413. A slow but live upload is served; a stalled or trickling one is cut off. On HTTP/1.1 an answer that comes before the whole request (413, 431, a malformed request) closes the connection only once the client has stopped sending: the rest is read and thrown away for up to 30 s, so that the client finds the answer and not a reset.</td></tr>
       <tr><td>Response</td><td>5 s stall budget</td><td>The connection closes. A handler, deferred or offloaded result after its deadline answers 504 instead.</td></tr>
       <tr><td>Idle keep-alive</td><td>Header timeout at most</td><td>The connection closes quietly.</td></tr>
       <tr><td>Workers</td><td>One per logical core, at least 4</td><td>All busy: nothing is accepted or read until one returns. <code>dedicated_poller</code> keeps timers and accepts on time.</td></tr>

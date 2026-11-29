@@ -88,7 +88,10 @@ dependencies, not sibling working copies. `--shared PATH` (or
   may send (4 KiB unless raised). Storage follows the bytes received and is
   charged once to the request's budget (`resources.operation_limits`, 32 MiB
   by default), so a body can be as large as that budget has room for. One
-  that does not fit is answered 503.
+  that does not fit is answered 503, one over the limit 413. On HTTP/1.1 such
+  an answer comes while the client is still uploading: the connection reads
+  and discards the rest for up to 30 s before it closes, so the client finds
+  the answer and not a reset connection.
 - **Response bodies.** A body allocated with the request's heap or arena, and
   the request's own body handed back, are sent from where they are. Any other
   body is copied into the request first. All of it counts against the

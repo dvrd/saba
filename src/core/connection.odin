@@ -1559,6 +1559,7 @@ keep_alive_next_request :: #force_no_inline proc(task: ^Connection_Task) -> bool
 	task.output_index, task.output_offset = 0, 0
 	task.reuse_after_write = false
 	task.finish_after_write = true
+	task.linger_after_write = false
 	task.header = task.initial_header
 
 	if count > len(task.header) {

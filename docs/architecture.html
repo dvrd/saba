@@ -2611,16 +2611,16 @@ const tracePrograms = (() => {
     "open.h1": program(
       "Saba server", "Repository source", "src/core/server.odin",
       "../src/core/server.odin", [
-        [1107, "dispatch_request :: proc(task: ^Connection_Task) -> Response {"],
-        [1108, "  if !begin_request_context(task) {"],
-        [1109, "    return Response{status = .Internal_Server_Error, close_connection = true}"],
-        [1110, "  }"],
-        [1111, "  return call_request_handler(task, task.runtime.config.handler, task.runtime.config.handler_data)"],
-        [1112, "}"]
+        [1188, "dispatch_request :: proc(task: ^Connection_Task) -> Response {"],
+        [1189, "  if !begin_request_context(task) {"],
+        [1190, "    return Response{status = .Internal_Server_Error, close_connection = true}"],
+        [1191, "  }"],
+        [1192, "  return call_request_handler(task, task.runtime.config.handler, task.runtime.config.handler_data)"],
+        [1193, "}"]
       ], [
-        [0, 1107, "Enter shared dispatch with the connection task for this completed HTTP/1.1 request."],
-        [0.34, 1108, "Ensure the request has a cancellation context. If this fails, dispatch returns a server error."],
-        [0.78, 1111, "Call the configured handler through the shared wrapper and return its response."]
+        [0, 1188, "Enter shared dispatch with the connection task for this completed HTTP/1.1 request."],
+        [0.34, 1189, "Ensure the request has a cancellation context. If this fails, dispatch returns a server error."],
+        [0.78, 1192, "Call the configured handler through the shared wrapper and return its response."]
       ]
     ),
     "open.h2": program("Saba server", "Repository source", "src/core/http2.odin", "../src/core/http2.odin", [[1872, "  task.request.body = task.request.body[:request.body_len]"], [1873, "  request.response_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.response)"], [1874, "  response := dispatch_request(task)"], [1875, ""], [1876, "  if !h2_queue_response(task, response) {"], [1877, "    request.failed = true"]], [[0, 1872, "Trim this stream’s request body to the bytes received. For this GET it is empty."], [0.34, 1873, "Set this stream’s response deadline: now plus the configured response timeout."], [0.78, 1874, "Dispatch the completed HTTP/2 request and queue its response on the stream."]]),

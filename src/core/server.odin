@@ -45,6 +45,9 @@ Connection_Phase :: enum {
 	Write,
 	Produce,
 	Upgrade,
+	// The answer is written and closes the connection, and the client may
+	// still be sending the request it answers (HTTP1_LINGER_QUIET).
+	Linger,
 	// Negotiated ALPN is exactly "h2". HTTP/1 phases are not used.
 	HTTP2,
 }
@@ -94,6 +97,8 @@ Connection_Task :: struct {
 	phase, after_write:                                Connection_Phase,
 	finish_after_write:                                bool,
 	reuse_after_write, idle_registered:                bool,
+	// The response was queued before its request had arrived in full.
+	linger_after_write:                                bool,
 	requests_completed:                                int,
 	idle_previous, idle_next:                          ^Connection_Task,
 	deadline:                                          async.Deadline,
@@ -480,6 +485,9 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				}
 
 				if task.finish_after_write {
+					if task.linger_after_write && linger_begin(task) {
+						continue
+					}
 					return .Done
 				}
 				task.phase = task.after_write
@@ -519,6 +527,24 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			if n > 0 {
 				write_progress(task, n)
 			}
+		case .Linger:
+			if async.cancelled(&task.task) || server_is_draining(task.runtime) {
+				return .Done
+			}
+			n, err := transport_read(task, task.header, task.deadline)
+			if err.kind == .Pending {
+				return .Waiting
+			}
+			// The client closed, or the wait is over.
+			if err.kind != .None || n == 0 {
+				return .Done
+			}
+			task.transfer_bytes += i64(n)
+			window := linger_window(task)
+			if window <= 0 {
+				return .Done
+			}
+			arm_read_deadline(task, window)
 		case .Upgrade:
 			if async.cancelled(&task.task) {
 				return .Done
@@ -886,6 +912,25 @@ transfer_progress :: proc(task: ^Connection_Task, write: bool, count: int) {
 	}
 }
 
+// A connection that answered before its request had arrived in full goes on
+// reading what the client still sends, and throws it away: until the client
+// closes, until nothing has arrived for HTTP1_LINGER_QUIET, and for
+// HTTP1_LINGER_LIMIT at most. A client that reads only once it has sent
+// everything then finds its answer; closed at once, the connection would be
+// reset by what the client sends next, and the client would report a failed
+// send in place of the answer.
+HTTP1_LINGER_QUIET :: 2 * time.Second
+HTTP1_LINGER_LIMIT :: 30 * time.Second
+
+// The next wait of a connection that lingers: a quiet time, cut short where
+// the client falls below the minimum rate or the limit is reached. Zero or
+// less ends the wait.
+linger_window :: proc(task: ^Connection_Task) -> time.Duration {
+	limit := time.tick_add(task.transfer_started, HTTP1_LINGER_LIMIT)
+
+	return min(transfer_window(task), time.tick_diff(time.tick_now(), limit))
+}
+
 write_progress :: proc(task: ^Connection_Task, count: int) {
 	if task.streaming != nil {
 		stream_progress(task, count)
@@ -1060,10 +1105,46 @@ queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 	if !task.finish_after_write {
 		task.after_write = .Upgrade
 	}
+	task.linger_after_write = response_lingers(task, prepared.status)
 	task.phase = .Write
 
 	return true
 }
+
+// Whether the client may still be sending the request this response answers:
+// the response is queued while the request is being read. A request that
+// timed out is not being sent, so nothing waits for it.
+response_lingers :: proc(task: ^Connection_Task, status: HTTP_Status) -> bool {
+	reading := task.phase == .Headers || task.phase == .Body || task.phase == .Chunked_Body
+
+	return reading && status != .Request_Timeout
+}
+
+// Starts the wait for a client that may still be sending (HTTP1_LINGER_QUIET).
+// The request is over: it is reported and its body is given back now, and
+// what the wait reads goes into one buffer and nowhere else.
+linger_begin :: proc(task: ^Connection_Task) -> bool {
+	if len(task.header) == 0 {
+		return false
+	}
+	observe_finish(task)
+	release_request_body(task)
+	task.connection.read_buffer = nil
+	if task.arena.block_allocator.procedure != nil {
+		larger, allocation_error := make([]u8, LINGER_BUFFER_BYTES, mem.dynamic_arena_allocator(&task.arena))
+		if allocation_error == nil {
+			task.header = larger
+		}
+	}
+	arm_read_deadline(task, transfer_begin(task, HTTP1_LINGER_QUIET))
+	task.phase = .Linger
+
+	return true
+}
+
+// What one read of the wait may take. The header buffer serves when the
+// request's budget has no room for it.
+LINGER_BUFFER_BYTES :: 16 * mem.Kilobyte
 
 // Replaces a handler response the server cannot put on the wire with a 500, so
 // the client is not left with an empty reply. The connection closes afterwards.
@@ -1676,6 +1757,7 @@ resource_reject :: proc(task: ^Connection_Task, status: HTTP_Status = .Service_U
 	task.output_index, task.output_offset = 0, 0
 	task.reuse_after_write = false
 	task.finish_after_write = true
+	task.linger_after_write = response_lingers(task, status)
 	task.transfer_started = {}
 	arm_write_deadline(task, task.runtime.timeouts.response)
 	task.phase = .Write

@@ -209,6 +209,7 @@ h2_one_write_carries_several_frames :: proc(t: ^testing.T) {
 
 		// 4 MiB: 256 full frames.
 		before = sync.atomic_load(&session.writes)
+		turned := sync.atomic_load(&session.turns)
 		clear(&wire)
 		h2w_get(&wire, 5, "/blob")
 		if !testing.expect(t, h2w_send(peer, wire[:])) {
@@ -222,6 +223,11 @@ h2_one_write_carries_several_frames :: proc(t: ^testing.T) {
 		writes := sync.atomic_load(&session.writes) - before
 		testing.expect_value(t, frames, 4 * mem.Megabyte / H2_FRAME_BYTES)
 		testing.expectf(t, writes > 0 && int(writes) * 3 <= frames, "%d writes for %d frames", writes, frames)
+		// A write leaves as several TLS records, and the connection sees them
+		// all off in the turn that started it: a turn to start a write and one
+		// to take its result, where every record used to cost two more.
+		turns := sync.atomic_load(&session.turns) - turned
+		testing.expectf(t, turns <= 4 * writes, "%d turns for %d writes", turns, writes)
 
 		// Idle again: the buffer its writes were packed in is given back. A
 		// stream record the connection came to need stays, and is a fraction

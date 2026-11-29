@@ -983,6 +983,11 @@ tls_start_close :: proc(task: ^Connection_Task, abort: bool) {
 	}
 }
 
+// How often a connection drives its TLS engine in one turn while the engine
+// asks for more and nothing has completed for the connection: enough for the
+// records of one write (RESPONSE_WRITE_CHUNK_BYTES) to leave in that turn.
+TLS_DRIVES :: 8
+
 handle_connection :: proc(data: rawptr) -> async.Resume_Result {
 	task := cast(^Connection_Task)data
 	state := task.tls_state
@@ -1051,6 +1056,23 @@ handle_connection :: proc(data: rawptr) -> async.Resume_Result {
 
 	read_was_done, write_was_done := state.read_done, state.write_done
 	step := bridge.drive(&state.executor)
+
+	// The TLS engine sends a write one record at a time and asks to be driven
+	// again after each: a 64 KiB write took nine turns of this task. Until a
+	// read or a write of the connection completes there is nothing for the
+	// connection itself to do, so it drives on here. A turn through the
+	// executor for every record ran the whole HTTP step for nothing each
+	// time.
+	for drives := 1; drives < TLS_DRIVES && step == .Yield; drives += 1 {
+		if state.closing ||
+		   !state.ready ||
+		   state.read_done != read_was_done ||
+		   state.write_done != write_was_done ||
+		   bridge.fault(&state.executor) != .None {
+			break
+		}
+		step = bridge.drive(&state.executor)
+	}
 
 	// A bridge fault fails this connection only. The TLS engine gets no further
 	// callbacks after one, so its buffers and keys are released here.

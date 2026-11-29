@@ -53,9 +53,13 @@ H2_STAGING_BYTES :: RESPONSE_WRITE_CHUNK_BYTES
 // larger buffer only while it has streams.
 H2_STAGING_SMALL :: 1024
 // How many frames of one stream may wait for the wire before the stream
-// stops queueing more: enough to fill a write. A stream queues ahead of its
-// first frame only while the engine's send pool has room for every stream.
-H2_LOOKAHEAD_FRAMES :: H2_STAGING_BYTES / H2_FRAME_BYTES
+// stops queueing more: enough to fill a write, and one more. A frame carries
+// nine bytes of header beside its payload, so a write ends inside its fourth
+// frame; counted as a whole frame, that remainder left the next write a
+// frame short, and every second write went out three quarters full. A stream
+// queues ahead of its first frame only while the engine's send pool has room
+// for every stream.
+H2_LOOKAHEAD_FRAMES :: H2_STAGING_BYTES / H2_FRAME_BYTES + 1
 H2_INGRESS :: 16 * 1024
 // Response field tables cover the request-side header count limit plus the
 // generated :status and content-length. Larger responses become a 500.

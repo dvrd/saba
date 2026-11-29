@@ -222,7 +222,15 @@ h2_one_write_carries_several_frames :: proc(t: ^testing.T) {
 		time.sleep(200 * time.Millisecond)
 		writes := sync.atomic_load(&session.writes) - before
 		testing.expect_value(t, frames, 4 * mem.Megabyte / H2_FRAME_BYTES)
-		testing.expectf(t, writes > 0 && int(writes) * 3 <= frames, "%d writes for %d frames", writes, frames)
+		// Every write but the last is full: 64 KiB of a body that leaves in
+		// frames of 16 KiB and nine bytes each.
+		testing.expectf(
+			t,
+			writes > 0 && int(writes) <= (frames * (H2_FRAME_BYTES + 9) + H2_STAGING_BYTES - 1) / H2_STAGING_BYTES + 1,
+			"%d writes for %d frames",
+			writes,
+			frames,
+		)
 		// A write leaves as several TLS records, and the connection sees them
 		// all off in the turn that started it: a turn to start a write and one
 		// to take its result, where every record used to cost two more.

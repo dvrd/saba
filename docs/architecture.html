@@ -2623,7 +2623,7 @@ const tracePrograms = (() => {
         [0.78, 1192, "Call the configured handler through the shared wrapper and return its response."]
       ]
     ),
-    "open.h2": program("Saba server", "Repository source", "src/core/http2.odin", "../src/core/http2.odin", [[1889, "  task.request.body = task.request.body[:request.body_len]"], [1890, "  request.response_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.response)"], [1891, "  response := dispatch_request(task)"], [1892, ""], [1893, "  if !h2_queue_response(task, response) {"], [1894, "    request.failed = true"]], [[0, 1889, "Trim this stream’s request body to the bytes received. For this GET it is empty."], [0.34, 1890, "Set this stream’s response deadline: now plus the configured response timeout."], [0.78, 1891, "Dispatch the completed HTTP/2 request and queue its response on the stream."]]),
+    "open.h2": program("Saba server", "Repository source", "src/core/http2.odin", "../src/core/http2.odin", [[1893, "  task.request.body = task.request.body[:request.body_len]"], [1894, "  request.response_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.response)"], [1895, "  response := dispatch_request(task)"], [1896, ""], [1897, "  if !h2_queue_response(task, response) {"], [1898, "    request.failed = true"]], [[0, 1893, "Trim this stream’s request body to the bytes received. For this GET it is empty."], [0.34, 1894, "Set this stream’s response deadline: now plus the configured response timeout."], [0.78, 1895, "Dispatch the completed HTTP/2 request and queue its response on the stream."]]),
     "open.h3": program(
       "Saba server", "Repository source", "src/core/http3.odin",
       "../src/core/http3.odin", [

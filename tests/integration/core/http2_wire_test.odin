@@ -89,6 +89,15 @@ h2w_tunnel :: proc(data: rawptr, io: ^Upgrade_IO) -> async.Resume_Result {
 	}
 }
 
+// A tunnel whose application reads one octet of what its peer sent and ends.
+h2w_hasty :: proc(_: rawptr, io: ^Upgrade_IO) -> async.Resume_Result {
+	first: [1]u8
+	if _, error := upgrade_read(io, first[:], {}); error.kind == .Pending {
+		return .Waiting
+	}
+	return .Done
+}
+
 h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Response {
 	state := cast(^H2W_Server)data
 	sync.atomic_add(&state.handled, 1)
@@ -117,6 +126,8 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 		return {status = .OK, body = transmute([]u8)string("an ordinary body the peer never grants credit for")}
 	case "/tunnel":
 		return {status = .OK, upgrade = {data = state, resume = h2w_tunnel, drop = proc(_: rawptr) {}}}
+	case "/hasty":
+		return {status = .OK, upgrade = {data = state, resume = h2w_hasty, drop = proc(_: rawptr) {}}}
 	case "/many":
 		headers := make([]Header, 100, request.allocator)
 		for &header in headers {
@@ -519,6 +530,60 @@ h2_tunnel_burst_of_small_data_frames_is_backpressured_not_reset :: proc(t: ^test
 		if testing.expect_value(t, count, FRAMES) {
 			for byte, i in echoed {
 				testing.expect_value(t, byte, u8('a' + i))
+			}
+		}
+	})
+}
+
+// A tunnel that ends without reading all its peer sent gives the rest up with
+// its stream. Here the application takes one octet and ends, and the peer has
+// ended its side already, so nothing more arrives that could clear the
+// stream: one that kept its data could not be given back to the connection,
+// which has room for twice its stream allowance and no more.
+@(test)
+h2_tunnel_that_ends_with_unread_data_frees_its_stream :: proc(t: ^testing.T) {
+	state := H2W_Server {
+		idle = H2W_PATIENCE,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		if !testing.expect(t, h2w_preface(peer)) {
+			return
+		}
+		wire: [dynamic]u8
+		defer delete(wire)
+		TUNNELS :: 3 * H2_DEFAULT_STREAMS
+		for i in 0 ..< TUNNELS {
+			stream := u32(2 * i + 1)
+			clear(&wire)
+			h2w_headers(
+				&wire,
+				stream,
+				false,
+				{{":method", "CONNECT"}, {":protocol", "websocket"}, {":scheme", "https"}, {":authority", "localhost"}, {":path", "/hasty"}},
+			)
+			// The data and the end of the peer's side arrive with the
+			// request, before the tunnel has ended.
+			h2w_frame(&wire, 0, 1, stream, []u8{'u', 'n', 'r', 'e', 'a', 'd'})
+			if !testing.expect(t, h2w_send(peer, wire[:])) {
+				return
+			}
+			accepted := false
+			for {
+				frame, ok := h2w_next(peer, true)
+				if !testing.expectf(t, ok, "tunnel %d of %d was never answered", i + 1, TUNNELS) {
+					return
+				}
+				if frame.stream != stream {
+					continue
+				}
+				if !testing.expectf(t, frame.kind != 3 || accepted, "tunnel %d of %d was refused with %d", i + 1, TUNNELS, h2w_code(frame)) {
+					return
+				}
+				accepted ||= frame.kind == 1
+				// The server's side of the tunnel is over.
+				if frame.kind == 3 || frame.kind == 0 && frame.flags & 1 != 0 {
+					break
+				}
 			}
 		}
 	})

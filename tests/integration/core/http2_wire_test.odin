@@ -499,8 +499,8 @@ h2_credit_starved_refused_tunnel_does_not_pin_the_connection :: proc(t: ^testing
 	})
 }
 
-// More DATA frames than the tunnel's input queue holds used to reset the
-// stream. They are now held back until the tunnel has read.
+// A burst of small DATA frames used to reset a tunnel that had not read yet.
+// They wait in the stream's buffer until the tunnel reads them.
 @(test)
 h2_tunnel_burst_of_small_data_frames_is_backpressured_not_reset :: proc(t: ^testing.T) {
 	state: H2W_Server
@@ -1139,11 +1139,11 @@ h2w_resumes :: proc(state: ^H2W_Server) -> u64 {
 	return sync.atomic_load(&task.tls_state.executor.resumes)
 }
 
-// A DATA event a full tunnel cannot take yet used to stay borrowed across owner
-// turns. It is now deferred: no borrow outlives the pass, the engine queue
-// keeps the event at its head and its credit stays withheld.
+// What a tunnel's peer sent waits in the stream's own buffer in the engine
+// until the tunnel reads it. Its event is released at once, so nothing of
+// another stream waits behind it; reading takes the octets in order.
 @(test)
-h2_event_for_a_full_tunnel_is_deferred_not_held :: proc(t: ^testing.T) {
+h2_tunnel_data_waits_in_its_stream_until_it_is_read :: proc(t: ^testing.T) {
 	session: HTTP2_Session
 	session.limits = h2_make_limits(8)
 	if !testing.expect(
@@ -1166,6 +1166,7 @@ h2_event_for_a_full_tunnel_is_deferred_not_held :: proc(t: ^testing.T) {
 	h2w_frame(&wire, 4, 0, 0, nil)
 	h2w_headers(&wire, 1, false, {{":method", "POST"}, {":scheme", "https"}, {":authority", "localhost"}, {":path", "/"}})
 	h2w_frame(&wire, 0, 0, 1, []u8{'a', 'b', 'c'})
+	h2w_frame(&wire, 0, 0, 1, []u8{'d', 'e'})
 	at := 0
 	for _ in 0 ..< 64 {
 		fed := h2.connection_feed(&session.engine, wire[at:], 0)
@@ -1201,28 +1202,31 @@ h2_event_for_a_full_tunnel_is_deferred_not_held :: proc(t: ^testing.T) {
 		_ = h2.connection_event_release(&session.engine, event.token)
 	}
 
-	// A tunnel on that stream whose input queue is full.
+	// A tunnel on that stream that has not read anything yet.
 	tunnel := H2_Upgrade {
-		handle      = handle,
-		accepted    = true,
-		input_count = H2_BODY_CHUNKS,
+		parent   = &task,
+		handle   = handle,
+		accepted = true,
 	}
 	upgrades[0] = &tunnel
 	defer upgrades[0] = nil
 
-	for _ in 0 ..< 2 {
-		h2_pump_events(&task)
-		stats, _ := h2.connection_stats(&session.engine)
-		testing.expect(t, !stats.event_borrowed, "the event stays borrowed after the owner pass")
-	}
+	h2_pump_events(&task)
+	stats, _ := h2.connection_stats(&session.engine)
+	testing.expect(t, !stats.event_borrowed, "an event stays borrowed after the owner pass")
+	_, queued := h2.connection_poll(&session.engine)
+	testing.expect(t, !queued, "the tunnel's DATA event was held back")
+	testing.expect_value(t, h2_upgrade_unread(&tunnel), 5)
+	testing.expect_value(t, h2_upgrade_wait(&tunnel, true, false, {}).kind, async.Error_Kind.None)
 
-	// Once the tunnel has room the same event is next.
-	event, polled := h2.connection_poll(&session.engine)
-	if testing.expect(t, polled, "the deferred event was lost") {
-		data, is_data := event.payload.(h2.Data_Event)
-		testing.expect(t, is_data && data.stream == handle, "the deferred event is not the tunnel's DATA")
-		_ = h2.connection_event_release(&session.engine, event.token)
-	}
+	buffer: [4]u8
+	n, error := h2_upgrade_read(&tunnel, buffer[:], {})
+	testing.expect(t, error.kind == .None && string(buffer[:n]) == "abcd")
+	n, error = h2_upgrade_read(&tunnel, buffer[:], {})
+	testing.expect(t, error.kind == .None && string(buffer[:n]) == "e")
+	n, error = h2_upgrade_read(&tunnel, buffer[:], {})
+	testing.expect(t, n == 0 && error.kind == .Pending)
+	testing.expect_value(t, h2_upgrade_unread(&tunnel), 0)
 }
 
 // A client may keep uploading after an early 413 until it reads the answer.

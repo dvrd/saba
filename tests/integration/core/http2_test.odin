@@ -119,8 +119,8 @@ h2_request_over_the_field_limit_is_refused_before_the_handler :: proc(t: ^testin
 }
 
 // The receive window is a setting with a default above the protocol's own.
-// The engine advertises what it selects, and keeps a window of body storage
-// whatever the stream allowance is.
+// The engine advertises what it selects, for a stream from its first octet,
+// and keeps a window of body storage whatever the stream allowance is.
 @(test)
 h2_receive_window_is_configured_and_advertised :: proc(t: ^testing.T) {
 	testing.expect(t, http2_config_valid({receive_window_bytes = H2_MIN_RECEIVE_WINDOW}))
@@ -144,7 +144,8 @@ h2_receive_window_is_configured_and_advertised :: proc(t: ^testing.T) {
 			session := fixture.task.http2
 			testing.expect_value(t, h2.receive_window_effective(session.limits), i64(wanted))
 			testing.expect(t, session.limits.retained_body_bytes >= wanted)
-			testing.expect(t, session.limits.body_chunks * H2_FRAME_BYTES >= wanted)
+			testing.expect_value(t, h2.stream_receive_window_effective(session.limits), i64(wanted))
+			testing.expect_value(t, h2.stream_receive_window_max_effective(session.limits), i64(wanted))
 			controls, valid := h2.connection_control_stats(&session.engine)
 			testing.expect(t, valid)
 			testing.expect_value(t, int(controls.advertised.initial_window_size), wanted)

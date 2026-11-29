@@ -201,11 +201,14 @@ h2_begin :: proc(task: ^Connection_Task) -> bool {
 	}
 
 	limits := h2_make_limits(allowance)
-	// The engine keeps what a peer may send inside the window until it is
-	// read, so its body storage is at least a window, in full frames.
+	// The window is what one stream may send before its credit comes back,
+	// and what all streams of the connection may hold unread together: the
+	// engine keeps received octets in their stream's buffer until they are
+	// read, inside that budget.
 	window := h2_receive_window(task.runtime.config.http2)
 	limits.receive_window_bytes = window
-	limits.body_chunks = max(H2_BODY_CHUNKS, 2 * allowance, (window + H2_FRAME_BYTES - 1) / H2_FRAME_BYTES)
+	limits.stream_receive_window_bytes = window
+	limits.body_chunks = max(H2_BODY_CHUNKS, 2 * allowance)
 	limits.retained_body_bytes = max(H2_BODY_BUFFER, 2 * allowance * H2_FRAME_BYTES, window)
 	if h2.limits_validate(limits).kind != .None {
 		return false
@@ -403,22 +406,6 @@ h2_pump_events :: proc(task: ^Connection_Task) -> bool {
 		if !ok {
 			break
 		}
-		taken := false
-
-		// A WebSocket tunnel whose input queue is full defers this DATA event: it
-		// stays at the head of the engine queue, unborrowed, and the next poll
-		// returns it. Its flow-control credit stays withheld, so the peer is
-		// back-pressured instead of losing the stream.
-		if data, is_data := event.payload.(h2.Data_Event); is_data {
-			if stream := h2_upgrade_find(task, data.stream);
-			   stream != nil && stream.accepted && stream.input_count == len(stream.inputs) {
-				if h2.connection_event_defer(&session.engine, event.token).kind != .None {
-					session.failed = true
-				}
-				break
-			}
-		}
-
 		progress = true
 
 		switch value in event.payload {
@@ -446,18 +433,19 @@ h2_pump_events :: proc(task: ^Connection_Task) -> bool {
 				}
 			}
 		case h2.Data_Event:
+			// The octets wait in the stream's buffer in the engine. A tunnel
+			// reads them when its application does, and one nobody reads
+			// holds a window of them, no more. A request takes them into
+			// its body here. Anything else has no reader: its octets are
+			// dropped, and their connection credit comes back at once.
 			if stream := h2_upgrade_find(task, value.stream); stream != nil {
-				// A refused tunnel has no reader: drop the bytes and return their credit.
-				if stream.accepted {
-					taken = h2_upgrade_data(stream, event, value)
-
-					if !taken {
-						_ = h2.connection_reset(&session.engine, value.stream, .Cancel)
-						h2_upgrade_release(stream)
-					}
+				if !stream.accepted {
+					_ = h2.connection_read_drop(&session.engine, value.stream)
 				}
 			} else if request := h2_request_find(task, value.stream); request != nil {
-				taken = h2_request_data(request, event, value)
+				h2_request_data(request, value)
+			} else {
+				_ = h2.connection_read_drop(&session.engine, value.stream)
 			}
 		case h2.Stream_End_Event:
 			if stream := h2_upgrade_find(task, value.stream); stream != nil {
@@ -488,9 +476,7 @@ h2_pump_events :: proc(task: ^Connection_Task) -> bool {
 			h2_remember(session, value.stream)
 		}
 
-		if !taken {
-			_ = h2.connection_event_release(&session.engine, event.token)
-		}
+		_ = h2.connection_event_release(&session.engine, event.token)
 	}
 
 	return progress
@@ -1159,11 +1145,6 @@ h2_step :: proc(task: ^Connection_Task) -> async.Resume_Result {
 	return .Yield
 }
 
-H2_Upgrade_Input :: struct {
-	owner:  h2.Incoming_Data,
-	credit: h2.Data_Token,
-	offset: int,
-}
 H2_Upgrade :: struct {
 	parent:                                                                       ^Connection_Task,
 	handle:                                                                       h2.Stream_Handle,
@@ -1175,8 +1156,6 @@ H2_Upgrade :: struct {
 	// tunnel's ordinary response and the final FIN. Zero while an accepted
 	// tunnel runs, where the upgraded protocol owns its own timers.
 	deadline:                                                                     time.Tick,
-	inputs:                                                                       [H2_BODY_CHUNKS]H2_Upgrade_Input,
-	input_head, input_count:                                                      int,
 }
 
 h2_upgrade_find :: proc(task: ^Connection_Task, handle: h2.Stream_Handle) -> ^H2_Upgrade {
@@ -1211,12 +1190,10 @@ h2_upgrade_release :: proc(stream: ^H2_Upgrade) {
 	parent := stream.parent
 	session := parent.http2
 
-	for &entry in stream.inputs {
-		if entry.credit != (h2.Data_Token{}) {
-			_ = h2.connection_discard(&session.engine, entry.credit)
-		}
-
-		h2.incoming_data_destroy(&entry.owner)
+	// What the tunnel never read goes: the engine reaps no stream that
+	// still holds octets.
+	if session.engine_ready {
+		_ = h2.connection_read_drop(&session.engine, stream.handle)
 	}
 
 	task := &stream.connection
@@ -1394,28 +1371,15 @@ h2_upgrade_open :: proc(parent: ^Connection_Task, event: h2.Headers_Event) -> bo
 	return true
 }
 
-h2_upgrade_data :: proc(stream: ^H2_Upgrade, event: h2.Event_View, value: h2.Data_Event) -> bool {
+// The octets the tunnel's peer sent and its application has not read.
+h2_upgrade_unread :: proc(stream: ^H2_Upgrade) -> int {
 	session := stream.parent.http2
-
-	if stream.input_count == len(stream.inputs) {
-		return false
+	if session == nil || !session.engine_ready {
+		return 0
 	}
+	receive, known := h2.connection_stream_receive(&session.engine, stream.handle)
 
-	at := (stream.input_head + stream.input_count) % len(stream.inputs)
-	entry := &stream.inputs[at]
-
-	if h2.connection_data_take(&session.engine, event.token, &entry.owner).kind != .None {
-		return false
-	}
-
-	entry.credit = value.consumption
-	stream.input_count += 1
-
-	if value.end_stream {
-		stream.remote_end = true
-	}
-
-	return true
+	return receive.unread if known else 0
 }
 h2_upgrade_read :: proc(data: rawptr, destination: []u8, deadline: async.Deadline) -> (int, async.Error) {
 	stream := cast(^H2_Upgrade)data
@@ -1433,36 +1397,14 @@ h2_upgrade_read :: proc(data: rawptr, destination: []u8, deadline: async.Deadlin
 		return 0, {}
 	}
 
-	for stream.input_count > 0 {
-		entry := &stream.inputs[stream.input_head]
-		bytes, ok := h2.incoming_data_bytes(&entry.owner)
-
-		if !ok {
-			return 0, {kind = .Closed}
-		}
-
-		n := copy(destination, bytes[entry.offset:])
-		entry.offset += n
-
-		if n > 0 {
-			_ = h2.connection_consume(&session.engine, entry.credit, u32(n))
-		}
-
-		if entry.offset == len(bytes) {
-			if len(bytes) == 0 {
-				_ = h2.connection_discard(&session.engine, entry.credit)
-			}
-
-			h2.incoming_data_destroy(&entry.owner)
-			entry^ = {}
-			stream.input_head = (stream.input_head + 1) % len(stream.inputs)
-			stream.input_count -= 1
-		}
-
-		// Empty/padding-only DATA is legal HTTP2 framing, not WebSocket EOF.
-		if n > 0 {
-			return n, {}
-		}
+	// Reading returns the octets' credit to the peer. Empty or padding-only
+	// DATA is legal HTTP/2 framing, not the end of the tunnel.
+	n, error := h2.connection_read(&session.engine, stream.handle, destination)
+	if error.kind != .None {
+		return 0, {kind = .Closed}
+	}
+	if n > 0 {
+		return n, {}
 	}
 
 	if stream.remote_end {
@@ -1514,7 +1456,7 @@ h2_upgrade_wait :: proc(data: rawptr, read, write: bool, deadline: async.Deadlin
 		return {kind = .Cancelled}
 	}
 
-	if read && (stream.input_count > 0 || stream.remote_end) {
+	if read && (stream.remote_end || h2_upgrade_unread(stream) > 0) {
 		return {}
 	}
 
@@ -2054,30 +1996,33 @@ h2_request_trailers :: proc(request: ^H2_Request, fields: []hpack.Field) {
 
 	task.request.trailers = trailers
 }
-h2_request_data :: proc(request: ^H2_Request, event: h2.Event_View, value: h2.Data_Event) -> bool {
+// Takes what the stream holds unread into the request's body. A request
+// that takes no more (it failed, it was answered early, or the body is over
+// its limit) drops it instead, so that the connection's credit comes back.
+h2_request_data :: proc(request: ^H2_Request, value: h2.Data_Event) {
 	engine := &request.parent.http2.engine
-	incoming: h2.Incoming_Data
+	receive, known := h2.connection_stream_receive(engine, request.handle)
+	unread := receive.unread if known else 0
+	taken := false
 
-	if h2.connection_data_take(engine, event.token, &incoming).kind != .None {
-		return false
-	}
-
-	bytes, ok := h2.incoming_data_bytes(&incoming)
-
-	if ok && request.receiving && !request.failed {
-		if len(bytes) > request.limit - request.body_len {
+	if unread > 0 && request.receiving && !request.failed {
+		if unread > request.limit - request.body_len {
 			_ = h2_request_emergency(&request.task, .Content_Too_Large)
 		} else {
 			// The body's storage follows the bytes actually received. A
 			// HEADERS frame alone never commits the whole limit, however
 			// large the application sets it.
-			switch request_body_reserve(&request.task, request.body_len + len(bytes), request.body_len, request.limit) {
+			switch request_body_reserve(&request.task, request.body_len + unread, request.body_len, request.limit) {
 			case .Grown:
-				copy(request.task.request.body[request.body_len:], bytes)
-				request.body_len += len(bytes)
+				n, error := h2.connection_read(engine, request.handle, request.task.request.body[request.body_len:][:unread])
+				request.body_len += n
+				taken = error.kind == .None && n == unread
 
 				if request.task.observed {
-					request.task.event.bytes_received += u64(len(bytes))
+					request.task.event.bytes_received += u64(n)
+				}
+				if !taken {
+					request.failed = true
 				}
 			case .Refused:
 				// As on HTTP/1.1: the request's budget is spent.
@@ -2088,8 +2033,9 @@ h2_request_data :: proc(request: ^H2_Request, event: h2.Event_View, value: h2.Da
 		}
 	}
 
-	_ = h2.connection_discard(engine, value.consumption)
-	h2.incoming_data_destroy(&incoming)
+	if !taken {
+		_ = h2.connection_read_drop(engine, request.handle)
+	}
 
 	if value.end_stream {
 		request.body_open = false
@@ -2098,8 +2044,6 @@ h2_request_data :: proc(request: ^H2_Request, event: h2.Event_View, value: h2.Da
 	if value.end_stream && request.receiving {
 		h2_request_complete(&request.task)
 	}
-
-	return true
 }
 // Headers are copied by the engine before these bounded stack buffers expire.
 h2_request_headers :: proc(request: ^H2_Request, trailers: bool) -> h2.Error {

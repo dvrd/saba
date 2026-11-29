@@ -89,6 +89,11 @@ h2w_tunnel :: proc(data: rawptr, io: ^Upgrade_IO) -> async.Resume_Result {
 	}
 }
 
+// A tunnel whose application ends at once and reads nothing.
+h2w_deaf :: proc(_: rawptr, _: ^Upgrade_IO) -> async.Resume_Result {
+	return .Done
+}
+
 // A tunnel whose application reads one octet of what its peer sent and ends.
 h2w_hasty :: proc(_: rawptr, io: ^Upgrade_IO) -> async.Resume_Result {
 	first: [1]u8
@@ -128,6 +133,8 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 		return {status = .OK, upgrade = {data = state, resume = h2w_tunnel, drop = proc(_: rawptr) {}}}
 	case "/hasty":
 		return {status = .OK, upgrade = {data = state, resume = h2w_hasty, drop = proc(_: rawptr) {}}}
+	case "/deaf":
+		return {status = .OK, upgrade = {data = state, resume = h2w_deaf, drop = proc(_: rawptr) {}}}
 	case "/many":
 		headers := make([]Header, 100, request.allocator)
 		for &header in headers {
@@ -542,6 +549,19 @@ h2_tunnel_burst_of_small_data_frames_is_backpressured_not_reset :: proc(t: ^test
 // which has room for twice its stream allowance and no more.
 @(test)
 h2_tunnel_that_ends_with_unread_data_frees_its_stream :: proc(t: ^testing.T) {
+	h2w_short_tunnels(t, "/hasty")
+}
+
+// The same for a tunnel that has ended before its peer's data is taken in:
+// the data then belongs to no reader at all.
+@(test)
+h2_data_for_a_tunnel_that_has_ended_frees_its_stream :: proc(t: ^testing.T) {
+	h2w_short_tunnels(t, "/deaf")
+}
+
+// Opens more tunnels than a connection has room for streams, one after the
+// other. Each carries data and the end of the peer's side with its request.
+h2w_short_tunnels :: proc(t: ^testing.T, $PATH: string) {
 	state := H2W_Server {
 		idle = H2W_PATIENCE,
 	}
@@ -559,10 +579,8 @@ h2_tunnel_that_ends_with_unread_data_frees_its_stream :: proc(t: ^testing.T) {
 				&wire,
 				stream,
 				false,
-				{{":method", "CONNECT"}, {":protocol", "websocket"}, {":scheme", "https"}, {":authority", "localhost"}, {":path", "/hasty"}},
+				{{":method", "CONNECT"}, {":protocol", "websocket"}, {":scheme", "https"}, {":authority", "localhost"}, {":path", PATH}},
 			)
-			// The data and the end of the peer's side arrive with the
-			// request, before the tunnel has ended.
 			h2w_frame(&wire, 0, 1, stream, []u8{'u', 'n', 'r', 'e', 'a', 'd'})
 			if !testing.expect(t, h2w_send(peer, wire[:])) {
 				return

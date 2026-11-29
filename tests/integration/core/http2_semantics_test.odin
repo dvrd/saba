@@ -1,5 +1,6 @@
 package saba_core
 
+import "shared:async/tls"
 import "core:sync"
 import "core:testing"
 import "core:time"
@@ -495,6 +496,144 @@ h2_connection_waits_for_the_peer_after_its_final_goaway :: proc(t: ^testing.T) {
 		// under load only makes this longer.
 		waited := time.tick_since(final)
 		testing.expectf(t, waited >= H2_LINGER / 2, "the server closed %v after its final GOAWAY", waited)
+	})
+}
+
+// A connection error ends the connection with a GOAWAY that names it, and the
+// peer is owed that frame as much as the one that ends a shutdown. A client
+// with requests under way is still sending when the error happens. The server
+// used to close as soon as the GOAWAY was written: what the client sent next
+// met a closed socket, and the reset that answered it took the unread GOAWAY
+// along. The server now waits for the peer here too, and serves nothing while
+// it waits.
+@(test)
+h2_connection_error_goaway_reaches_a_peer_that_keeps_sending :: proc(t: ^testing.T) {
+	state := H2W_Server {
+		idle = H2W_PATIENCE,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		wire: [dynamic]u8
+		defer delete(wire)
+		// DATA on stream 0 is a connection error (RFC 9113 section 6.1).
+		h2w_frame(&wire, 0, 0, 0, []u8{'x'})
+		if !testing.expect(t, h2w_preface(peer) && h2w_send(peer, wire[:])) {
+			return
+		}
+		// The peer reads nothing yet. Once the server has had the time to
+		// write its GOAWAY the peer sends a request, and leaves a reset the
+		// time to come back before it reads.
+		time.sleep(100 * time.Millisecond)
+		clear(&wire)
+		h2w_get(&wire, 1, "/")
+		_ = h2w_send(peer, wire[:])
+		time.sleep(100 * time.Millisecond)
+		code := -1
+		for code < 0 {
+			frame, ok := h2w_next(peer)
+			if !ok {
+				break
+			}
+			if frame.kind == 7 {
+				code = int(h2w_code(frame))
+			}
+		}
+		if !testing.expectf(t, code == 1, "the peer read %d, not GOAWAY(PROTOCOL_ERROR)", code) {
+			return
+		}
+		// The peer never closes: the server does, a bounded wait later.
+		final := time.tick_now()
+		for {
+			frame, ok := h2w_next(peer)
+			if !ok {
+				break
+			}
+			testing.expect(t, frame.stream != 1, "a request sent after the connection error was answered")
+		}
+		testing.expect(t, time.tick_since(final) < H2W_PATIENCE / 2, "a connection that failed was never closed")
+		testing.expect_value(t, sync.atomic_load(&state.handled), 0)
+	})
+}
+
+// The wait is for the peer to read the GOAWAY, not for the requests the
+// connection had under way: those end when the connection fails, a whole wait
+// before it closes.
+@(test)
+h2_connection_error_ends_its_requests_before_the_wait :: proc(t: ^testing.T) {
+	state := H2W_Server {
+		idle = H2W_PATIENCE,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		wire: [dynamic]u8
+		defer delete(wire)
+		h2w_get(&wire, 1, "/watched")
+		if !testing.expect(t, h2w_preface(peer) && h2w_send(peer, wire[:])) {
+			return
+		}
+		for started := time.tick_now(); sync.atomic_load(&state.handled) == 0; {
+			if !testing.expect(t, time.tick_since(started) < H2W_PATIENCE / 2, "the request was never handled") {
+				return
+			}
+			time.sleep(time.Millisecond)
+		}
+		clear(&wire)
+		h2w_frame(&wire, 0, 0, 0, []u8{'x'})
+		_ = h2w_send(peer, wire[:])
+		// The peer never closes, so the server waits H2_LINGER out.
+		for {
+			if _, ok := h2w_next(peer); !ok {
+				break
+			}
+		}
+		closed := time.tick_now()._nsec
+		dropped := sync.atomic_load(&state.dropped)
+		if testing.expect(t, dropped != 0, "the request of a connection that failed was never given up") {
+			ahead := time.Duration(closed - dropped)
+			testing.expectf(t, ahead >= H2_LINGER / 2, "the request ended %v before its connection closed", ahead)
+		}
+	})
+}
+
+// The wait ends when the peer closes. A peer that has read the GOAWAY and
+// gone holds no connection of the server for the rest of H2_LINGER.
+@(test)
+h2_connection_error_wait_ends_when_the_peer_closes :: proc(t: ^testing.T) {
+	state := H2W_Server {
+		idle = H2W_PATIENCE,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		wire: [dynamic]u8
+		defer delete(wire)
+		h2w_frame(&wire, 0, 0, 0, []u8{'x'})
+		if !testing.expect(t, h2w_preface(peer) && h2w_send(peer, wire[:])) {
+			return
+		}
+		for {
+			frame, ok := h2w_next(peer)
+			if !testing.expect(t, ok, "connection ended before its GOAWAY") {
+				return
+			}
+			if frame.kind == 7 {
+				break
+			}
+		}
+		capacity, _ := server_capacity(&state.control)
+		testing.expect_value(t, capacity.active, 1)
+		_ = tls.abort(&peer.conn)
+		closed := time.tick_now()
+		for {
+			capacity, _ = server_capacity(&state.control)
+			if capacity.active == 0 {
+				break
+			}
+			if !testing.expect(t, time.tick_since(closed) < H2W_PATIENCE / 2, "the connection of a peer that closed was never given up") {
+				return
+			}
+			time.sleep(time.Millisecond)
+		}
+		// Without the peer's close the server would have waited H2_LINGER
+		// from its GOAWAY, which the peer has only just read.
+		kept := time.tick_since(closed)
+		testing.expectf(t, kept < H2_LINGER * 3 / 4, "the server kept the connection %v after its peer had closed", kept)
 	})
 }
 

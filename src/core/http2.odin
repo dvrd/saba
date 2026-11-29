@@ -104,8 +104,11 @@ HTTP2_Session :: struct {
 	// Set during a pass by a stream producer that yielded: it armed no timer
 	// and asks for another turn.
 	yielded:                                   bool,
-	// The final GOAWAY is written and the connection waits for the peer to
-	// close (H2_LINGER).
+	// A connection that failed has written to the peer since: its GOAWAY,
+	// which the peer has yet to read.
+	parting:                                   bool,
+	// The final GOAWAY is written, after a shutdown or after a connection
+	// error, and the connection waits for the peer to close (H2_LINGER).
 	lingering:                                 bool,
 	// The engine's output lent to the write in flight, and how many writes
 	// the connection has started.
@@ -267,18 +270,7 @@ h2_destroy :: proc(task: ^Connection_Task) {
 		return
 	}
 
-	for stream in session.upgrades {
-		if stream != nil {
-			h2_upgrade_release(stream)
-		}
-	}
-
-	for request in session.requests {
-		if request != nil {
-			h2_request_release(request, false, .Shutdown)
-		}
-	}
-
+	h2_release_streams(task)
 	task.http2 = nil
 
 	if session.engine_ready {
@@ -299,6 +291,23 @@ h2_destroy :: proc(task: ^Connection_Task) {
 	}
 
 	h2_session_free(session)
+}
+
+// Ends every request and tunnel of a connection that serves no more.
+h2_release_streams :: proc(task: ^Connection_Task) {
+	session := task.http2
+
+	for stream in session.upgrades {
+		if stream != nil {
+			h2_upgrade_release(stream)
+		}
+	}
+
+	for request in session.requests {
+		if request != nil {
+			h2_request_release(request, false, .Shutdown)
+		}
+	}
 }
 
 h2_shutdown :: proc(task: ^Connection_Task) {
@@ -616,7 +625,9 @@ h2_check_deadlines :: proc(task: ^Connection_Task) -> bool {
 
 h2_read :: proc(task: ^Connection_Task) -> (bool, bool) {
 	session := task.http2
-	if session.failed || session.peer_gone {
+	// A connection that failed reads again once its GOAWAY is written, and
+	// only to see the peer close (h2_finished).
+	if session.peer_gone || session.failed && !session.lingering {
 		return false, false
 	}
 	if session.ingress_len == len(session.ingress) {
@@ -636,7 +647,7 @@ h2_read :: proc(task: ^Connection_Task) -> (bool, bool) {
 	// it from two clock samples would repeatedly cancel the same read under load.
 	n, error := transport_read(task, session.ingress[session.ingress_len:], session.read_deadline)
 
-	if n > 0 {
+	if n > 0 && !session.failed {
 		session.ingress_len += n
 		session.idle_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.idle)
 	}
@@ -805,6 +816,11 @@ h2_written :: proc(task: ^Connection_Task, n: int, error: async.Error) -> (bool,
 		return false, false
 	}
 
+	// What a connection writes after it failed is its parting word.
+	if session.failed {
+		session.parting = true
+	}
+
 	if h2.connection_output_advance(&session.engine, session.output_token, n).kind != .None {
 		session.failed = true
 	} else if task.observed {
@@ -922,38 +938,49 @@ h2_finished :: proc(task: ^Connection_Task) -> bool {
 	if pending {
 		return false
 	}
+
 	if session.failed {
-		return true
+		// A connection that failed and has told the peer nothing since
+		// leaves nothing for the peer to read: it closes at once.
+		if !session.parting {
+			return true
+		}
+	} else {
+		if h2_has_streams(task) {
+			return false
+		}
+
+		if !session.shutdown {
+			return false
+		}
+		stats, ok := h2.connection_shutdown_status(&session.engine)
+		if !ok {
+			return false
+		}
+
+		if stats.phase == .Aborted {
+			return true
+		}
+
+		if stats.phase != .Draining && stats.phase != .Complete {
+			return false
+		}
 	}
 
-	if h2_has_streams(task) {
-		return false
-	}
-
-	if !session.shutdown {
-		return false
-	}
-	stats, ok := h2.connection_shutdown_status(&session.engine)
-	if !ok {
-		return false
-	}
-
-	if stats.phase == .Aborted {
-		return true
-	}
-
-	if stats.phase != .Draining && stats.phase != .Complete {
-		return false
-	}
-
-	// The final GOAWAY is written. Closing now would reset the connection if
-	// the peer has sent anything this side did not read, and a reset discards
-	// what the peer has not read yet either, that GOAWAY included. The peer
-	// closes once it has read it: the connection waits for that, reading and
-	// ignoring what still arrives, until the close deadline says the peer is
-	// gone.
+	// The final GOAWAY is written: the one that ends a shutdown, or the one
+	// that names a connection error. Closing now would reset the connection
+	// if the peer has sent anything this side did not read, or sends anything
+	// more, and after a reset the peer may never see what it had not read
+	// yet, that GOAWAY included: a reset where it was owed the reason and the
+	// last stream that was served. The peer closes once it has read it: the
+	// connection waits for that, reading and ignoring what still arrives,
+	// until the close deadline says the peer is gone. A connection that
+	// failed serves nothing while it waits.
 	if !session.lingering {
 		session.lingering = true
+		if session.failed {
+			h2_release_streams(task)
+		}
 		linger := time.tick_add(time.tick_now(), H2_LINGER)
 		h2_earlier(&session.close_deadline, linger)
 	}

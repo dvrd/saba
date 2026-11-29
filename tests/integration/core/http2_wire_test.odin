@@ -49,6 +49,8 @@ H2W_Server :: struct {
 	parent:   ^Connection_Task,
 	// /later answers once this gate is opened.
 	gate:     Waiting_Gate,
+	// When the request held by /watched was given up, as a tick; zero until then.
+	dropped:  i64,
 }
 
 H2W_Frame :: struct {
@@ -64,6 +66,10 @@ H2W_Peer :: struct {
 
 h2w_hold :: proc(_: rawptr, _: ^Deferred_IO) -> (Response, Deferred_Step) {
 	return {}, .Waiting
+}
+
+h2w_dropped :: proc(data: rawptr) {
+	sync.atomic_store(&(cast(^H2W_Server)data).dropped, time.tick_now()._nsec)
 }
 
 h2w_tunnel :: proc(data: rawptr, io: ^Upgrade_IO) -> async.Resume_Result {
@@ -96,6 +102,8 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 	switch request.path {
 	case "/hold":
 		return {deferred = {poll = h2w_hold, drop = proc(_: rawptr) {}, timeout = 3 * time.Second}}
+	case "/watched":
+		return {deferred = {data = state, poll = h2w_hold, drop = h2w_dropped, timeout = H2W_PATIENCE - time.Second}}
 	case "/later":
 		return waiting_later(&state.gate, H2W_PATIENCE - time.Second)
 	case "/yields":
@@ -520,44 +528,58 @@ h2_tunnel_burst_of_small_data_frames_is_backpressured_not_reset :: proc(t: ^test
 // for every pair with no limit. The connection now ends with ENHANCE_YOUR_CALM.
 @(test)
 h2_rapid_reset_ends_the_connection_with_enhance_your_calm :: proc(t: ^testing.T) {
-	state: H2W_Server
+	state := H2W_Server {
+		idle = H2W_PATIENCE,
+	}
 	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
 		if !testing.expect(t, h2w_preface(peer)) {
 			return
 		}
+		// Twice the allowance in one go, as an attacker sends it: the peer
+		// reads nothing in between and waits for nothing.
+		PAIRS :: 2 * H2_RESET_BURST
 		wire: [dynamic]u8
 		defer delete(wire)
-		calm := false
-		stream := u32(1)
-		// Each round is synchronised on its PING so no request is left unread
-		// when the server closes.
-		rounds: for _ in 0 ..< 2 * H2_RESET_BURST {
-			clear(&wire)
+		for i in 0 ..< PAIRS {
+			stream := u32(2 * i + 1)
 			h2w_get(&wire, stream, "/")
 			h2w_frame(&wire, 3, 0, stream, []u8{0, 0, 0, 8})
-			h2w_frame(&wire, 6, 0, 0, []u8{1, 2, 3, 4, 5, 6, 7, 8})
-			stream += 2
-			if !h2w_send(peer, wire[:]) {
+		}
+		started := time.tick_now()
+		if !testing.expect(t, h2w_send(peer, wire[:])) {
+			return
+		}
+		// The server ends the connection with most of the burst still unread,
+		// and its GOAWAY has to reach the peer all the same.
+		code, last := -1, 0
+		for code < 0 {
+			frame, ok := h2w_next(peer)
+			if !ok {
 				break
 			}
-			for {
-				frame, ok := h2w_next(peer)
-				if !ok {
-					break rounds
-				}
-				if frame.kind == 7 {
-					testing.expect_value(t, h2w_code(frame), u32(11))
-					calm = true
-					break rounds
-				}
-				if frame.kind == 6 && frame.flags & 1 != 0 {
-					break
-				}
+			if frame.kind == 7 && len(frame.payload) >= 8 {
+				code = int(h2w_code(frame))
+				payload := frame.payload
+				last = int(payload[0] & 0x7f) << 24 | int(payload[1]) << 16 | int(payload[2]) << 8 | int(payload[3])
 			}
 		}
-		testing.expect(t, calm, "rapid reset was never answered with GOAWAY(ENHANCE_YOUR_CALM)")
+		if !testing.expectf(t, code == 11, "rapid reset was answered with %d, not GOAWAY(ENHANCE_YOUR_CALM)", code) {
+			return
+		}
+		// A reset spends a token and a second gives fifty back: the handler
+		// ran for the allowance, not for the burst. The GOAWAY names every
+		// stream that was served, so the peer knows what it may send again.
+		#assert(PAIRS > H2_RESET_BURST + 1 + 2 * H2_RESET_REFILL)
+		seconds := int(time.tick_since(started) / time.Second) + 2
 		handled := sync.atomic_load(&state.handled)
-		testing.expect(t, handled <= H2_RESET_BURST + H2_RESET_REFILL * 10, "handler kept running for reset streams")
+		testing.expectf(
+			t,
+			handled <= H2_RESET_BURST + 1 + H2_RESET_REFILL * seconds,
+			"the handler ran for %d of %d reset streams",
+			handled,
+			PAIRS,
+		)
+		testing.expectf(t, handled <= (last + 1) / 2, "%d requests were handled, and the GOAWAY names stream %d as the last", handled, last)
 	})
 }
 
@@ -627,6 +649,60 @@ h2_reset_allowance_refills_and_tolerates_ordinary_cancellation :: proc(t: ^testi
 	session.reset_refill = time.tick_add(time.tick_now(), -time.Hour)
 	h2_refill(&session)
 	testing.expect_value(t, left(&session), H2_RESET_BURST)
+}
+
+// A connection that failed waits for the peer only when it has written since:
+// then its GOAWAY is under way and the peer has yet to read it. One that
+// failed in silence, out of memory for instance, has nothing the peer could
+// read, and closes at once.
+@(test)
+h2_failed_connection_waits_only_for_what_it_wrote :: proc(t: ^testing.T) {
+	session: HTTP2_Session
+	session.limits = h2_make_limits(8)
+	if !testing.expect(
+		t,
+		h2.connection_init(&session.engine, {role = .Server, limits = session.limits}, {max_stream_capacity = 16}, context.allocator).kind ==
+		.None,
+	) {
+		return
+	}
+	session.engine_ready = true
+	defer h2.connection_destroy(&session.engine)
+	task: Connection_Task
+	task.http2 = &session
+
+	// Nothing is queued: the engine's first SETTINGS are taken as written.
+	_ = h2.connection_feed(&session.engine, nil, 0)
+	for {
+		view, borrowed := h2.connection_output_front(&session.engine)
+		if !borrowed {
+			break
+		}
+		_ = h2.connection_output_advance(&session.engine, view.token, len(view.bytes))
+	}
+	if !testing.expect(t, !h2_output_pending(&session)) {
+		return
+	}
+	testing.expect(t, !h2_finished(&task), "a connection with nothing wrong was given up")
+
+	session.failed = true
+	testing.expect(t, h2_finished(&task), "a connection that failed in silence waited for its peer")
+	testing.expect(t, !session.lingering)
+
+	session.parting = true
+	before := time.tick_now()
+	testing.expect(t, !h2_finished(&task), "a connection that failed closed on its GOAWAY")
+	testing.expect(t, session.lingering)
+	after := time.tick_now()
+	testing.expect(
+		t,
+		time.tick_diff(before, session.close_deadline) >= H2_LINGER && time.tick_diff(after, session.close_deadline) <= H2_LINGER,
+		"the wait for the peer is not H2_LINGER",
+	)
+
+	// The peer closed, or the wait ran out.
+	session.peer_gone = true
+	testing.expect(t, h2_finished(&task))
 }
 
 // Targets no handler expects are answered 400, an over-limit content-length

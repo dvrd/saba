@@ -16,8 +16,24 @@ S3_Result :: struct {
 }
 
 load_s3_config :: aws.load_s3_config
-s3_config_error :: aws.s3_config_error
 s3_download_url :: aws.s3_download_url
+
+// English form of aws.s3_config_check. Callers match these strings.
+s3_config_error :: proc(config: S3_Config) -> string {
+	switch aws.s3_config_check(config) {
+	case .None, .Not_Configured:
+		return ""
+	case .Bucket_Or_Region_Missing:
+		return "S3 requires AWS_S3_BUCKET and AWS_REGION"
+	case .Invalid_Bucket:
+		return "Invalid S3 bucket name"
+	case .Invalid_Region:
+		return "Invalid AWS region"
+	case .Invalid_Endpoint:
+		return "S3 endpoint must be an HTTPS origin"
+	}
+	return ""
+}
 
 // Uncached resolution for scripts and one-shot tools. Every call resolves again
 // and can block for up to three metadata calls of 1500 ms each; the secret stays
@@ -101,17 +117,17 @@ s3_put :: proc(
 	content_type: string,
 ) -> S3_Result {
 	result := aws.s3_put(config, credentials, key, body, content_type)
-	return {status = result.status, ok = result.ok}
+	return {status = result.status, ok = result.error == .None}
 }
 
 s3_put_file :: proc(config: S3_Config, credentials: AWS_Credentials, key, path, content_type: string) -> S3_Result {
 	result := aws.s3_put_file(config, credentials, key, path, content_type)
 
-	return {status = result.status, ok = result.ok}
+	return {status = result.status, ok = result.error == .None}
 }
 
 s3_delete :: proc(config: S3_Config, credentials: AWS_Credentials, key: string) -> S3_Result {
 	result := aws.s3_delete(config, credentials, key)
 
-	return {status = result.status, ok = result.ok}
+	return {status = result.status, ok = result.error == .None}
 }

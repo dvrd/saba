@@ -2,7 +2,6 @@ package saba_core
 
 import http3 "shared:async/http/v3"
 import http "shared:async/http"
-import exchange "shared:async/http/exchange"
 import rt "base:runtime"
 import "core:mem"
 import budget "shared:async/budget"
@@ -14,7 +13,6 @@ import "core:strconv"
 import "core:sync"
 import "core:sys/posix"
 import "core:time"
-import credential_store "shared:async/tls/credentials/store"
 import async "shared:async"
 
 // Optional UDP listener on the ordinary server runtime. Credentials are borrowed
@@ -41,10 +39,12 @@ Http3_Config :: struct {
 	// HTTP3_CONNECTIONS_PER_ADDRESS; a value of max_connections or more lifts
 	// the limit.
 	max_connections_per_address: int,
-	// With retry tokens, connections are admitted without the Retry round trip
-	// while fewer than retry_above are held, and challenged once the table is
-	// that full. Zero selects half the table. retry_every_connection challenges
-	// every new connection instead. Both are ignored without retry.
+	// Without retry tokens, zero lets the listener keep its own Retry key and
+	// challenge new connections while the table is under pressure. Negative
+	// turns Retry off. With retry tokens, connections are admitted without the
+	// Retry round trip while fewer than retry_above are held, and challenged
+	// once the table is that full. Zero selects half the table.
+	// retry_every_connection challenges every new connection instead.
 	retry_above:             int,
 	retry_every_connection:  bool,
 	// The UDP receive buffer the listener asks its socket for, in bytes. A
@@ -54,6 +54,29 @@ Http3_Config :: struct {
 	// the system's default. The system caps the request (net.core.rmem_max on
 	// Linux, about 208 KiB unless raised) and a refusal is not an error.
 	receive_buffer_bytes:    int,
+	// Request streams one connection may have open at once. Zero selects
+	// http3.REQUEST_STREAMS (100). At most http3.MAX_REQUEST_STREAMS.
+	max_request_streams:     int,
+	// How long an established connection may hold no open request. Zero
+	// follows the idle timeout, so PINGs do not keep a quiet connection.
+	// Negative turns the rule off.
+	request_idle_timeout:    time.Duration,
+	// How long an established connection accepts new requests. Zero is off.
+	max_connection_duration: time.Duration,
+	// Octets a second a peer must take of a response once response_rate_grace
+	// has passed. Zero selects http3.RESPONSE_MIN_RATE (500) after
+	// http3.RESPONSE_RATE_GRACE (20s). Negative turns the rule off. Tunnels
+	// are exempt.
+	response_min_rate:       int,
+	response_rate_grace:     time.Duration,
+	// Peer-provoked work that serves no request: a reset before the response
+	// is done, and a request turned away because every stream is taken. Zero
+	// selects http3.UNPRODUCTIVE_FRAMES (200), refilled at
+	// http3.UNPRODUCTIVE_REFILL (50) a second. Negative turns the budget off.
+	unproductive_frames:     int,
+	unproductive_refill:     int,
+	// Never answer expect: 100-continue. Zero still sends 100 Continue.
+	no_continue:             bool,
 	early_request_policy:    proc(_: rawptr, _: ^Request) -> bool,
 	early_request_data:      rawptr,
 	reset:                   ^quic.Reset_Secrets,
@@ -66,7 +89,10 @@ Http3_Config :: struct {
 	retry:                   ^quic.Retry_Tokens,
 	enabled:                 bool,
 	endpoint:                net.Endpoint,
-	credentials:             ^credential_store.Store,
+	// Borrowed until the listener closes. One of this slice and get_certificate.
+	certificates:            []^tls.Certificate,
+	get_certificate:         tls.Get_Certificate,
+	get_certificate_user:    rawptr,
 	handler:                 Handler,
 	handler_data:            rawptr,
 	// Legacy response representation limit; zero uses the transport finite cap.
@@ -96,9 +122,15 @@ http3_limits_valid :: proc(config: Http3_Config) -> bool {
 		config.max_request_field_bytes >= 0 &&
 		config.max_request_field_bytes <= http3.MAX_REQUEST_FIELD_BYTES &&
 		config.max_connections_per_address >= 0 &&
-		config.retry_above >= 0 &&
+		(config.retry_above >= 0 || config.retry == nil) &&
 		config.retry_above <= table &&
 		!(config.retry_every_connection && config.retry_above > 0) &&
+		config.max_request_streams >= 0 &&
+		config.max_request_streams <= http3.MAX_REQUEST_STREAMS &&
+		config.max_connection_duration >= 0 &&
+		config.response_rate_grace >= 0 &&
+		config.unproductive_refill >= 0 &&
+		config.unproductive_refill <= http3.MAX_UNPRODUCTIVE_REFILL &&
 		http3.receive_buffer_valid(config.receive_buffer_bytes) \
 	)
 }
@@ -134,6 +166,27 @@ http3_limits :: proc(config: Http3_Config) -> Http3_Limits {
 	}
 
 	return limits
+}
+
+// The listener values handed to the engine. Zero selects the engine's rule.
+// A negative retry_above, request_idle_timeout, response_min_rate or
+// unproductive_frames turns that rule off. With retry tokens, retry_above is
+// the resolved threshold (half the table unless the caller set one, or zero
+// when every connection is challenged).
+http3_listener_policy :: proc(
+	config: Http3_Config,
+) -> (
+	retry_above: int,
+	request_idle_timeout: time.Duration,
+	response_min_rate: int,
+	unproductive_frames: int,
+) {
+	retry_above = config.retry_above
+	if config.retry != nil {
+		retry_above = http3_limits(config).retry_above
+	}
+
+	return retry_above, config.request_idle_timeout, config.response_min_rate, config.unproductive_frames
 }
 
 Http3 :: struct {
@@ -175,7 +228,10 @@ Http3_Request :: struct {
 }
 
 http3_listen :: proc(state: ^Http3) -> (port: int, ok: bool) {
-	if state == nil || !state.config.enabled || state.runtime == nil || state.config.credentials == nil {
+	if state == nil ||
+	   !state.config.enabled ||
+	   state.runtime == nil ||
+	   (len(state.config.certificates) == 0 && state.config.get_certificate == nil) {
 		return 0, false
 	}
 
@@ -210,6 +266,8 @@ http3_listen :: proc(state: ^Http3) -> (port: int, ok: bool) {
 	}
 
 	limits := http3_limits(state.config)
+	retry_above, request_idle_timeout, response_min_rate, unproductive_frames :=
+		http3_listener_policy(state.config)
 	state.live.config = {
 		request_phases          = http3_phase_policy(state.config.request_phases, state.runtime.timeouts),
 		request_timeout         = state.config.request_timeout,
@@ -225,7 +283,9 @@ http3_listen :: proc(state: ^Http3) -> (port: int, ok: bool) {
 		qpack                   = state.config.qpack,
 		retry                   = state.config.retry,
 		endpoint                = state.config.endpoint,
-		credentials             = state.config.credentials,
+		certificates            = state.config.certificates,
+		get_certificate         = state.config.get_certificate,
+		get_certificate_user    = state.config.get_certificate_user,
 		on_request              = http3_poll,
 		on_request_user         = state,
 		on_request_release      = http3_release,
@@ -234,7 +294,15 @@ http3_listen :: proc(state: ^Http3) -> (port: int, ok: bool) {
 		max_request_fields      = limits.max_request_fields,
 		max_request_field_bytes = limits.max_request_field_bytes,
 		max_connections_per_address = limits.max_connections_per_address,
-		retry_above             = limits.retry_above,
+		max_request_streams     = state.config.max_request_streams,
+		retry_above             = retry_above,
+		request_idle_timeout    = request_idle_timeout,
+		max_connection_duration = state.config.max_connection_duration,
+		response_min_rate       = response_min_rate,
+		response_rate_grace     = state.config.response_rate_grace,
+		unproductive_frames     = unproductive_frames,
+		unproductive_refill     = state.config.unproductive_refill,
+		no_continue             = state.config.no_continue,
 		receive_buffer_bytes    = state.config.receive_buffer_bytes,
 	}
 
@@ -323,10 +391,11 @@ http3_wait :: proc(state: ^Http3) -> async.Resume_Result {
 			deadline = async.deadline_after(executor, wait)
 		}
 
-		#partial switch async.wait_datagram(state._watch, true, write, deadline).kind {
-		case .Pending:
+		waited := async.wait_datagram(state._watch, true, write, deadline)
+		if waited == .Pending {
 			return .Waiting
-		case .None, .Timeout:
+		}
+		if waited == nil || waited == .Deadline_Exceeded {
 			// Readable or writable, or a timer is due: step again.
 			return .Yield
 		}
@@ -340,7 +409,7 @@ http3_wait :: proc(state: ^Http3) -> async.Resume_Result {
 	// Never replace an earlier stream or deferred watchdog.
 	error := async.sleep_until_earlier(executor, async.deadline_after(executor, time.Millisecond))
 
-	return .Waiting if error.kind == .Pending else .Yield
+	return .Waiting if error == .Pending else .Yield
 }
 
 // Hands the runtime a close-on-exec duplicate of the listener's socket to
@@ -358,7 +427,7 @@ http3_watch :: proc(state: ^Http3) -> bool {
 	}
 
 	watch, error := async.adopt_udp(&state.runtime.executor, &state.task, net.UDP_Socket(duplicate))
-	if error.kind != .None {
+	if error != nil {
 		return false
 	}
 
@@ -591,7 +660,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		}
 	}
 
-	headers, he := make([]http3.Field, len(response.headers) + extra, task.request.allocator)
+	headers, he := make([]http3.Field, len(response.headers) + extra + 1, task.request.allocator)
 	if he != nil {
 		return .Failed
 	}
@@ -611,13 +680,14 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		if http3_skip_response_header(name) {
 			continue
 		}
-		if !http3_field_valid(name, field.value) {
+		value := http.header_value_trim(field.value)
+		if !http3_field_valid(name, value) {
 			representable = false
 			break
 		}
 		headers[count] = {
 			name          = name,
-			value         = field.value,
+			value         = value,
 			never_indexed = name == "set-cookie" || name == "authorization",
 		}
 		count += 1
@@ -637,6 +707,29 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 			headers[count] = {
 				name  = "content-length",
 				value = strconv.write_int(storage, length, 10),
+			}
+			count += 1
+		}
+	}
+
+	// A final response carries Date unless the handler set one. A section that
+	// is already full keeps the handler's fields and leaves Date off.
+	if representable && int(response.status) >= 200 && count < HTTP3_RESPONSE_FIELDS {
+		dated := false
+		for i in 0 ..< count {
+			if headers[i].name == "date" {
+				dated = true
+				break
+			}
+		}
+		if !dated {
+			storage, date_error := make([]u8, http.DATE_LENGTH, task.request.allocator)
+			if date_error != nil {
+				return .Failed
+			}
+			headers[count] = {
+				name  = "date",
+				value = http.date_format(storage, time.now()),
 			}
 			count += 1
 		}
@@ -665,13 +758,14 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		if error != nil {
 			return .Failed
 		}
-		if trailer_field_forbidden(name) {
+		value := http.header_value_trim(field.value)
+		if trailer_field_forbidden(name) || !http.header_name_valid(name) || !http.header_value_valid(value) {
 			continue
 		}
 
 		trailers[kept] = {
 			name  = name,
-			value = field.value,
+			value = value,
 		}
 		kept += 1
 	}
@@ -706,29 +800,18 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 HTTP3_RESPONSE_FIELDS :: 63
 
 http3_skip_response_header :: proc(lower: string) -> bool {
-	switch lower {
-	case "connection", "proxy-connection", "keep-alive", "upgrade", "transfer-encoding", "te":
-		return true
-	}
-
-	return len(lower) > 0 && lower[0] == ':'
+	return http.response_header_forbidden_h2_h3(lower)
 }
 
+// A field the HTTP/3 wire layer will accept: a lowercase token name, and a
+// value with no control byte but HTAB and no SP or HTAB at either end.
 http3_field_valid :: proc(lower, value: string) -> bool {
-	if len(lower) == 0 {
+	if !http.header_name_valid(lower) || !http.header_value_valid(value) || http.header_value_trim(value) != value {
 		return false
 	}
 
-	for byte in transmute([]u8)lower {
-		switch byte {
-		case 'a' ..= 'z', '0' ..= '9', '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
-		case:
-			return false
-		}
-	}
-
-	for byte in transmute([]u8)value {
-		if byte == 0 || byte == '\r' || byte == '\n' {
+	for c in lower {
+		if c >= 'A' && c <= 'Z' {
 			return false
 		}
 	}
@@ -771,7 +854,7 @@ http3_stream_next :: proc(data: rawptr, dst: []u8) -> (int, http3.Stream_Status)
 		return 0, .Done
 	}
 
-	body, ok := exchange.body(&stream.exchange)
+	body, ok := async.exchange_body(&stream.exchange)
 	if !ok {
 		return 0, .Failed
 	}
@@ -783,7 +866,7 @@ http3_stream_next :: proc(data: rawptr, dst: []u8) -> (int, http3.Stream_Status)
 		// Destroy the accepted chunk before the next producer callback. The wire
 		// owns its bounded copy and never borrows producer storage across calls.
 		stream.pending = false
-		if !exchange.release_body(&stream.exchange) {
+		if !async.exchange_release_body(&stream.exchange) {
 			return 0, .Failed
 		}
 	}
@@ -911,7 +994,7 @@ http3_upgrade_response :: proc(
 	if !resource_copy_response(task, response) {
 		return true, .Failed
 	}
-	fields, error := make([]http3.Field, len(response.headers), task.request.allocator)
+	fields, error := make([]http3.Field, len(response.headers) + 1, task.request.allocator)
 
 	if error != nil {
 		return true, .Failed
@@ -928,7 +1011,8 @@ http3_upgrade_response :: proc(
 			continue
 		}
 
-		if !http3_field_valid(name, header.value) || count == HTTP3_RESPONSE_FIELDS {
+		value := http.header_value_trim(header.value)
+		if !http3_field_valid(name, value) || count == HTTP3_RESPONSE_FIELDS {
 			discard_request_response(&state.connection, response)
 			out.status = 500
 			return true, .Ready
@@ -936,7 +1020,25 @@ http3_upgrade_response :: proc(
 
 		fields[count] = {
 			name  = name,
-			value = header.value,
+			value = value,
+		}
+		count += 1
+	}
+	dated := false
+	for i in 0 ..< count {
+		if fields[i].name == "date" {
+			dated = true
+			break
+		}
+	}
+	if !dated && count < HTTP3_RESPONSE_FIELDS {
+		storage, date_error := make([]u8, http.DATE_LENGTH, task.request.allocator)
+		if date_error != nil {
+			return true, .Failed
+		}
+		fields[count] = {
+			name  = "date",
+			value = http.date_format(storage, time.now()),
 		}
 		count += 1
 	}
@@ -998,20 +1100,24 @@ http3_upgrade_expired :: proc(io: ^Http3_Upgrade_IO, deadline: async.Deadline) -
 http3_upgrade_error :: proc(status: http3.Connect_IO_Status) -> async.Error {
 	switch status {
 	case .None:
-		return {}; case .Pending:
-		return {kind = .Pending}; case .End:
-		return {kind = .Peer_Closed}; case .Cancelled:
-		return {kind = .Cancelled}; case .Failed:
-		return {kind = .Closed}
+		return nil
+	case .Pending:
+		return .Pending
+	case .End:
+		return .EOF
+	case .Cancelled:
+		return .Host_Cancelled
+	case .Failed:
+		return .Handle_Closed
 	}
 
-	return {kind = .Closed}
+	return .Handle_Closed
 }
 http3_upgrade_read :: proc(data: rawptr, dst: []u8, deadline: async.Deadline) -> (int, async.Error) {
 	io := cast(^Http3_Upgrade_IO)data
 
 	if http3_upgrade_expired(io, deadline) {
-		return 0, {kind = .Timeout}
+		return 0, .Deadline_Exceeded
 	}
 
 	n, status := http3.connect_read(io.endpoint, dst)
@@ -1023,7 +1129,7 @@ http3_upgrade_write :: proc(data: rawptr, src: []u8, deadline: async.Deadline) -
 	io := cast(^Http3_Upgrade_IO)data
 
 	if http3_upgrade_expired(io, deadline) {
-		return 0, {kind = .Timeout}
+		return 0, .Deadline_Exceeded
 	}
 
 	n, status := http3.connect_write(io.endpoint, src)
@@ -1035,11 +1141,11 @@ http3_upgrade_wait :: proc(data: rawptr, read, write: bool, deadline: async.Dead
 	io := cast(^Http3_Upgrade_IO)data
 
 	if io.endpoint.cancelled {
-		return {kind = .Cancelled}
+		return .Host_Cancelled
 	}
 
 	if http3_upgrade_expired(io, deadline) {
-		return {kind = .Timeout}
+		return .Deadline_Exceeded
 	}
 
 	if read && (io.endpoint.input_n > 0 || io.endpoint.remote_fin) {
@@ -1051,8 +1157,8 @@ http3_upgrade_wait :: proc(data: rawptr, read, write: bool, deadline: async.Dead
 	}
 
 	if deadline.epoch != 0 {
-		return async.sleep_until_earlier(&io.state.owner.runtime.executor, deadline)
+		return async.error_from_runtime(async.sleep_until_earlier(&io.state.owner.runtime.executor, deadline))
 	}
 
-	return {kind = .Pending}
+	return .Pending
 }

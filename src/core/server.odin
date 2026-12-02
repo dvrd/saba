@@ -11,7 +11,6 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import async "shared:async"
-import signal "shared:async/signal"
 
 CONNECTION_STEP_LIMIT :: 32
 RESPONSE_WRITE_CHUNK_BYTES :: 64 * mem.Kilobyte
@@ -45,6 +44,9 @@ Connection_Phase :: enum {
 	Write,
 	Produce,
 	Upgrade,
+	// The answer is written and closes the connection, and the client may
+	// still be sending the request it answers (HTTP1_LINGER_QUIET).
+	Linger,
 	// Negotiated ALPN is exactly "h2". HTTP/1 phases are not used.
 	HTTP2,
 }
@@ -94,6 +96,8 @@ Connection_Task :: struct {
 	phase, after_write:                                Connection_Phase,
 	finish_after_write:                                bool,
 	reuse_after_write, idle_registered:                bool,
+	// The response was queued before its request had arrived in full.
+	linger_after_write:                                bool,
 	requests_completed:                                int,
 	idle_previous, idle_next:                          ^Connection_Task,
 	deadline:                                          async.Deadline,
@@ -110,7 +114,7 @@ Connection_Task :: struct {
 	output:                                            [3][]u8,
 	streaming:                                         ^Response_Stream_State,
 	deferred:                                          Deferred_Response,
-	deferred_signal:                                   signal.Signal,
+	deferred_signal:                                   async.Signal,
 	deferred_expires:                                  time.Tick,
 	deferred_deadline:                                 async.Deadline,
 	deferred_buffer:                                   []u8,
@@ -119,10 +123,10 @@ Connection_Task :: struct {
 	upgrade_established:                               bool,
 	upgrade:                                           Upgrade,
 	upgrade_prefetched:                                []u8,
-	// Request body storage that outgrew its first arena block. It is owned by
-	// the request and released with it; body_target is the size it may reach.
-	body_owned:                                        []u8,
-	body_allocator:                                    mem.Allocator,
+	// Request body storage that outgrew its first arena block (Request_Body).
+	// It is owned by the request and released with it; body_target is the
+	// size it may reach.
+	body_store:                                        ^Request_Body,
 	body_target:                                       int,
 	// "100 Continue" owed before the body is read, and how much of it is written.
 	continue_pending:                                  bool,
@@ -158,7 +162,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			// cancelled before this invocation close it in finish_connection.
 			task.native_pending = false
 			socket, err := async.adopt(&task.runtime.executor, &task.task, conn.socket)
-			if err.kind != .None {
+			if err != nil {
 				return .Done
 			}
 			task.socket = socket
@@ -181,11 +185,11 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				return .Done
 			}
 			n, err := transport_read(task, task.header, task.deadline)
-			if err.kind == .Pending {
+			if err == .Pending {
 				return .Waiting
 			}
 			// Idle timeout/EOF has no admitted request and emits no extra event.
-			if err.kind != .None || n == 0 {
+			if err != nil || n == 0 {
 				return .Done
 			}
 			if !keep_alive_begin_request(task, n) {
@@ -240,11 +244,11 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			}
 
 			n, err := transport_read(task, task.header[task.header_used:], task.deadline)
-			if err.kind == .Pending {
+			if err == .Pending {
 				return .Waiting
 			}
 
-			if err.kind == .Timeout {
+			if async.is_timeout(err) {
 				observe_io_error(task, err)
 				if !queue_response(task, {status = .Request_Timeout}) {
 					return .Done
@@ -252,7 +256,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				continue
 			}
 
-			if err.kind != .None {
+			if err != nil {
 				observe_io_error(task, err)
 				return .Done
 			}
@@ -284,12 +288,11 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 
 			if task.body_used == len(task.request.body) && task.body_used < task.body_target {
 				// Storage follows the bytes that arrived, never the declared length.
-				if !request_body_grow(task) {
-					if resource_pressure(task) {
-						resource_reject(task)
-						continue
-					}
-
+				#partial switch request_body_grow(task) {
+				case .Refused:
+					resource_reject(task)
+					continue
+				case .Failed, .Full:
 					observe_failure(task, .Allocation_Error)
 					return .Done
 				}
@@ -312,11 +315,11 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			}
 
 			n, err := task_read(task, task.request.body[task.body_used:])
-			if err.kind == .Pending {
+			if err == .Pending {
 				return .Waiting
 			}
 
-			if err.kind == .Timeout {
+			if async.is_timeout(err) {
 				observe_io_error(task, err)
 				if !queue_response(task, {status = .Request_Timeout}) {
 					return .Done
@@ -324,7 +327,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				continue
 			}
 
-			if err.kind == .Peer_Closed {
+			if (err == .EOF || err == net.Connection_Error.Peer_Closed) {
 				observe_io_error(task, err)
 				if !queue_response(task, {status = .Bad_Request}) {
 					return .Done
@@ -332,7 +335,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				continue
 			}
 
-			if err.kind != .None {
+			if err != nil {
 				observe_io_error(task, err)
 				return .Done
 			}
@@ -360,16 +363,16 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 
 			if len(conn.read_buffer) == 0 {
 				n, error := transport_read(task, task.chunked.input[:], task.deadline)
-				if error.kind == .Pending {
+				if error == .Pending {
 					return .Waiting
 				}
 
-				if error.kind != .None {
+				if error != nil {
 					observe_io_error(task, error)
 
-					if error.kind == .Timeout || error.kind == .Peer_Closed {
+					if async.is_timeout(error) || (error == .EOF || error == net.Connection_Error.Peer_Closed) {
 						status: HTTP_Status = .Bad_Request
-						if error.kind == .Timeout {
+						if async.is_timeout(error) {
 							status = .Request_Timeout
 						}
 						if !queue_response(task, {status = status, close_connection = true}) {
@@ -403,7 +406,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				task.event.bytes_received += u64(consumed)
 			}
 
-			if error.kind != .None {
+			if error != nil {
 				observe_failure(task, .Protocol_Error)
 				if !queue_response(task, {status = chunk_error_status(error), close_connection = true}) {
 					return .Done
@@ -413,12 +416,10 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 
 			// The decoder stops without progress only when the destination is full.
 			if !done && consumed == 0 && written == 0 && len(conn.read_buffer) > 0 {
-				if !request_body_grow(task) {
-					if resource_pressure(task) {
-						resource_reject(task)
-						continue
-					}
-
+				#partial switch request_body_grow(task) {
+				case .Refused:
+					resource_reject(task)
+				case .Failed, .Full:
 					if !queue_response(task, {status = .Content_Too_Large, close_connection = true}) {
 						return .Done
 					}
@@ -483,6 +484,9 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				}
 
 				if task.finish_after_write {
+					if task.linger_after_write && linger_begin(task) {
+						continue
+					}
 					return .Done
 				}
 				task.phase = task.after_write
@@ -506,14 +510,14 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 
 			chunk := data[task.output_offset:min(task.output_offset + RESPONSE_WRITE_CHUNK_BYTES, len(data))]
 			n, err := transport_write(task, chunk, task.deadline)
-			if err.kind == .Pending {
+			if err == .Pending {
 				return .Waiting
 			}
 			if task.observed && n > 0 {
 				task.event.bytes_sent += u64(n)
 			}
 
-			if err.kind != .None {
+			if err != nil {
 				observe_io_error(task, err)
 				return .Done
 			}
@@ -522,6 +526,24 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			if n > 0 {
 				write_progress(task, n)
 			}
+		case .Linger:
+			if async.cancelled(&task.task) || server_is_draining(task.runtime) {
+				return .Done
+			}
+			n, err := transport_read(task, task.header, task.deadline)
+			if err == .Pending {
+				return .Waiting
+			}
+			// The client closed, or the wait is over.
+			if err != nil || n == 0 {
+				return .Done
+			}
+			task.transfer_bytes += i64(n)
+			window := linger_window(task)
+			if window <= 0 {
+				return .Done
+			}
+			arm_read_deadline(task, window)
 		case .Upgrade:
 			if async.cancelled(&task.task) {
 				return .Done
@@ -554,15 +576,15 @@ continue_write :: proc(task: ^Connection_Task) -> (waiting, failed: bool) {
 
 	for task.continue_sent < len(interim) {
 		if deadline_expired(task.connection.read_deadline) {
-			observe_io_error(task, {kind = .Timeout})
+			observe_io_error(task, .Deadline_Exceeded)
 			return false, true
 		}
 
 		n, error := transport_write(task, transmute([]u8)interim[task.continue_sent:], task.deadline)
-		if error.kind == .Pending {
+		if error == .Pending {
 			return true, false
 		}
-		if error.kind != .None || n == 0 {
+		if error != nil || n == 0 {
 			observe_io_error(task, error)
 			return false, true
 		}
@@ -657,7 +679,8 @@ prepare_request :: proc(task: ^Connection_Task) -> bool {
 			return false
 		}
 
-		if http1.chunk_decoder_init(&state.decoder, u64(body_capacity)).kind != .None {
+		// Trailers use the same byte and field bounds as the request head.
+		if http1.chunk_decoder_init(&state.decoder, u64(body_capacity), REQUEST_HEADER_LIMIT, REQUEST_HEADER_COUNT_LIMIT) != nil {
 			return false
 		}
 		task.chunked = state
@@ -669,7 +692,7 @@ prepare_request :: proc(task: ^Connection_Task) -> bool {
 
 task_read :: proc(task: ^Connection_Task, destination: []u8) -> (int, async.Error) {
 	if deadline_expired(task.connection.read_deadline) {
-		return 0, {kind = .Timeout}
+		return 0, .Deadline_Exceeded
 	}
 	buffered := task.connection.read_buffer
 
@@ -700,50 +723,144 @@ REQUEST_BODY_INITIAL :: 8 * mem.Kilobyte
 // Slowest average rate a transfer may sustain before its total budget ends.
 MIN_TRANSFER_RATE :: 4 * mem.Kilobyte
 
-// Doubles body storage up to body_target. Storage beyond the first arena block
-// comes from the request's charged allocator so the outgrown buffer is returned.
-request_body_grow :: proc(task: ^Connection_Task) -> bool {
+// Request body storage that outgrew its first arena block: a heap block the
+// request owns, charged to its operation for its capacity. Growing replaces
+// the charge with the new capacity and lets the heap move the block, so a body
+// never counts twice and can fill the request's budget.
+Request_Body :: struct {
+	storage: []u8,
+	lease:   budget.Lease,
+}
+
+Body_Growth :: enum {
+	Grown,
+	// The storage already holds everything the request may send.
+	Full,
+	// The request's budget has no room for more.
+	Refused,
+	Failed,
+}
+
+// Doubles body storage up to body_target.
+request_body_grow :: proc(task: ^Connection_Task) -> Body_Growth {
 	current := len(task.request.body)
 	if current >= task.body_target {
-		return false
+		return .Full
 	}
-	capacity := min(task.body_target, max(2 * current, 2 * REQUEST_BODY_INITIAL))
+
+	return request_body_reserve(task, current + 1, task.body_used, task.body_target)
+}
+
+// Makes room for need bytes of request body, of which the first used are
+// filled, without passing target. Storage follows the bytes that arrived: it
+// doubles, never more, and no further than the request's own budget has room
+// for, so a body can grow until it fills that budget.
+request_body_reserve :: proc(task: ^Connection_Task, need, used, target: int) -> Body_Growth {
+	current := len(task.request.body)
+	if need <= current {
+		return .Grown
+	}
+	if need > target {
+		return .Full
+	}
+
+	capacity := max(need, min(target, max(2 * current, REQUEST_BODY_INITIAL)))
+	store := task.body_store
+
+	// A first, small block comes from the request's arena and goes with it.
+	if store == nil && capacity <= REQUEST_BODY_INITIAL {
+		block, error := mem.alloc_bytes_non_zeroed(capacity, 1, mem.dynamic_arena_allocator(&task.arena))
+		if error != nil || len(block) != capacity {
+			return .Refused if resource_pressure(task) else .Failed
+		}
+		copy(block, task.request.body[:used])
+		task.request.body = block
+
+		return .Grown
+	}
+
+	managed := scope_managed(task.resource_operation)
+	held := 0
+	if store != nil {
+		held = len(store.storage)
+	}
+
+	if managed {
+		// What the operation can still hold, with what the body holds now.
+		if view, error := budget.snapshot(task.resource_operation); error == .None {
+			free := view.limits.bytes - min(view.used.bytes, view.limits.bytes)
+			room := int(min(free, u64(max(int) - held))) + held
+			if capacity > room {
+				capacity = max(need, room)
+			}
+		}
+	}
+
+	heap := rt.heap_allocator()
+	if store == nil {
+		fresh, error := new(Request_Body, heap)
+		if error != nil {
+			return .Failed
+		}
+		store = fresh
+		task.body_store = store
+	}
+
+	if managed {
+		cost := budget.Cost {
+			bytes = u64(capacity),
+		}
+		admission: budget.Scope_Error
+		if held == 0 {
+			store.lease, admission = budget.reserve(task.resource_operation, cost)
+		} else {
+			admission = budget.replace(&store.lease, cost)
+		}
+		if admission != .None {
+			return .Refused
+		}
+	}
+
 	grown: []u8
 	error: mem.Allocator_Error
-
-	if task.body_owned != nil {
-		grown, error = mem.resize_bytes_non_zeroed(task.body_owned, capacity, allocator = task.body_allocator)
-	} else {
-		allocator := task.request.backing_allocator
-		if allocator.procedure == nil {
-			allocator = rt.heap_allocator()
-		}
-		grown, error = mem.alloc_bytes_non_zeroed(capacity, allocator = allocator)
+	if held == 0 {
+		grown, error = mem.alloc_bytes_non_zeroed(capacity, 1, heap)
 		if error == nil && len(grown) == capacity {
-			copy(grown, task.request.body[:task.body_used])
-			task.body_allocator = allocator
+			copy(grown, task.request.body[:used])
 		}
+	} else {
+		// Byte alignment lets the heap extend or move the block itself.
+		grown, error = mem.resize_bytes_non_zeroed(store.storage, capacity, 1, heap)
 	}
 
 	if error != nil || len(grown) != capacity {
-		return false
+		// The block is as it was, and so is its charge again.
+		if held == 0 {
+			budget.release(&store.lease)
+		} else if managed {
+			_ = budget.replace(&store.lease, {bytes = u64(held)})
+		}
+
+		return .Failed
 	}
 
-	task.body_owned = grown
+	store.storage = grown
 	task.request.body = grown
 
-	return true
+	return .Grown
 }
 
 release_request_body :: proc(task: ^Connection_Task) {
-	if task.body_owned != nil {
-		if raw_data(task.request.body) == raw_data(task.body_owned) {
+	if store := task.body_store; store != nil {
+		if raw_data(task.request.body) == raw_data(store.storage) {
 			task.request.body = nil
 		}
-		delete(task.body_owned, task.body_allocator)
+		budget.release(&store.lease)
+		heap := rt.heap_allocator()
+		delete(store.storage, heap)
+		free(store, heap)
 	}
-	task.body_owned = nil
-	task.body_allocator = {}
+	task.body_store = nil
 	task.body_target = 0
 }
 
@@ -793,6 +910,25 @@ transfer_progress :: proc(task: ^Connection_Task, write: bool, count: int) {
 	} else {
 		arm_read_deadline(task, transfer_window(task))
 	}
+}
+
+// A connection that answered before its request had arrived in full goes on
+// reading what the client still sends, and throws it away: until the client
+// closes, until nothing has arrived for HTTP1_LINGER_QUIET, and for
+// HTTP1_LINGER_LIMIT at most. A client that reads only once it has sent
+// everything then finds its answer; closed at once, the connection would be
+// reset by what the client sends next, and the client would report a failed
+// send in place of the answer.
+HTTP1_LINGER_QUIET :: 2 * time.Second
+HTTP1_LINGER_LIMIT :: 30 * time.Second
+
+// The next wait of a connection that lingers: a quiet time, cut short where
+// the client falls below the minimum rate or the limit is reached. Zero or
+// less ends the wait.
+linger_window :: proc(task: ^Connection_Task) -> time.Duration {
+	limit := time.tick_add(task.transfer_started, HTTP1_LINGER_LIMIT)
+
+	return min(transfer_window(task), time.tick_diff(time.tick_now(), limit))
 }
 
 write_progress :: proc(task: ^Connection_Task, count: int) {
@@ -969,10 +1105,46 @@ queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 	if !task.finish_after_write {
 		task.after_write = .Upgrade
 	}
+	task.linger_after_write = response_lingers(task, prepared.status)
 	task.phase = .Write
 
 	return true
 }
+
+// Whether the client may still be sending the request this response answers:
+// the response is queued while the request is being read. A request that
+// timed out is not being sent, so nothing waits for it.
+response_lingers :: proc(task: ^Connection_Task, status: HTTP_Status) -> bool {
+	reading := task.phase == .Headers || task.phase == .Body || task.phase == .Chunked_Body
+
+	return reading && status != .Request_Timeout
+}
+
+// Starts the wait for a client that may still be sending (HTTP1_LINGER_QUIET).
+// The request is over: it is reported and its body is given back now, and
+// what the wait reads goes into one buffer and nowhere else.
+linger_begin :: proc(task: ^Connection_Task) -> bool {
+	if len(task.header) == 0 {
+		return false
+	}
+	observe_finish(task)
+	release_request_body(task)
+	task.connection.read_buffer = nil
+	if task.arena.block_allocator.procedure != nil {
+		larger, allocation_error := make([]u8, LINGER_BUFFER_BYTES, mem.dynamic_arena_allocator(&task.arena))
+		if allocation_error == nil {
+			task.header = larger
+		}
+	}
+	arm_read_deadline(task, transfer_begin(task, HTTP1_LINGER_QUIET))
+	task.phase = .Linger
+
+	return true
+}
+
+// What one read of the wait may take. The header buffer serves when the
+// request's budget has no room for it.
+LINGER_BUFFER_BYTES :: 16 * mem.Kilobyte
 
 // Replaces a handler response the server cannot put on the wire with a 500, so
 // the client is not left with an empty reply. The connection closes afterwards.
@@ -1353,15 +1525,15 @@ server_capacity_grow_locked :: proc(runtime: ^Server_Runtime, active: int) -> Ca
 		workers = default_workers()
 	}
 	err := async.reserve(&runtime.executor, {target + workers + 1, target + 1})
-	if err.kind == .Stopping {
+	if err == .Stopping {
 		return {}
 	}
 
-	if err.kind != .None {
+	if err != nil {
 		state.growth_failures += 1
 		runtime.capacity_retry_pending = true
 		runtime.capacity_retry_at = time.tick_add(now, CAPACITY_GROWTH_RETRY_INTERVAL)
-		return server_capacity_warn_locked(runtime, "storage expansion failed", active, err)
+		return server_capacity_warn_locked(runtime, "storage expansion failed", active, async.error_from_runtime(err))
 	}
 
 	previous := state.current
@@ -1493,7 +1665,7 @@ initialize_resources :: proc(runtime: ^Server_Runtime) -> bool {
 	if value, ok := config.global_limits.?; ok {
 		limits = value
 	}
-	error: budget.Error
+	error: budget.Scope_Error
 
 	if scope_managed(config.parent) {
 		runtime.resources, error = budget.create_child(config.parent, limits)
@@ -1541,7 +1713,7 @@ start_operation_resources :: proc(task: ^Connection_Task) -> bool {
 	}
 	binding, binding_error := budget.create(owner)
 
-	if binding_error.kind != .None {
+	if binding_error != nil {
 		budget.release_scope(&owner)
 		return false
 	}
@@ -1560,6 +1732,7 @@ finish_operation_resources :: proc(task: ^Connection_Task) {
 	budget.release_scope(&task.resource_operation)
 }
 release_task_storage :: proc(task: ^Connection_Task) {
+	release_request_body(task)
 	mem.dynamic_arena_destroy(&task.arena)
 	request_heap_release(task)
 	finish_operation_resources(task)
@@ -1584,6 +1757,7 @@ resource_reject :: proc(task: ^Connection_Task, status: HTTP_Status = .Service_U
 	task.output_index, task.output_offset = 0, 0
 	task.reuse_after_write = false
 	task.finish_after_write = true
+	task.linger_after_write = response_lingers(task, status)
 	task.transfer_started = {}
 	arm_write_deadline(task, task.runtime.timeouts.response)
 	task.phase = .Write
@@ -1633,6 +1807,15 @@ arena_owns :: proc(arena: ^mem.Dynamic_Arena, bytes: []u8) -> bool {
 request_keeps_body :: proc(task: ^Connection_Task, body: []u8) -> bool {
 	if len(body) == 0 || arena_owns(&task.arena, body) {
 		return true
+	}
+
+	// The request's own body, handed back: its storage is charged already
+	// and stays until the request ends.
+	if store := task.body_store; store != nil && len(store.storage) > 0 {
+		first, base := uintptr(raw_data(body)), uintptr(raw_data(store.storage))
+		if first >= base && first + uintptr(len(body)) <= base + uintptr(len(store.storage)) {
+			return true
+		}
 	}
 
 	if !request_heap_owns(task, body) {
@@ -1721,7 +1904,7 @@ connection_storage_allocator :: proc(task: ^Connection_Task) -> mem.Allocator {
 
 	if allocator.procedure == nil {
 		binding, error := budget.create(task.resource_connection)
-		if error.kind != .None {
+		if error != nil {
 			return {}
 		}
 		task.resource_transport = binding
@@ -1823,16 +2006,15 @@ observe_start :: proc(task: ^Connection_Task) {
 observe_io_error :: proc(task: ^Connection_Task, error: async.Error) {
 	status: Request_Status
 	outcome: Request_Outcome
-	#partial switch error.kind {
-	case .None, .Pending:
+	if error == nil || error == .Pending {
 		return
-	case .Timeout:
+	} else if async.is_timeout(error) {
 		status, outcome = .Deadline, .Timeout
-	case .Cancelled, .Stopping:
+	} else if error == .Host_Cancelled || error == .Stopping {
 		status, outcome = .Shutdown, .Cancelled
-	case .Peer_Closed:
+	} else if error == .EOF || error == net.Connection_Error.Peer_Closed {
 		status, outcome = .Peer_Closed, .Peer_Closed
-	case:
+	} else {
 		status, outcome = .Failed, .IO_Error
 	}
 
@@ -2158,7 +2340,7 @@ Deferred_IO :: struct {
 	backing_allocator: mem.Allocator,
 	allocator:         mem.Allocator,
 	cancellation:      Request_Context,
-	wake:              signal.Signal,
+	wake:              async.Signal,
 }
 
 deferred_present :: proc(value: Deferred_Response) -> bool {
@@ -2168,8 +2350,8 @@ deferred_present :: proc(value: Deferred_Response) -> bool {
 drop_deferred :: proc(task: ^Connection_Task) {
 	old := task.deferred
 	task.deferred = {}
-	signal.detach(task.deferred_signal)
-	signal.release(&task.deferred_signal)
+	async.signal_detach(task.deferred_signal)
+	async.signal_release(&task.deferred_signal)
 	if old.drop != nil {
 		context.allocator = request_default_allocator(task)
 		old.drop(old.data)
@@ -2216,7 +2398,7 @@ start_deferred :: proc(task: ^Connection_Task, response: Response, owner: ^async
 
 	remaining := time.tick_diff(time.tick_now(), task.deferred_expires)
 	task.deferred_deadline = async.deadline_after(&task.runtime.executor, remaining)
-	s, ok := signal.create(&task.runtime.executor, owner)
+	s, ok := async.signal_create(&task.runtime.executor, owner)
 
 	if !ok {
 		observe_failure(task, .Allocation_Error)
@@ -2381,11 +2563,11 @@ await_peer_or_result :: proc(task: ^Connection_Task) -> async.Resume_Result {
 	}
 
 	n, error := transport_read(task, task.deferred_buffer[task.deferred_used:], task.deferred_deadline)
-	if error.kind == .Pending {
+	if error == .Pending {
 		return .Waiting
 	}
 
-	if error.kind == .Timeout {
+	if async.is_timeout(error) {
 		cancel_request_context(task.request.cancellation, .Deadline)
 		return .Yield
 	}
@@ -2394,7 +2576,7 @@ await_peer_or_result :: proc(task: ^Connection_Task) -> async.Resume_Result {
 	// both cancel the pending work. A client that half-closes its sending side
 	// therefore loses a deferred response; tests/upstream relies on a closed peer
 	// releasing its slot at once.
-	if error.kind != .None || n == 0 {
+	if error != nil || n == 0 {
 		cancel_request_context(task.request.cancellation, .Peer_Closed)
 		observe_failure(task, .Cancelled)
 		return .Done
@@ -2532,7 +2714,7 @@ drain_connections :: proc(runtime: ^Server_Runtime) -> async.Resume_Result {
 	}
 
 	err := async.sleep_until(&runtime.executor, deadline)
-	if err.kind == .Pending {
+	if err == .Pending {
 		return .Waiting
 	}
 	// Deadline expiry or runtime failure cancels residual readers/writers/WS.

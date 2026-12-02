@@ -26,10 +26,10 @@ next_event :: proc(data: rawptr, io: ^server.Stream_IO) -> server.Stream_Step {
 
 	if events.next_at.at != 0 {
 		error := server.stream_wait(io, events.next_at)
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
-		if error.kind != .None {
+		if error != nil {
 			return .Failed
 		}
 		events.next_at = {}
@@ -41,7 +41,7 @@ next_event :: proc(data: rawptr, io: ^server.Stream_IO) -> server.Stream_Step {
 		text = fmt.bprintf(buffer[:], "id: %d\nevent: tick\ndata: %d\n\n", events.sequence, events.sequence)
 	}
 	chunk, error := owned.copy_bounded(transmute([]u8)text, io.max_chunk_bytes, rt.heap_allocator())
-	if error.kind != .None {
+	if error != nil {
 		return .Failed
 	}
 	events.pending = chunk

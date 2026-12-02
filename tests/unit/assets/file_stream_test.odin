@@ -1,7 +1,7 @@
 package saba_assets
 
+import async "shared:async"
 import core "../core"
-import exchange "shared:async/http/exchange"
 import "core:mem"
 import "core:os"
 import "core:testing"
@@ -116,12 +116,11 @@ file_producer_reuses_one_bounded_grant_and_cleans_failures :: proc(t: ^testing.T
 			testing.expect_value(t, response.status, .Internal_Server_Error)
 		} else {
 			assert(response.status == .Partial_Content)
-			transfer: exchange.Exchange
+			transfer: async.Exchange_Body
 			assert(
-				exchange.init(&transfer, .GET, {chunk_capacity = 1, max_retained_bytes = 3}, context.allocator).kind ==
-				.None,
+				async.exchange_init(&transfer, .GET, {chunk_capacity = 1, max_retained_bytes = 3}, context.allocator) == nil,
 			)
-			assert(exchange.respond(&transfer, {status = 206, content_length = 7}).kind == .None)
+			assert(async.exchange_respond(&transfer, {status = 206, content_length = 7}) == nil)
 			actual: [7]u8
 			at := 0
 
@@ -141,11 +140,11 @@ file_producer_reuses_one_bounded_grant_and_cleans_failures :: proc(t: ^testing.T
 					break
 				}
 				assert(step == .Chunk)
-				body, valid := exchange.body(&transfer)
+				body, valid := async.exchange_body(&transfer)
 				assert(valid)
 				copy(actual[at:], body)
 				at += len(body)
-				assert(exchange.release_body(&transfer))
+				assert(async.exchange_release_body(&transfer))
 			}
 
 			if fail_at == 0 {
@@ -154,7 +153,7 @@ file_producer_reuses_one_bounded_grant_and_cleans_failures :: proc(t: ^testing.T
 				testing.expect_value(t, state.peak, size_of(File_Producer) + 3)
 			}
 
-			exchange.destroy(&transfer)
+			async.exchange_destroy(&transfer)
 			core.discard_response(&response)
 			core.discard_response(&response)
 		}
@@ -178,15 +177,15 @@ file_producer_reuses_one_bounded_grant_and_cleans_failures :: proc(t: ^testing.T
 		if shrink {
 			asset_test_write(directory, "ok.txt", "0")
 		}
-		transfer: exchange.Exchange
-		assert(exchange.init(&transfer, .GET, {max_retained_bytes = 1}, context.allocator).kind == .None)
-		assert(exchange.respond(&transfer, {status = 206, content_length = 7}).kind == .None)
+		transfer: async.Exchange_Body
+		assert(async.exchange_init(&transfer, .GET, {max_retained_bytes = 1}, context.allocator) == nil)
+		assert(async.exchange_respond(&transfer, {status = 206, content_length = 7}) == nil)
 		io := core.Stream_IO {
 			_exchange = &transfer,
 		}
 
 		testing.expect_value(t, response.stream.next(response.stream.data, &io), .Failed)
-		exchange.destroy(&transfer)
+		async.exchange_destroy(&transfer)
 		core.discard_response(&response)
 		testing.expect_value(t, state.live, 0)
 	}

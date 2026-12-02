@@ -173,21 +173,30 @@ declared_body_length_reserves_no_storage_until_bytes_arrive :: proc(t: ^testing.
 	// Storage doubles with the bytes received and stops exactly at the ceiling.
 	fixture.task.body_used = len(fixture.task.request.body)
 	previous := len(fixture.task.request.body)
-	testing.expect(t, request_body_grow(&fixture.task))
+	testing.expect_value(t, request_body_grow(&fixture.task), Body_Growth.Grown)
 	testing.expect_value(t, len(fixture.task.request.body), 2 * REQUEST_BODY_INITIAL)
 	testing.expect(t, len(fixture.task.request.body) > previous)
 
 	for len(fixture.task.request.body) < fixture.task.body_target {
 		fixture.task.body_used = len(fixture.task.request.body)
-		if !testing.expect(t, request_body_grow(&fixture.task)) {
+		if !testing.expect_value(t, request_body_grow(&fixture.task), Body_Growth.Grown) {
 			return
 		}
 	}
 
 	testing.expect_value(t, len(fixture.task.request.body), H1_BODY_LIMIT)
-	testing.expect(t, !request_body_grow(&fixture.task))
+	testing.expect_value(t, request_body_grow(&fixture.task), Body_Growth.Full)
 	grown, _ := budget.snapshot(fixture.runtime.resources)
 	testing.expect(t, grown.used.bytes >= u64(H1_BODY_LIMIT))
+	// The storage was charged once at every step: growing never held the
+	// outgrown block beside the new one.
+	testing.expectf(
+		t,
+		grown.peak.bytes < u64(H1_BODY_LIMIT) + 256 * mem.Kilobyte,
+		"a body of %d bytes cost up to %d while it grew",
+		H1_BODY_LIMIT,
+		grown.peak.bytes,
+	)
 	release_request_body(&fixture.task)
 	released, _ := budget.snapshot(fixture.runtime.resources)
 	testing.expect(t, released.used.bytes < 256 * mem.Kilobyte, "outgrown body storage is returned with the request")
@@ -517,7 +526,7 @@ signal_watch_drains_every_registered_server_and_stops_cleanly :: proc(t: ^testin
 	runtimes: [2]Server_Runtime
 
 	for &runtime in runtimes {
-		assert(async.init(&runtime.executor, {workers = 1, task_capacity = 2, io_capacity = 0}).kind == .None)
+		assert(async.init(&runtime.executor, {workers = 1, task_capacity = 2, io_capacity = 0}) == nil)
 		runtime.logger = log.nil_logger()
 	}
 
@@ -766,32 +775,29 @@ accept_errors_are_classified_and_logged_at_a_bounded_rate :: proc(t: ^testing.T)
 	context.logger = log.nil_logger()
 
 	for item in ([]struct {
-			error:            async.Error,
+			error:            async.Runtime_Error,
 			before, accepted: Accept_Action,
 		} {
-			{{kind = .Network_Error, network_cause = net.Accept_Error.Aborted}, .Retry, .Retry},
+			{net.Accept_Error.Aborted, .Retry, .Retry},
 			// Linux: a pending connection's ENETDOWN, ENETUNREACH, EHOSTDOWN,
 			// EHOSTUNREACH or ENONET. The listener is fine.
-			{{kind = .Network_Error, network_cause = net.Accept_Error.Network_Unreachable}, .Retry, .Retry},
+			{net.Accept_Error.Network_Unreachable, .Retry, .Retry},
 			// Linux: a pending connection's EOPNOTSUPP once the listener has
 			// proven it is a stream socket; before that, a listener of the wrong type.
-			{{kind = .Network_Error, network_cause = net.Accept_Error.Unsupported_Socket}, .Fatal, .Retry},
-			{{kind = .Network_Error, network_cause = net.Accept_Error.Insufficient_Resources}, .Backoff, .Backoff},
-			{{kind = .Network_Error, network_cause = net.Accept_Error.Timeout}, .Backoff, .Backoff},
-			{{kind = .Network_Error, network_cause = net.Accept_Error.Unknown}, .Backoff, .Backoff},
-			{{kind = .Network_Error, network_cause = net.Accept_Error.Not_Listening}, .Fatal, .Fatal},
-			{{kind = .Network_Error, network_cause = net.Accept_Error.Invalid_Argument}, .Fatal, .Fatal},
-			{{kind = .System_Error}, .Fatal, .Fatal},
+			{net.Accept_Error.Unsupported_Socket, .Fatal, .Retry},
+			{net.Accept_Error.Insufficient_Resources, .Backoff, .Backoff},
+			{net.Accept_Error.Timeout, .Backoff, .Backoff},
+			{net.Accept_Error.Unknown, .Backoff, .Backoff},
+			{net.Accept_Error.Not_Listening, .Fatal, .Fatal},
+			{net.Accept_Error.Invalid_Argument, .Fatal, .Fatal},
+			{async.General_Error.Invalid_Config, .Fatal, .Fatal},
 		}) {
 		testing.expectf(t, accept_error_action(item.error, false) == item.before, "%v before an accept", item.error)
 		testing.expectf(t, accept_error_action(item.error, true) == item.accepted, "%v after an accept", item.error)
 	}
 
 	runtime: Server_Runtime
-	error := async.Error {
-		kind          = .Network_Error,
-		network_cause = net.Accept_Error.Insufficient_Resources,
-	}
+	error: async.Runtime_Error = net.Accept_Error.Insufficient_Resources
 	now := time.tick_now()
 	testing.expect(t, accept_error_log(&runtime, error, now))
 

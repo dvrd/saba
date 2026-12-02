@@ -2,11 +2,10 @@ package saba_core
 
 import async "shared:async"
 import rt "base:runtime"
-import "shared:async/tls/credentials"
+import "shared:async/tls"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:mem"
-import credential_store "shared:async/tls/credentials/store"
 import "core:net"
 import "core:sync"
 import budget "shared:async/budget"
@@ -118,11 +117,12 @@ https80_lifecycle_run :: proc(
 	rotate := false,
 	failure: ^HTTPS80_Failure = nil,
 ) {
-	store := https80_make_store(t)
-	defer credential_store.destroy(&store)
+	cert := https80_make_certificate(t)
+	defer tls.certificate_destroy(cert)
+	slot := [1]^tls.Certificate{cert}
 	probe: HTTPS80_Lifecycle
 	tls_config := TLS_Config {
-		store             = store,
+		certificates      = slot[:],
 		handshake_timeout = time.Second,
 		close_timeout     = 10 * time.Millisecond,
 		on_event          = https80_lifecycle_event,
@@ -139,8 +139,8 @@ https80_lifecycle_run :: proc(
 	probe.runtime.logger = context.logger
 	assert(initialize_resources(&probe.runtime))
 	defer budget.release_scope(&probe.runtime.resources)
-	assert(async.init(&probe.runtime.executor, {workers = 4, task_capacity = 1, io_capacity = 1}).kind == .None)
-	defer assert(async.destroy(&probe.runtime.executor).kind == .None)
+	assert(async.init(&probe.runtime.executor, {workers = 4, task_capacity = 1, io_capacity = 1}) == nil)
+	defer assert(async.destroy(&probe.runtime.executor) == nil)
 	client, peer := https80_pair()
 	defer net.close(peer)
 	task := new(Connection_Task, rt.heap_allocator())
@@ -155,7 +155,7 @@ https80_lifecycle_run :: proc(
 	init_connection_arena(task)
 	if failure != nil {
 		binding, created := budget.create(task.resource_connection, {backing = {https80_failure_allocate, failure}})
-		assert(created.kind == .None)
+		assert(created == nil)
 		task.resource_transport = binding
 	}
 	if hello {
@@ -177,41 +177,48 @@ https80_lifecycle_run :: proc(
 		data      = task,
 	}
 	probe.runtime.active_connections = 1
-	assert(async.register(&probe.runtime.executor, &task.task).kind == .None)
+	assert(async.register(&probe.runtime.executor, &task.task) == nil)
 	assert(async.wake(&probe.runtime.executor, &task.task))
-	assert(async.start(&probe.runtime.executor).kind == .None)
+	assert(async.start(&probe.runtime.executor) == nil)
 	if !zero_budget && (failure == nil || failure.fail_at == 0) {
 		https80_wait_flag(&probe.initialized)
 
 		if hello {
-			// Only how long the server takes to start, not what the test checks:
-			// generous, so a loaded machine does not fail it.
+			// The server holds its lease only while it signs its flight, a
+			// moment this thread can sleep through on a loaded machine. Once
+			// the flight has reached the peer, or the connection has ended,
+			// that moment is over: waiting on for a lease would never end.
+			// The deadline is only how long the server takes to start.
+			assert(net.set_blocking(peer, false) == nil)
 			deadline := time.tick_add(time.tick_now(), 60 * time.Second)
 
 			for {
-				view, error := credential_store.stats(store)
-				assert(error.kind == .None)
+				view, error := tls.certificate_stats(cert)
+				assert(error == nil)
 
 				if view.active_leases == 1 {
+					break
+				}
+
+				flight: [1]u8
+				if arrived, _ := net.recv_tcp(peer, flight[:]); arrived > 0 || sync.atomic_load(&probe.done) {
 					break
 				}
 
 				assert(time.tick_diff(time.tick_now(), deadline) > 0, "credential flight lease")
 				thread.yield()
 			}
+			assert(net.set_blocking(peer, true) == nil)
 		}
 
 		if rotate {
-			next, created := credentials.create(
+			assert(tls.certificate_replace(
+				cert,
 				transmute([]u8)string(HTTPS80_TEST_CERT),
 				transmute([]u8)string(HTTPS80_TEST_KEY),
-				{},
-				context.allocator,
-			)
-			assert(created == .None)
-			assert(credential_store.replace(store, &next).kind == .None)
-			view, error := credential_store.stats(store)
-			assert(error.kind == .None)
+			) == nil)
+			view, error := tls.certificate_stats(cert)
+			assert(error == nil)
 			// The server returns its lease once its flight is signed. Before that
 			// the handshake still holds the old generation; after it, the old
 			// generation is gone. A lease in use is never dropped by a rotation.
@@ -222,19 +229,19 @@ https80_lifecycle_run :: proc(
 				testing.expect_value(t, view.active_leases, 0)
 				testing.expect_value(t, view.generations, 1)
 			}
-			testing.expect_value(t, credential_store.close(store).kind, .None)
+			testing.expect(t, tls.certificate_close(cert) == nil)
 		}
 
 		async.shutdown(&probe.runtime.executor)
 	}
 	https80_wait_flag(&probe.done)
-	assert(async.wait_idle(&probe.runtime.executor).kind == .None)
+	assert(async.wait_idle(&probe.runtime.executor) == nil)
 	snapshot, result := budget.snapshot(probe.runtime.resources)
 	testing.expect_value(t, result, .None)
 	testing.expect_value(t, snapshot.used, budget.Usage{})
 	testing.expect_value(t, snapshot.scope_nodes, u64(1))
-	view, viewed := credential_store.stats(store)
-	testing.expect_value(t, viewed.kind, .None)
+	view, viewed := tls.certificate_stats(cert)
+	testing.expect(t, viewed == nil)
 	testing.expect_value(t, view.active_leases, 0)
 	testing.expect_value(t, probe.runtime.active_connections, 0)
 	if zero_budget {

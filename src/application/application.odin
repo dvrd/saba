@@ -1,6 +1,7 @@
 // Database-free composition of the lean server and selected reusable adapters.
 package saba_application
 
+import async "shared:async"
 import core "../core"
 import assets_api "../assets"
 import modules_api "../modules"
@@ -15,7 +16,6 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
-import pool "shared:async/offload"
 
 Config :: struct {
 	server:               core.Server,
@@ -45,7 +45,7 @@ Dispatch_Context :: struct {
 State :: struct {
 	config:      Config,
 	modules:     []modules_api.Module_Cache,
-	module_pool: pool.Pool,
+	module_pool: async.Offload_Pool,
 	assets:      []assets_api.Asset_Cache,
 	pages:       pages_api.Page_Cache,
 	page_lock:   sync.RW_Mutex,
@@ -80,16 +80,16 @@ serve :: proc(config: Config) -> (ok: bool) {
 	// Capacity includes queued, running and completed jobs awaiting delivery.
 	needs_module_pool := config.development && len(state.modules) > 0
 	if needs_module_pool {
-		if error := pool.init(&state.module_pool, {workers = 2, capacity = 16}); error != .None {
+		if error := async.offload_init(&state.module_pool, {workers = 2, capacity = 16}); error != .None {
 			log.error("Could not start development module workers:", error)
 			return false
 		}
 	}
 	defer {
 		if needs_module_pool {
-			pool.shutdown(&state.module_pool)
-			joined := pool.join(&state.module_pool)
-			destroyed := pool.destroy(&state.module_pool)
+			async.offload_shutdown(&state.module_pool)
+			joined := async.offload_join(&state.module_pool)
+			destroyed := async.offload_destroy(&state.module_pool)
 			if joined != .None || destroyed != .None {
 				log.errorf("Development module pool teardown failed (join %v, destroy %v)", joined, destroyed)
 				ok = false

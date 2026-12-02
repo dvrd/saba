@@ -6,7 +6,6 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import async "shared:async"
-import credential_store "shared:async/tls/credentials/store"
 import http3 "shared:async/http/v3"
 import "shared:async/tls"
 
@@ -37,13 +36,13 @@ h3w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 
 // Starts a server with HTTP/3 on a loopback port. Returns its thread and the
 // port, zero when it did not start.
-h3w_start :: proc(fixture: ^H3W_Server, store: ^credential_store.Store) -> (^thread.Thread, int) {
+h3w_start :: proc(fixture: ^H3W_Server, certificates: []^tls.Certificate) -> (^thread.Thread, int) {
 	fixture.config = {
 		handler = h3w_handler,
 		handler_data = fixture,
 		control = &fixture.control,
 		workers = 1,
-		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, credentials = store},
+		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, certificates = certificates},
 	}
 	worker := thread.create_and_start_with_poly_data(fixture, proc(f: ^H3W_Server) {f.ok = serve(f.config)})
 	// A startup bound only: generous, since a loaded machine can take seconds
@@ -60,10 +59,11 @@ h3w_start :: proc(fixture: ^H3W_Server, store: ^credential_store.Store) -> (^thr
 // task takes its first turns and then none.
 @(test)
 http3_idle_listener_is_not_polled :: proc(t: ^testing.T) {
-	store := h3_limits_store()
-	defer credential_store.destroy(&store)
+	store := h3_limits_certificate()
+	defer tls.certificate_destroy(store)
+	store_slot := [1]^tls.Certificate{store}
 	fixture: H3W_Server
-	worker, port := h3w_start(&fixture, store)
+	worker, port := h3w_start(&fixture, store_slot[:])
 	defer thread.destroy(worker)
 	defer {
 		stop_server(&fixture.control)
@@ -87,10 +87,11 @@ http3_idle_listener_is_not_polled :: proc(t: ^testing.T) {
 @(test)
 http3_yielding_producer_is_asked_again_at_once :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, time.Minute)
-	store := h3_limits_store()
-	defer credential_store.destroy(&store)
+	store := h3_limits_certificate()
+	defer tls.certificate_destroy(store)
+	store_slot := [1]^tls.Certificate{store}
 	fixture: H3W_Server
-	worker, port := h3w_start(&fixture, store)
+	worker, port := h3w_start(&fixture, store_slot[:])
 	defer thread.destroy(worker)
 	defer {
 		stop_server(&fixture.control)
@@ -100,7 +101,7 @@ http3_yielding_producer_is_asked_again_at_once :: proc(t: ^testing.T) {
 		return
 	}
 	roots := h3_limits_roots()
-	defer tls.root_pool_destroy(&roots)
+	defer tls.cert_pool_destroy(&roots)
 	pool := new(http3.Pool)
 	defer {
 		http3.pool_close(pool)
@@ -158,11 +159,12 @@ h3w_turned :: proc(listener: ^Http3, since: u64, limit: time.Duration) -> bool {
 @(test)
 http3_deferred_response_wakes_the_listener :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, time.Minute)
-	store := h3_limits_store()
-	defer credential_store.destroy(&store)
+	store := h3_limits_certificate()
+	defer tls.certificate_destroy(store)
+	store_slot := [1]^tls.Certificate{store}
 	fixture: H3W_Server
 	defer waiting_gate_close(&fixture.gate)
-	worker, port := h3w_start(&fixture, store)
+	worker, port := h3w_start(&fixture, store_slot[:])
 	defer thread.destroy(worker)
 	defer {
 		stop_server(&fixture.control)
@@ -172,7 +174,7 @@ http3_deferred_response_wakes_the_listener :: proc(t: ^testing.T) {
 		return
 	}
 	roots := h3_limits_roots()
-	defer tls.root_pool_destroy(&roots)
+	defer tls.cert_pool_destroy(&roots)
 	pool := new(http3.Pool)
 	defer {
 		http3.pool_close(pool)

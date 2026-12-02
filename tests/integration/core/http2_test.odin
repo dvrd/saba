@@ -16,16 +16,17 @@ h2_limits_match_exchange_budgets :: proc(t: ^testing.T) {
 	testing.expect_value(t, one.hpack_table_bytes, 4096)
 	testing.expect_value(t, one.retained_body_bytes, H2_BODY_BUFFER)
 	testing.expect_value(t, one.body_chunks, H2_BODY_CHUNKS)
-	testing.expect(t, h2.limits_validate(one).kind == .None)
+	testing.expect(t, h2.limits_validate(one) == nil)
 	zero := h2_make_limits(0)
 	testing.expect_value(t, zero.streams, 0)
-	testing.expect(t, h2.limits_validate(zero).kind == .None)
+	testing.expect(t, h2.limits_validate(zero) == nil)
 }
 
 @(test)
 h2_concurrency_policy_is_explicit_and_resource_bounded :: proc(t: ^testing.T) {
-	testing.expect(t, http2_config_valid({}) && http2_config_valid({256}))
-	testing.expect(t, !http2_config_valid({-1}) && !http2_config_valid({257}))
+	testing.expect(t, http2_config_valid({}) && http2_config_valid({max_concurrent_streams = 256}))
+	testing.expect(t, !http2_config_valid({max_concurrent_streams = -1}))
+	testing.expect(t, !http2_config_valid({max_concurrent_streams = 257}))
 	fixture: Resource_Test
 	resource_test_init(&fixture)
 	defer resource_test_finish(&fixture)
@@ -115,4 +116,41 @@ h2_request_over_the_field_limit_is_refused_before_the_handler :: proc(t: ^testin
 		testing.expect_value(t, len(fixture.task.request.headers), REQUEST_HEADER_COUNT_LIMIT)
 	}
 	fixture.task.request = saved
+}
+
+// The receive window is a setting with a default above the protocol's own.
+// The engine advertises what it selects, for a stream from its first octet,
+// and keeps a window of body storage whatever the stream allowance is.
+@(test)
+h2_receive_window_is_configured_and_advertised :: proc(t: ^testing.T) {
+	testing.expect(t, http2_config_valid({receive_window_bytes = H2_MIN_RECEIVE_WINDOW}))
+	testing.expect(t, http2_config_valid({receive_window_bytes = H2_MAX_RECEIVE_WINDOW}))
+	testing.expect(t, !http2_config_valid({receive_window_bytes = H2_MIN_RECEIVE_WINDOW - 1}))
+	testing.expect(t, !http2_config_valid({receive_window_bytes = H2_MAX_RECEIVE_WINDOW + 1}))
+	testing.expect(t, !http2_config_valid({receive_window_bytes = -1}))
+	testing.expect_value(t, h2_receive_window({}), H2_RECEIVE_WINDOW)
+	testing.expect_value(t, h2_receive_window({receive_window_bytes = 300_000}), 300_000)
+
+	for configured in ([]int{0, H2_MIN_RECEIVE_WINDOW, 300_000, 4 * 1024 * 1024}) {
+		fixture: Resource_Test
+		resource_test_init(&fixture)
+		// One stream: nothing but the window asks for this much body storage.
+		fixture.runtime.config.http2 = {
+			max_concurrent_streams = 1,
+			receive_window_bytes   = configured,
+		}
+		wanted := H2_RECEIVE_WINDOW if configured == 0 else configured
+		if testing.expect(t, h2_begin(&fixture.task)) {
+			session := fixture.task.http2
+			testing.expect_value(t, h2.receive_window_effective(session.limits), i64(wanted))
+			testing.expect(t, session.limits.retained_body_bytes >= wanted)
+			testing.expect_value(t, h2.stream_receive_window_effective(session.limits), i64(wanted))
+			testing.expect_value(t, h2.stream_receive_window_max_effective(session.limits), i64(wanted))
+			controls, valid := h2.connection_control_stats(&session.engine)
+			testing.expect(t, valid)
+			testing.expect_value(t, int(controls.advertised.initial_window_size), wanted)
+			h2_destroy(&fixture.task)
+		}
+		resource_test_finish(&fixture)
+	}
 }

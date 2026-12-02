@@ -1,8 +1,6 @@
 package saba_core
 
 import "shared:async/tls"
-import tlscredentials "shared:async/tls/credentials"
-import credential_store "shared:async/tls/credentials/store"
 import "core:net"
 import http3 "shared:async/http/v3"
 import "core:testing"
@@ -52,28 +50,24 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 	testing.expect(t, http3_field_valid("x-ok", "fine value"))
 	testing.expect(t, !http3_field_valid("x bad", "v"))
 	testing.expect(t, !http3_field_valid("x-ok", "a\nb"))
+	testing.expect(t, !http3_field_valid("x-ok", " padded "))
 	testing.expect(t, !http3_field_valid("", "v"))
 
 	certificate := #load("../../tests/fixtures/tls/localhost.pem")
-	credential, created := tlscredentials.create(
-		certificate,
-		#load("../../tests/fixtures/tls/rsa2048.pem"),
-		{},
-		context.allocator,
-	)
-	assert(created == .None)
-	store, stored := credential_store.create({}, context.allocator)
-	assert(stored.kind == .None && credential_store.replace(store, &credential).kind == .None)
-	defer credential_store.destroy(&store)
-	roots: tls.Root_Pool
-	assert(tls.root_pool_parse(&roots, certificate) == nil)
-	defer tls.root_pool_destroy(&roots)
+	store, created := tls.certificate_from_pem(certificate, #load("../../tests/fixtures/tls/rsa2048.pem"), context.allocator)
+	assert(created == nil)
+	defer tls.certificate_destroy(store)
+	store_slot := [1]^tls.Certificate{store}
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_parse(&roots, certificate)
+	assert(added && failure == nil)
+	defer tls.cert_pool_destroy(&roots)
 	fixture: H3_Fields_Server
 	fixture.config = {
 		handler = h3_fields_handler,
 		control = &fixture.control,
 		workers = 1,
-		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, credentials = store},
+		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, certificates = store_slot[:]},
 	}
 	worker := thread.create_and_start_with_poly_data(&fixture, proc(f: ^H3_Fields_Server) {f.ok = serve(f.config)})
 	assert(worker != nil)
@@ -94,7 +88,7 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 		return
 	}
 
-	exchange :: proc(endpoint: net.Endpoint, roots: ^tls.Root_Pool, path: string) -> http3.Client_Result {
+	exchange :: proc(endpoint: net.Endpoint, roots: ^tls.Cert_Pool, path: string) -> http3.Client_Result {
 		return http3.client_exchange_request(
 			endpoint,
 			"127.0.0.1",

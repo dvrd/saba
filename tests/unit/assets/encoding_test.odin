@@ -1,6 +1,6 @@
 package saba_assets
 
-import "shared:async/compress/brotli"
+import compress "shared:async/compress"
 import "core:compress/deflate"
 import "core:fmt"
 import "core:mem"
@@ -33,7 +33,7 @@ encoding_field :: proc(response: Response, name: string) -> (string, bool) {
 encoding_decode_brotli :: proc(t: ^testing.T, packed, expected: []u8) {
 	output: [dynamic]u8
 	defer delete(output)
-	testing.expect_value(t, brotli.decompress(&output, packed, expected_output_size = len(expected)), nil)
+	testing.expect_value(t, compress.brotli_decompress(&output, packed, expected_output_size = len(expected)), nil)
 	testing.expect(t, string(output[:]) == string(expected))
 }
 

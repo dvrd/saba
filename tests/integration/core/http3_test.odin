@@ -2,10 +2,9 @@ package saba_core
 
 import http3 "shared:async/http/v3"
 import async "shared:async"
-import signal "shared:async/signal"
 import owned "shared:async/owned"
 import budget "shared:async/budget"
-import credential_store "shared:async/tls/credentials/store"
+import "shared:async/tls"
 import "core:net"
 import "core:testing"
 import "core:sync"
@@ -69,7 +68,7 @@ h3_probe_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 	probe.nexts += 1
 
 	if probe.wait_next && probe.nexts == 1 {
-		if stream_wait(io, async.deadline_after(io.runtime, time.Millisecond)).kind == .Pending {
+		if stream_wait(io, async.deadline_after(io.runtime, time.Millisecond)) == .Pending {
 			return .Waiting
 		}
 		return .Failed
@@ -79,7 +78,7 @@ h3_probe_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 		return .Done
 	}
 	chunk, error := owned.copy_bounded(transmute([]u8)string("abc"), 3, io.backing_allocator)
-	if error.kind != .None {
+	if error != nil {
 		return .Failed
 	}
 
@@ -93,7 +92,7 @@ h3_probe_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 h3_idle_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 	probe := cast(^H3_Probe)data
 	sync.atomic_add(&probe.idles, 1)
-	if stream_wait(io, async.deadline_after(io.runtime, 5 * time.Second)).kind == .Pending {
+	if stream_wait(io, async.deadline_after(io.runtime, 5 * time.Second)) == .Pending {
 		return .Waiting
 	}
 
@@ -105,7 +104,7 @@ h3_probe_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred_Ste
 
 	if probe.pending || count == 0 {
 		if !probe.pending {
-			_ = signal.wake(io.wake)
+			_ = async.signal_wake(io.wake)
 		}
 		return {}, .Waiting
 	}
@@ -122,7 +121,7 @@ h3_unit_init :: proc(runtime: ^Server_Runtime, owner: ^Http3, probe: ^H3_Probe) 
 	runtime.config.handler_data = probe
 	runtime.timeouts = resolve_timeouts({})
 	assert(initialize_resources(runtime))
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 4, io_capacity = 0}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 4, io_capacity = 0}) == nil)
 	owner.runtime = runtime
 	owner.config = {
 		enabled      = true,
@@ -172,9 +171,10 @@ http3_handler_preserves_request_response_and_disposes_upgrade :: proc(t: ^testin
 		testing.expect_value(t, response.status, status)
 
 		if target == "/redirect" {
-			testing.expect_value(t, len(response.headers), 3)
+			testing.expect_value(t, len(response.headers), 4)
 			testing.expect_value(t, response.headers[1].name, "set-cookie")
 			testing.expect_value(t, response.headers[2].name, "set-cookie")
+			testing.expect_value(t, response.headers[3].name, "date")
 		}
 
 		http3_release(&owner, &request)
@@ -242,8 +242,9 @@ H3_Server_Fixture :: struct {
 @(test)
 http3_serve_status_cookies_and_concurrent_clients :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 60 * time.Second)
-	store := https80_make_store(t)
-	defer credential_store.destroy(&store)
+	store := https80_make_certificate(t)
+	defer tls.certificate_destroy(store)
+	store_slot := [1]^tls.Certificate{store}
 	probe: H3_Probe
 	probe.wait_next = true
 	fixture: H3_Server_Fixture
@@ -252,7 +253,7 @@ http3_serve_status_cookies_and_concurrent_clients :: proc(t: ^testing.T) {
 		handler_data = &probe,
 		control = &fixture.control,
 		workers = 2,
-		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, credentials = store},
+		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, certificates = store_slot[:]},
 	}
 
 	worker := thread.create_and_start_with_poly_data(&fixture, proc(f: ^H3_Server_Fixture) {f.ok = serve(f.config)})
@@ -275,11 +276,14 @@ http3_serve_status_cookies_and_concurrent_clients :: proc(t: ^testing.T) {
 	if !testing.expect(t, ready && endpoint.port > 0) {
 		return
 	}
-	// Each client opens its own QUIC connection.
-	clients := [2]H3_Test_Client {
-		{endpoint = endpoint, request = {target = "/redirect"}, timeout = 5 * time.Second},
-		{endpoint = endpoint, request = {target = "/missing"}, timeout = 5 * time.Second},
-	}
+	// Each client opens its own QUIC connection. One Client_Result is about
+	// 214 KiB, so the pair lives on the heap: two of them trip the 256 KiB
+	// stack warning, and the test build treats warnings as errors.
+	pair := new([2]H3_Test_Client)
+	defer free(pair)
+	clients := pair[:]
+	clients[0] = {endpoint = endpoint, request = {target = "/redirect"}, timeout = 5 * time.Second}
+	clients[1] = {endpoint = endpoint, request = {target = "/missing"}, timeout = 5 * time.Second}
 	for &client in clients {
 		h3_test_client_start(&client)
 	}
@@ -405,11 +409,7 @@ http3_drain_keeps_runtime_alive_for_retained_transport_bytes :: proc(t: ^testing
 	runtime.config.http3.enabled = true
 	runtime.draining = true
 	runtime.http3._pending = true
-	testing.expect_value(
-		t,
-		async.init(&runtime.executor, {workers = 1, task_capacity = 2, io_capacity = 1}).kind,
-		.None,
-	)
+	testing.expect(t, async.init(&runtime.executor, {workers = 1, task_capacity = 2, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	runtime.drain_deadline = async.deadline_after(&runtime.executor, time.Second)
 	runtime.accept_task = {
@@ -417,14 +417,14 @@ http3_drain_keeps_runtime_alive_for_retained_transport_bytes :: proc(t: ^testing
 		data = &runtime,
 	}
 
-	assert(async.spawn(&runtime.executor, &runtime.accept_task).kind == .None)
-	assert(async.start(&runtime.executor).kind == .None)
+	assert(async.spawn(&runtime.executor, &runtime.accept_task) == nil)
+	assert(async.start(&runtime.executor) == nil)
 	_ = async.wait_idle(&runtime.executor)
 	// Request arenas may already be released; pending reliable transport bytes
 	// independently keep the runtime alive until acknowledged or the deadline.
 	testing.expect(t, !async.cancelled(&runtime.accept_task))
 	state, error := async.task_state(&runtime.executor, &runtime.accept_task)
-	testing.expect_value(t, error.kind, .None)
+	testing.expect(t, error == nil)
 	testing.expect_value(t, state, .Waiting)
 	sync.atomic_store(&runtime.http3._pending, false)
 	_ = async.wake(&runtime.executor, &runtime.accept_task)
@@ -440,6 +440,6 @@ http3_drain_keeps_runtime_alive_for_retained_transport_bytes :: proc(t: ^testing
 
 	_ = async.join(&runtime.executor)
 	state, error = async.task_state(&runtime.executor, &runtime.accept_task)
-	testing.expect_value(t, error.kind, .None)
+	testing.expect(t, error == nil)
 	testing.expect_value(t, state, .Done)
 }

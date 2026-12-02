@@ -28,7 +28,7 @@ repeated_runtime_drain_never_extends_deadline :: proc(t: ^testing.T) {
 	runtime: Server_Runtime
 	error := async.init(&runtime.executor, {workers = 1, task_capacity = 2, io_capacity = 0})
 
-	if !testing.expect_value(t, error.kind, .None) {
+	if !testing.expect(t, error == nil) {
 		return
 	}
 
@@ -49,7 +49,7 @@ readiness_stops_on_internal_runtime_shutdown :: proc(t: ^testing.T) {
 	runtime: Server_Runtime
 	error := async.init(&runtime.executor, {workers = 1, task_capacity = 2, io_capacity = 0})
 
-	if !testing.expect_value(t, error.kind, .None) {
+	if !testing.expect(t, error == nil) {
 		return
 	}
 
@@ -60,7 +60,7 @@ readiness_stops_on_internal_runtime_shutdown :: proc(t: ^testing.T) {
 
 	error = async.register(&runtime.executor, &runtime.accept_task)
 
-	if !testing.expect_value(t, error.kind, .None) {
+	if !testing.expect(t, error == nil) {
 		return
 	}
 

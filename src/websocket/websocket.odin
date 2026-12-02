@@ -102,8 +102,16 @@ new_session :: proc(
 		return nil, {kind = .Invalid_Context}
 	}
 	binding, binding_error := budget.create(scope, {backing = backing})
-	if binding_error.kind != .None {
-		return nil, {kind = .Budget_Rejected, budget = binding_error.budget, allocation = binding_error.allocation}
+	if binding_error != nil {
+		failure := Error {
+			kind = .Budget_Rejected,
+			budget = binding_error,
+		}
+		if cause, ok := binding_error.(mem.Allocator_Error); ok {
+			failure.kind = .Allocation_Failed
+			failure.allocation = cause
+		}
+		return nil, failure
 	}
 	allocator := budget.allocator(binding)
 	session, allocation := new(Session, allocator)
@@ -155,9 +163,9 @@ drop_session :: proc(data: rawptr) {
 	event.clean =
 		session.close_sent &&
 		session.peer_closed &&
-		event.transport.kind == .None &&
+		event.transport == nil &&
 		event.frame == .None &&
-		event.message.kind == .None &&
+		event.message == nil &&
 		event.reason != .Protocol_Error &&
 		event.reason != .Timeout &&
 		event.reason != .IO_Error
@@ -251,13 +259,13 @@ accept_header :: proc(session: ^Session, io: ^IO) -> Step {
 			session.allocator,
 		)
 
-		if allocation.kind != .None {
+		if allocation != nil {
 			session.event.message = allocation
 			code := u16(1002)
-			if allocation.kind == .Message_Oversized {
+			if allocation == .Message_Oversized {
 				code = 1009
 			}
-			if allocation.kind == .Allocation_Failed {
+			if _, failed := allocation.(mem.Allocator_Error); failed {
 				code = 1011
 			}
 			protocol_close(session, code, .Protocol_Error)
@@ -313,7 +321,7 @@ finish_frame :: proc(session: ^Session, io: ^IO) -> Step {
 	} else if opcode != .Pong {
 		error := codec.message_finish(&session.message, session.header.fin)
 
-		if error.kind != .None {
+		if error != nil {
 			session.event.message = error
 			protocol_close(session, 1007, .Protocol_Error)
 			return .Progress
@@ -332,7 +340,7 @@ finish_frame :: proc(session: ^Session, io: ^IO) -> Step {
 			}
 
 			_, _, delivered := codec.message_deliver(&session.message, session.message.message[:])
-			assert(delivered.kind == .None)
+			assert(delivered == nil)
 			session.fragments, session.message_deadline = 0, {}
 		}
 	}
@@ -391,22 +399,22 @@ read_step :: proc(session: ^Session, io: ^IO) -> Step {
 	}
 
 	n, error := core.upgrade_read(io._transport, destination, deadline)
-	if error.kind == .Pending {
+	if error == .Pending {
 		return .Waiting
 	}
 
-	if error.kind != .None || n == 0 {
-		if session.event.transport.kind == .None {
+	if error != nil || n == 0 {
+		if session.event.transport == nil {
 			session.event.transport = error
 		}
 
-		if error.kind == .Timeout {
+		if async.is_timeout(error) {
 			protocol_close(session, 1001, .Timeout)
 			return .Progress
 		}
 
 		if session.event.reason == .Owner_Stopped {
-			session.event.reason = .Peer_EOF if error.kind == .None || error.kind == .Peer_Closed else .IO_Error
+			session.event.reason = .Peer_EOF if error == nil || error == .EOF else .IO_Error
 		}
 
 		return .Done
@@ -567,10 +575,8 @@ session_budget_expired :: proc(session: ^Session, runtime: ^async.Runtime) -> bo
 		return false
 	}
 
-	if session.event.transport.kind == .None {
-		session.event.transport = {
-			kind = .Timeout,
-		}
+	if session.event.transport == nil {
+		session.event.transport = .Deadline_Exceeded
 	}
 
 	if session.event.reason == .Owner_Stopped {
@@ -595,11 +601,11 @@ wait_session :: proc(session: ^Session, io: ^IO, read, write: bool) -> async.Res
 
 	if transport.stream_wait != nil {
 		error := transport.stream_wait(transport.stream_data, read, write, deadline)
-		if error.kind == .None || error.kind == .Timeout {
+		if error == nil || async.is_timeout(error) {
 			return .Yield
 		}
 
-		if error.kind != .Pending {
+		if error != .Pending {
 			session.event.transport = error
 			session.event.reason = .IO_Error
 			return .Done
@@ -612,22 +618,22 @@ wait_session :: proc(session: ^Session, io: ^IO, read, write: bool) -> async.Res
 		// Individual native read/write calls replace the socket interest. Restore
 		// both directions explicitly after attempting them, then recheck budgets.
 		error := async.wait_stream(transport.socket, read, write, deadline)
-		if error.kind == .None || error.kind == .Timeout {
+		if error == nil || error == .Deadline_Exceeded {
 			return .Yield
 		}
 
-		if error.kind != .Pending {
-			record_io_failure(session, error)
+		if error != .Pending {
+			record_io_failure(session, async.error_from_runtime(error))
 			return .Done
 		}
 	}
 
 	if deadline.epoch != 0 {
 		error := async.sleep_until_earlier(transport.runtime, deadline)
-		if error.kind == .None {
+		if error == nil {
 			return .Yield
 		}
-		if error.kind != .Pending {
+		if error != .Pending {
 			return .Done
 		}
 	}
@@ -782,7 +788,7 @@ Close_Event :: struct {
 	code, peer_code: u16,
 	transport:       async.Error,
 	frame:           codec.Frame_Error,
-	message:         codec.Message_Error,
+	message:         codec.Error,
 	stats:           Stats,
 }
 // A call-scoped capability. Do not retain, copy for later use, or call concurrently.
@@ -920,7 +926,9 @@ request_fields :: proc(request: ^core.Request) -> (Upgrade_Fields, Error) {
 	}
 
 	if extended {
-		if !host_seen || fields.version != "13" || key_seen || fields.upgrade_seen || fields.connection_seen {
+		// Extended CONNECT has no key. The version is the one an HTTP/1.1
+		// upgrade accepts: 13, and the hybi drafts 8 and 7.
+		if !host_seen || !codec.upgrade_version_supported(fields.version) || key_seen || fields.upgrade_seen || fields.connection_seen {
 			return {}, {kind = .Invalid_Request, status = .Bad_Request}
 		}
 	} else if !host_seen ||
@@ -1094,7 +1102,7 @@ set_write_deadline :: proc(io: ^core.Upgrade_IO, deadline: async.Deadline) {
 
 // The first transport error and the first close reason win.
 record_io_failure :: proc(session: ^Session, error: async.Error) {
-	if error.kind != .None && session.event.transport.kind == .None {
+	if error != nil && session.event.transport == nil {
 		session.event.transport = error
 	}
 	if session.event.reason == .Owner_Stopped {
@@ -1136,11 +1144,11 @@ write_step :: proc(session: ^Session, io: ^IO) -> Step {
 		}
 		set_write_deadline(transport, deadline)
 		n, error := core.upgrade_write(transport, session.frame_wire[session.frame_sent:session.frame_used], deadline)
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
 
-		if error.kind != .None || n <= 0 {
+		if error != nil || n <= 0 {
 			record_io_failure(session, error)
 			return .Done
 		}
@@ -1201,11 +1209,11 @@ write_step :: proc(session: ^Session, io: ^IO) -> Step {
 			session.control[session.control_sent:session.control_used],
 			session.control_deadline,
 		)
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
 
-		if error.kind != .None || n <= 0 {
+		if error != nil || n <= 0 {
 			record_io_failure(session, error)
 			return .Done
 		}

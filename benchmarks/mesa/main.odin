@@ -1,5 +1,6 @@
 package main
 
+import async "shared:async"
 import server "../../src/core"
 import offload "../../src/offload"
 import modules "../../src/modules"
@@ -13,7 +14,6 @@ import "core:strconv"
 import "core:strings"
 import "core:thread"
 import "core:time"
-import pool "shared:async/offload"
 import db "shared:kakunou"
 
 // Launch from the checkout root. All trials share this loopback server and reset
@@ -23,7 +23,7 @@ State :: struct {
 	port:     int,
 	control:  server.Server_Control,
 	served:   bool,
-	lane:     pool.Pool,
+	lane:     async.Offload_Pool,
 	assets:   map[string]Asset,
 	generated: pages.Page_Cache,
 }
@@ -172,7 +172,7 @@ save :: proc(job: ^Job) -> (status: server.HTTP_Status, body: string) {
 	return
 }
 
-run :: proc(data: rawptr, _: pool.Work_Context) -> bool {
+run :: proc(data: rawptr, _: async.Offload_Work_Context) -> bool {
 	job := cast(^Job)data
 	body: string
 	status: server.HTTP_Status = .OK
@@ -334,7 +334,7 @@ route :: proc(data: rawptr, _: ^server.Connection, req: ^server.Request) -> serv
 		job.request_body = make([]u8, len(req.body), rt.heap_allocator())
 		copy(job.request_body, req.body)
 	}
-	work := pool.Work{job, run, drop}
+	work := async.Offload_Work{job, run, drop}
 	response, ok := offload.response(&state.lane, &work, build, 10 * time.Second)
 	if !ok {
 		drop(job); return {status = .Service_Unavailable}
@@ -405,8 +405,8 @@ main :: proc() {
 	)
 	defer db.close(state.database)
 	assert(db.execute_sql(state.database, SCHEMA).kind == .None)
-	assert(pool.init(&state.lane, {workers = 4, capacity = 32}) == .None)
-	defer {pool.shutdown(&state.lane); _ = pool.join(&state.lane); _ = pool.destroy(&state.lane)}
+	assert(async.offload_init(&state.lane, {workers = 4, capacity = 32}) == .None)
+	defer {async.offload_shutdown(&state.lane); _ = async.offload_join(&state.lane); _ = async.offload_destroy(&state.lane)}
 	worker := thread.create_and_start_with_poly_data(&state, proc(s: ^State) {
 		s.served = server.serve(
 			{

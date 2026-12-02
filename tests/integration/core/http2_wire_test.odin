@@ -1,13 +1,14 @@
 package saba_core
 
 import "shared:async/tls"
-import tlscredentials "shared:async/tls/credentials"
-import credential_store "shared:async/tls/credentials/store"
+import "core:fmt"
+import "core:strings"
 import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
 import async "shared:async"
+import budget "shared:async/budget"
 import h2 "shared:async/http/v2"
 
 // Loopback wire regressions for the HTTP/2 owner: one real TLS listener and a
@@ -33,6 +34,10 @@ H2W_Server :: struct {
 	// Nonzero replaces the header timeout, which a connection's first read
 	// waits out before it takes a turn by itself.
 	header:   time.Duration,
+	// Nonzero replaces the bytes one request may hold (operation_limits).
+	operation: int,
+	// Nonzero replaces the receive window the server advertises.
+	window:    int,
 	// Nonzero replaces H2W_RESPONSE, which also bounds how long a closing
 	// connection waits for the peer to acknowledge its GOAWAY.
 	response: time.Duration,
@@ -42,6 +47,8 @@ H2W_Server :: struct {
 	parent:   ^Connection_Task,
 	// /later answers once this gate is opened.
 	gate:     Waiting_Gate,
+	// When the request held by /watched was given up, as a tick; zero until then.
+	dropped:  i64,
 }
 
 H2W_Frame :: struct {
@@ -59,21 +66,39 @@ h2w_hold :: proc(_: rawptr, _: ^Deferred_IO) -> (Response, Deferred_Step) {
 	return {}, .Waiting
 }
 
+h2w_dropped :: proc(data: rawptr) {
+	sync.atomic_store(&(cast(^H2W_Server)data).dropped, time.tick_now()._nsec)
+}
+
 h2w_tunnel :: proc(data: rawptr, io: ^Upgrade_IO) -> async.Resume_Result {
 	state := cast(^H2W_Server)data
 	buffer: [64]u8
 
 	for {
 		n, error := upgrade_read(io, buffer[:], {})
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
-		if error.kind != .None || n == 0 {
+		if error != nil || n == 0 {
 			return .Done
 		}
 		written, _ := upgrade_write(io, buffer[:n], {})
 		sync.atomic_add(&state.echoed, written)
 	}
+}
+
+// A tunnel whose application ends at once and reads nothing.
+h2w_deaf :: proc(_: rawptr, _: ^Upgrade_IO) -> async.Resume_Result {
+	return .Done
+}
+
+// A tunnel whose application reads one octet of what its peer sent and ends.
+h2w_hasty :: proc(_: rawptr, io: ^Upgrade_IO) -> async.Resume_Result {
+	first: [1]u8
+	if _, error := upgrade_read(io, first[:], {}); error == .Pending {
+		return .Waiting
+	}
+	return .Done
 }
 
 h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Response {
@@ -82,10 +107,15 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 	if conn != nil && conn._task != nil && conn._task.http2_request != nil {
 		sync.atomic_store(&state.parent, conn._task.http2_request.parent)
 	}
+	if strings.has_prefix(request.path, "/pattern/") {
+		return h2o_pattern_response(request)
+	}
 
 	switch request.path {
 	case "/hold":
 		return {deferred = {poll = h2w_hold, drop = proc(_: rawptr) {}, timeout = 3 * time.Second}}
+	case "/watched":
+		return {deferred = {data = state, poll = h2w_hold, drop = h2w_dropped, timeout = H2W_PATIENCE - time.Second}}
 	case "/later":
 		return waiting_later(&state.gate, H2W_PATIENCE - time.Second)
 	case "/yields":
@@ -99,6 +129,10 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 		return {status = .OK, body = transmute([]u8)string("an ordinary body the peer never grants credit for")}
 	case "/tunnel":
 		return {status = .OK, upgrade = {data = state, resume = h2w_tunnel, drop = proc(_: rawptr) {}}}
+	case "/hasty":
+		return {status = .OK, upgrade = {data = state, resume = h2w_hasty, drop = proc(_: rawptr) {}}}
+	case "/deaf":
+		return {status = .OK, upgrade = {data = state, resume = h2w_deaf, drop = proc(_: rawptr) {}}}
 	case "/many":
 		headers := make([]Header, 100, request.allocator)
 		for &header in headers {
@@ -127,6 +161,8 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 		return {status = .OK, body = make([]u8, 4 * 1024 * 1024, request.allocator)}
 	case "/echo":
 		return {status = .OK, body = request.body}
+	case "/length":
+		return {status = .OK, body = transmute([]u8)fmt.aprintf("%d", len(request.body), allocator = request.allocator)}
 	case "/empty":
 		return {status = .No_Content}
 	case "/close":
@@ -162,22 +198,18 @@ h2w_body_limit :: proc(request: ^Request) -> int {
 h2w_run :: proc(t: ^testing.T, state: ^H2W_Server, exchange: proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer)) {
 	testing.set_fail_timeout(t, 40 * time.Second)
 	certificate := #load("../../tests/fixtures/tls/localhost.pem")
-	credential, created := tlscredentials.create(
-		certificate,
-		#load("../../tests/fixtures/tls/rsa2048.pem"),
-		{},
-		context.allocator,
-	)
-	assert(created == .None)
-	store, stored := credential_store.create({}, context.allocator)
-	assert(stored.kind == .None && credential_store.replace(store, &credential).kind == .None)
-	defer credential_store.destroy(&store)
-	roots: tls.Root_Pool
-	assert(tls.root_pool_parse(&roots, certificate) == nil)
-	defer tls.root_pool_destroy(&roots)
+	cert, created := tls.certificate_from_pem(certificate, #load("../../tests/fixtures/tls/rsa2048.pem"), context.allocator)
+	assert(created == nil)
+	defer tls.certificate_destroy(cert)
+	slot := [1]^tls.Certificate{cert}
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_parse(&roots, certificate)
+	assert(added && failure == nil)
+	defer tls.cert_pool_destroy(&roots)
 	state.tls = {
-		store = store,
+		certificates = slot[:],
 	}
+	defer state.tls = {}
 	state.config = {
 		address = "127.0.0.1",
 		workers = 1,
@@ -199,6 +231,10 @@ h2w_run :: proc(t: ^testing.T, state: ^H2W_Server, exchange: proc(t: ^testing.T,
 	if state.header != 0 {
 		state.config.timeouts.header = state.header
 	}
+	if state.operation != 0 {
+		state.config.resources.operation_limits = budget.Limits{u64(state.operation), 1, 1}
+	}
+	state.config.http2.receive_window_bytes = state.window
 	if state.response != 0 {
 		state.config.timeouts.response = state.response
 	}
@@ -232,7 +268,7 @@ h2w_run :: proc(t: ^testing.T, state: ^H2W_Server, exchange: proc(t: ^testing.T,
 		{
 			server_name = "localhost",
 			root_cas = roots.roots[:roots.count],
-			alpn_protocols = {"h2"},
+			next_protos = {"h2"},
 			handshake_timeout = 5 * time.Second,
 		},
 	)
@@ -457,8 +493,8 @@ h2_credit_starved_refused_tunnel_does_not_pin_the_connection :: proc(t: ^testing
 	})
 }
 
-// More DATA frames than the tunnel's input queue holds used to reset the
-// stream. They are now held back until the tunnel has read.
+// A burst of small DATA frames used to reset a tunnel that had not read yet.
+// They wait in the stream's buffer until the tunnel reads them.
 @(test)
 h2_tunnel_burst_of_small_data_frames_is_backpressured_not_reset :: proc(t: ^testing.T) {
 	state: H2W_Server
@@ -500,48 +536,127 @@ h2_tunnel_burst_of_small_data_frames_is_backpressured_not_reset :: proc(t: ^test
 	})
 }
 
-// CVE-2023-44487: HEADERS immediately followed by RST_STREAM ran the handler
-// for every pair with no limit. The connection now ends with ENHANCE_YOUR_CALM.
+// A tunnel that ends without reading all its peer sent gives the rest up with
+// its stream. Here the application takes one octet and ends, and the peer has
+// ended its side already, so nothing more arrives that could clear the
+// stream: one that kept its data could not be given back to the connection,
+// which has room for twice its stream allowance and no more.
 @(test)
-h2_rapid_reset_ends_the_connection_with_enhance_your_calm :: proc(t: ^testing.T) {
-	state: H2W_Server
+h2_tunnel_that_ends_with_unread_data_frees_its_stream :: proc(t: ^testing.T) {
+	h2w_short_tunnels(t, "/hasty")
+}
+
+// The same for a tunnel that has ended before its peer's data is taken in:
+// the data then belongs to no reader at all.
+@(test)
+h2_data_for_a_tunnel_that_has_ended_frees_its_stream :: proc(t: ^testing.T) {
+	h2w_short_tunnels(t, "/deaf")
+}
+
+// Opens more tunnels than a connection has room for streams, one after the
+// other. Each carries data and the end of the peer's side with its request.
+h2w_short_tunnels :: proc(t: ^testing.T, $PATH: string) {
+	state := H2W_Server {
+		idle = H2W_PATIENCE,
+	}
 	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
 		if !testing.expect(t, h2w_preface(peer)) {
 			return
 		}
 		wire: [dynamic]u8
 		defer delete(wire)
-		calm := false
-		stream := u32(1)
-		// Each round is synchronised on its PING so no request is left unread
-		// when the server closes.
-		rounds: for _ in 0 ..< 2 * H2_RESET_BURST {
+		TUNNELS :: 3 * H2_DEFAULT_STREAMS
+		for i in 0 ..< TUNNELS {
+			stream := u32(2 * i + 1)
 			clear(&wire)
-			h2w_get(&wire, stream, "/")
-			h2w_frame(&wire, 3, 0, stream, []u8{0, 0, 0, 8})
-			h2w_frame(&wire, 6, 0, 0, []u8{1, 2, 3, 4, 5, 6, 7, 8})
-			stream += 2
-			if !h2w_send(peer, wire[:]) {
-				break
+			h2w_headers(
+				&wire,
+				stream,
+				false,
+				{{":method", "CONNECT"}, {":protocol", "websocket"}, {":scheme", "https"}, {":authority", "localhost"}, {":path", PATH}},
+			)
+			h2w_frame(&wire, 0, 1, stream, []u8{'u', 'n', 'r', 'e', 'a', 'd'})
+			if !testing.expect(t, h2w_send(peer, wire[:])) {
+				return
 			}
+			accepted := false
 			for {
-				frame, ok := h2w_next(peer)
-				if !ok {
-					break rounds
+				frame, ok := h2w_next(peer, true)
+				if !testing.expectf(t, ok, "tunnel %d of %d was never answered", i + 1, TUNNELS) {
+					return
 				}
-				if frame.kind == 7 {
-					testing.expect_value(t, h2w_code(frame), u32(11))
-					calm = true
-					break rounds
+				if frame.stream != stream {
+					continue
 				}
-				if frame.kind == 6 && frame.flags & 1 != 0 {
+				if !testing.expectf(t, frame.kind != 3 || accepted, "tunnel %d of %d was refused with %d", i + 1, TUNNELS, h2w_code(frame)) {
+					return
+				}
+				accepted ||= frame.kind == 1
+				// The server's side of the tunnel is over.
+				if frame.kind == 3 || frame.kind == 0 && frame.flags & 1 != 0 {
 					break
 				}
 			}
 		}
-		testing.expect(t, calm, "rapid reset was never answered with GOAWAY(ENHANCE_YOUR_CALM)")
+	})
+}
+
+// CVE-2023-44487: HEADERS immediately followed by RST_STREAM ran the handler
+// for every pair with no limit. The connection now ends with ENHANCE_YOUR_CALM.
+@(test)
+h2_rapid_reset_ends_the_connection_with_enhance_your_calm :: proc(t: ^testing.T) {
+	state := H2W_Server {
+		idle = H2W_PATIENCE,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		if !testing.expect(t, h2w_preface(peer)) {
+			return
+		}
+		// Twice the allowance in one go, as an attacker sends it: the peer
+		// reads nothing in between and waits for nothing.
+		PAIRS :: 2 * H2_RESET_BURST
+		wire: [dynamic]u8
+		defer delete(wire)
+		for i in 0 ..< PAIRS {
+			stream := u32(2 * i + 1)
+			h2w_get(&wire, stream, "/")
+			h2w_frame(&wire, 3, 0, stream, []u8{0, 0, 0, 8})
+		}
+		started := time.tick_now()
+		if !testing.expect(t, h2w_send(peer, wire[:])) {
+			return
+		}
+		// The server ends the connection with most of the burst still unread,
+		// and its GOAWAY has to reach the peer all the same.
+		code, last := -1, 0
+		for code < 0 {
+			frame, ok := h2w_next(peer)
+			if !ok {
+				break
+			}
+			if frame.kind == 7 && len(frame.payload) >= 8 {
+				code = int(h2w_code(frame))
+				payload := frame.payload
+				last = int(payload[0] & 0x7f) << 24 | int(payload[1]) << 16 | int(payload[2]) << 8 | int(payload[3])
+			}
+		}
+		if !testing.expectf(t, code == 11, "rapid reset was answered with %d, not GOAWAY(ENHANCE_YOUR_CALM)", code) {
+			return
+		}
+		// A reset spends a token and a second gives fifty back: the handler
+		// ran for the allowance, not for the burst. The GOAWAY names every
+		// stream that was served, so the peer knows what it may send again.
+		#assert(PAIRS > H2_RESET_BURST + 1 + 2 * H2_RESET_REFILL)
+		seconds := int(time.tick_since(started) / time.Second) + 2
 		handled := sync.atomic_load(&state.handled)
-		testing.expect(t, handled <= H2_RESET_BURST + H2_RESET_REFILL * 10, "handler kept running for reset streams")
+		testing.expectf(
+			t,
+			handled <= H2_RESET_BURST + 1 + H2_RESET_REFILL * seconds,
+			"the handler ran for %d of %d reset streams",
+			handled,
+			PAIRS,
+		)
+		testing.expectf(t, handled <= (last + 1) / 2, "%d requests were handled, and the GOAWAY names stream %d as the last", handled, last)
 	})
 }
 
@@ -554,8 +669,7 @@ h2_reset_allowance_refills_and_tolerates_ordinary_cancellation :: proc(t: ^testi
 	testing.expect_value(t, limits.unproductive_frames, H2_RESET_BURST)
 	if !testing.expect(
 		t,
-		h2.connection_init(&session.engine, {role = .Server, limits = limits}, {max_stream_capacity = 16}, context.allocator).kind ==
-		.None,
+		h2.connection_init(&session.engine, {role = .Server, limits = limits}, {max_stream_capacity = 16}, context.allocator) == nil,
 	) {
 		return
 	}
@@ -576,7 +690,7 @@ h2_reset_allowance_refills_and_tolerates_ordinary_cancellation :: proc(t: ^testi
 	at := 0
 	for _ in 0 ..< 4096 {
 		fed := h2.connection_feed(&session.engine, wire[at:], 0)
-		if !testing.expect_value(t, fed.error.kind, h2.Error_Kind.None) {
+		if !testing.expect(t, fed.error == nil) {
 			return
 		}
 		at += fed.consumed
@@ -611,6 +725,59 @@ h2_reset_allowance_refills_and_tolerates_ordinary_cancellation :: proc(t: ^testi
 	session.reset_refill = time.tick_add(time.tick_now(), -time.Hour)
 	h2_refill(&session)
 	testing.expect_value(t, left(&session), H2_RESET_BURST)
+}
+
+// A connection that failed waits for the peer only when it has written since:
+// then its GOAWAY is under way and the peer has yet to read it. One that
+// failed in silence, out of memory for instance, has nothing the peer could
+// read, and closes at once.
+@(test)
+h2_failed_connection_waits_only_for_what_it_wrote :: proc(t: ^testing.T) {
+	session: HTTP2_Session
+	session.limits = h2_make_limits(8)
+	if !testing.expect(
+		t,
+		h2.connection_init(&session.engine, {role = .Server, limits = session.limits}, {max_stream_capacity = 16}, context.allocator) == nil,
+	) {
+		return
+	}
+	session.engine_ready = true
+	defer h2.connection_destroy(&session.engine)
+	task: Connection_Task
+	task.http2 = &session
+
+	// Nothing is queued: the engine's first SETTINGS are taken as written.
+	_ = h2.connection_feed(&session.engine, nil, 0)
+	for {
+		view, borrowed := h2.connection_output_front(&session.engine)
+		if !borrowed {
+			break
+		}
+		_ = h2.connection_output_advance(&session.engine, view.token, len(view.bytes))
+	}
+	if !testing.expect(t, !h2_output_pending(&session)) {
+		return
+	}
+	testing.expect(t, !h2_finished(&task), "a connection with nothing wrong was given up")
+
+	session.failed = true
+	testing.expect(t, h2_finished(&task), "a connection that failed in silence waited for its peer")
+	testing.expect(t, !session.lingering)
+
+	session.parting = true
+	before := time.tick_now()
+	testing.expect(t, !h2_finished(&task), "a connection that failed closed on its GOAWAY")
+	testing.expect(t, session.lingering)
+	after := time.tick_now()
+	testing.expect(
+		t,
+		time.tick_diff(before, session.close_deadline) >= H2_LINGER && time.tick_diff(after, session.close_deadline) <= H2_LINGER,
+		"the wait for the peer is not H2_LINGER",
+	)
+
+	// The peer closed, or the wait ran out.
+	session.peer_gone = true
+	testing.expect(t, h2_finished(&task))
 }
 
 // Targets no handler expects are answered 400, an over-limit content-length
@@ -701,22 +868,28 @@ h2_request_body_buffer_grows_with_received_data :: proc(t: ^testing.T) {
 	defer release_task_storage(task)
 	request.limit = 64 * 1024 * 1024
 	testing.expect_value(t, len(task.request.body), 0)
-	testing.expect(t, h2_request_body_reserve(request, 10))
-	testing.expect_value(t, len(task.request.body), H2_BODY_INITIAL)
+	// A small body takes one block of the request's arena.
+	testing.expect_value(t, request_body_reserve(task, 10, 0, request.limit), Body_Growth.Grown)
+	testing.expect_value(t, len(task.request.body), REQUEST_BODY_INITIAL)
+	testing.expect(t, task.body_store == nil)
 	copy(task.request.body, "0123456789")
 	request.body_len = 10
-	testing.expect(t, h2_request_body_reserve(request, H2_BODY_INITIAL + 1))
-	testing.expect_value(t, len(task.request.body), 2 * H2_BODY_INITIAL)
+	// Past it, storage doubles in a block of its own, and keeps what arrived.
+	testing.expect_value(t, request_body_reserve(task, REQUEST_BODY_INITIAL + 1, request.body_len, request.limit), Body_Growth.Grown)
+	testing.expect_value(t, len(task.request.body), 2 * REQUEST_BODY_INITIAL)
+	testing.expect(t, task.body_store != nil)
 	testing.expect_value(t, string(task.request.body[:10]), "0123456789")
-	testing.expect(t, h2_request_body_reserve(request, 100_000))
+	testing.expect_value(t, request_body_reserve(task, 100_000, request.body_len, request.limit), Body_Growth.Grown)
 	testing.expect(t, len(task.request.body) >= 100_000 && len(task.request.body) < 1024 * 1024)
+	testing.expect_value(t, string(task.request.body[:10]), "0123456789")
 	// A known content-length never reserves beyond itself.
+	release_request_body(task)
 	request.limit = 5000
 	request.body_len = 0
 	task.request.body = nil
-	testing.expect(t, h2_request_body_reserve(request, 4097))
-	testing.expect_value(t, len(task.request.body), 4097)
-	testing.expect(t, h2_request_body_reserve(request, 4098))
+	testing.expect_value(t, request_body_reserve(task, 4097, 0, request.limit), Body_Growth.Grown)
+	testing.expect_value(t, len(task.request.body), 5000)
+	testing.expect_value(t, request_body_reserve(task, 5001, 0, request.limit), Body_Growth.Full)
 	testing.expect_value(t, len(task.request.body), 5000)
 }
 
@@ -726,7 +899,7 @@ h2_request_body_is_assembled_across_data_frames :: proc(t: ^testing.T) {
 		limit = 1,
 	}
 	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
-		SIZE :: 3 * H2_BODY_INITIAL + 17
+		SIZE :: 3 * REQUEST_BODY_INITIAL + 17
 		body := make([]u8, SIZE)
 		defer delete(body)
 		for &byte, i in body {
@@ -958,17 +1131,16 @@ h2w_resumes :: proc(state: ^H2W_Server) -> u64 {
 	return sync.atomic_load(&task.tls_state.executor.resumes)
 }
 
-// A DATA event a full tunnel cannot take yet used to stay borrowed across owner
-// turns. It is now deferred: no borrow outlives the pass, the engine queue
-// keeps the event at its head and its credit stays withheld.
+// What a tunnel's peer sent waits in the stream's own buffer in the engine
+// until the tunnel reads it. Its event is released at once, so nothing of
+// another stream waits behind it; reading takes the octets in order.
 @(test)
-h2_event_for_a_full_tunnel_is_deferred_not_held :: proc(t: ^testing.T) {
+h2_tunnel_data_waits_in_its_stream_until_it_is_read :: proc(t: ^testing.T) {
 	session: HTTP2_Session
 	session.limits = h2_make_limits(8)
 	if !testing.expect(
 		t,
-		h2.connection_init(&session.engine, {role = .Server, limits = session.limits}, {max_stream_capacity = 16}, context.allocator).kind ==
-		.None,
+		h2.connection_init(&session.engine, {role = .Server, limits = session.limits}, {max_stream_capacity = 16}, context.allocator) == nil,
 	) {
 		return
 	}
@@ -985,10 +1157,11 @@ h2_event_for_a_full_tunnel_is_deferred_not_held :: proc(t: ^testing.T) {
 	h2w_frame(&wire, 4, 0, 0, nil)
 	h2w_headers(&wire, 1, false, {{":method", "POST"}, {":scheme", "https"}, {":authority", "localhost"}, {":path", "/"}})
 	h2w_frame(&wire, 0, 0, 1, []u8{'a', 'b', 'c'})
+	h2w_frame(&wire, 0, 0, 1, []u8{'d', 'e'})
 	at := 0
 	for _ in 0 ..< 64 {
 		fed := h2.connection_feed(&session.engine, wire[at:], 0)
-		if !testing.expect_value(t, fed.error.kind, h2.Error_Kind.None) {
+		if !testing.expect(t, fed.error == nil) {
 			return
 		}
 		at += fed.consumed
@@ -1020,28 +1193,31 @@ h2_event_for_a_full_tunnel_is_deferred_not_held :: proc(t: ^testing.T) {
 		_ = h2.connection_event_release(&session.engine, event.token)
 	}
 
-	// A tunnel on that stream whose input queue is full.
+	// A tunnel on that stream that has not read anything yet.
 	tunnel := H2_Upgrade {
-		handle      = handle,
-		accepted    = true,
-		input_count = H2_BODY_CHUNKS,
+		parent   = &task,
+		handle   = handle,
+		accepted = true,
 	}
 	upgrades[0] = &tunnel
 	defer upgrades[0] = nil
 
-	for _ in 0 ..< 2 {
-		h2_pump_events(&task)
-		stats, _ := h2.connection_stats(&session.engine)
-		testing.expect(t, !stats.event_borrowed, "the event stays borrowed after the owner pass")
-	}
+	h2_pump_events(&task)
+	stats, _ := h2.connection_stats(&session.engine)
+	testing.expect(t, !stats.event_borrowed, "an event stays borrowed after the owner pass")
+	_, queued := h2.connection_poll(&session.engine)
+	testing.expect(t, !queued, "the tunnel's DATA event was held back")
+	testing.expect_value(t, h2_upgrade_unread(&tunnel), 5)
+	testing.expect(t, h2_upgrade_wait(&tunnel, true, false, {}) == nil)
 
-	// Once the tunnel has room the same event is next.
-	event, polled := h2.connection_poll(&session.engine)
-	if testing.expect(t, polled, "the deferred event was lost") {
-		data, is_data := event.payload.(h2.Data_Event)
-		testing.expect(t, is_data && data.stream == handle, "the deferred event is not the tunnel's DATA")
-		_ = h2.connection_event_release(&session.engine, event.token)
-	}
+	buffer: [4]u8
+	n, error := h2_upgrade_read(&tunnel, buffer[:], {})
+	testing.expect(t, error == nil && string(buffer[:n]) == "abcd")
+	n, error = h2_upgrade_read(&tunnel, buffer[:], {})
+	testing.expect(t, error == nil && string(buffer[:n]) == "e")
+	n, error = h2_upgrade_read(&tunnel, buffer[:], {})
+	testing.expect(t, n == 0 && error == .Pending)
+	testing.expect_value(t, h2_upgrade_unread(&tunnel), 0)
 }
 
 // A client may keep uploading after an early 413 until it reads the answer.

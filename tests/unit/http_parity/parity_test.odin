@@ -62,7 +62,7 @@ local_header_limits_and_response_rules_are_preserved :: proc(t: ^testing.T) {
 	head, ok := server.response_headers(server.Response{status = .OK, body = body}, buffer[:])
 	testing.expect(t, ok)
 	parsed, _, error := http1.response_header_decode(head)
-	testing.expect_value(t, error.kind, .None)
+	testing.expect(t, error == nil)
 	testing.expect_value(t, parsed.content_length, u64(3))
 	previous_logger := context.logger
 	context.logger = log.nil_logger()
@@ -78,7 +78,7 @@ local_header_limits_and_response_rules_are_preserved :: proc(t: ^testing.T) {
 		encoded, valid := server.response_headers(server.Response{status = code}, buffer[:])
 		testing.expect(t, valid)
 		decoded, _, e := http1.response_header_decode(encoded)
-		testing.expect_value(t, e.kind, .None)
+		testing.expect(t, e == nil)
 		testing.expect_value(t, decoded.framing, .None)
 	}
 

@@ -2,21 +2,22 @@ package saba_core
 
 import http3 "shared:async/http/v3"
 import "shared:async/tls"
-import credential_store "shared:async/tls/credentials/store"
 import "core:net"
 import "core:testing"
 import "core:time"
 
 @(test)
 http3_inherits_client_auth_policy_and_requires_explicit_disable :: proc(t: ^testing.T) {
-	identity := https80_make_store(t)
-	defer credential_store.destroy(&identity)
-	roots: tls.Root_Pool
-	assert(tls.root_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT)) == nil)
-	defer tls.root_pool_destroy(&roots)
+	identity := https80_make_certificate(t)
+	defer tls.certificate_destroy(identity)
+	identity_slot := [1]^tls.Certificate{identity}
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
+	assert(added && failure == nil)
+	defer tls.cert_pool_destroy(&roots)
 	require := tls.Client_Auth_Config {
-		mode  = .Require,
-		roots = roots.roots[:roots.count],
+		client_auth = .Require_And_Verify_Client_Cert,
+		client_cas  = roots.roots[:roots.count],
 	}
 
 	keys: tls.Server_Ticket_Keys
@@ -29,9 +30,9 @@ http3_inherits_client_auth_policy_and_requires_explicit_disable :: proc(t: ^test
 	}
 
 	tcp := TLS_Config {
-		store       = identity,
-		client_auth = &require,
-		tickets     = &tickets,
+		certificates = identity_slot[:],
+		client_auth  = &require,
+		tickets      = &tickets,
 	}
 
 	runtime: Server_Runtime
@@ -40,7 +41,7 @@ http3_inherits_client_auth_policy_and_requires_explicit_disable :: proc(t: ^test
 	h3_unit_init(&runtime, &owner, &probe)
 	defer h3_unit_destroy(&runtime)
 	runtime.config.tls = &tcp
-	owner.config.credentials = identity
+	owner.config.certificates = identity_slot[:]
 	owner.config.endpoint = {net.IP4_Loopback, 0}
 	_, ok := http3_listen(&owner)
 	testing.expect(t, ok)
@@ -50,7 +51,7 @@ http3_inherits_client_auth_policy_and_requires_explicit_disable :: proc(t: ^test
 	// Different policies are explicit. Merely enabling UDP cannot silently turn
 	// off a TLS client-certificate requirement on the same application handler.
 	disabled := tls.Client_Auth_Config {
-		mode = .Disabled,
+		client_auth = .No_Client_Cert,
 	}
 
 	owner.config.client_auth = &disabled
@@ -62,7 +63,7 @@ http3_inherits_client_auth_policy_and_requires_explicit_disable :: proc(t: ^test
 	testing.expect(t, owner.live.config.tickets == nil)
 	http3.listener_close(&owner.live)
 	invalid := tls.Client_Auth_Config {
-		mode = .Require,
+		client_auth = .Require_And_Verify_Client_Cert,
 	}
 
 	owner.config.client_auth = &invalid

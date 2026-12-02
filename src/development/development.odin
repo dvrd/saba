@@ -872,10 +872,10 @@ resume_session :: proc(data: rawptr, io: ^core.Upgrade_IO) -> async.Resume_Resul
 		}
 
 		n, error := core.upgrade_write(io, session.output[session.output_offset:session.output_used], session.deadline)
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
-		if error.kind != .None {
+		if error != nil {
 			return .Done
 		}
 		session.output_offset += n
@@ -916,16 +916,16 @@ resume_session :: proc(data: rawptr, io: ^core.Upgrade_IO) -> async.Resume_Resul
 		target = 1
 	}
 	n, error := core.upgrade_read(io, session.input[used:target], session.deadline)
-	if error.kind == .Pending {
+	if error == .Pending {
 		return .Waiting
 	}
 
-	if error.kind == .Timeout && used == 0 && session.phase == .Header {
+	if async.is_timeout(error) && used == 0 && session.phase == .Header {
 		reset_session_read(session, io)
 		return .Yield
 	}
 
-	if error.kind != .None {
+	if error != nil {
 		return .Done
 	}
 	session.used += n

@@ -192,7 +192,7 @@ exercise :: proc(t: ^testing.T, s: ^Server, expected: ^[dynamic]int) -> bool {
 		{"/echo", "0\r\nContent-Length: 0\r\n\r\n", 400},
 		{"/echo", "0\r\nCookie: spoof\r\n\r\n", 400},
 		{"/echo", fmt.tprintf("1;x=%s\r\n", strings.repeat("x", 1024, context.temp_allocator)), 413},
-		{"/echo", fmt.tprintf("0\r\n%s\r\n", strings.repeat("X: y\r\n", 33, context.temp_allocator)), 413},
+		{"/echo", fmt.tprintf("0\r\n%s\r\n", strings.repeat("X: y\r\n", 129, context.temp_allocator)), 413},
 	}
 	for c in cases {
 		conn := harness.connect(t, s.port) or_return

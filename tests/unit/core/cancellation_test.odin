@@ -83,13 +83,18 @@ late_response_disposes_owned_continuation_once :: proc(t: ^testing.T) {
 @(test)
 observable_failures_cancel_without_observability :: proc(t: ^testing.T) {
 	for sample in ([]struct {
-			error:  async.Error_Kind,
+			error:  async.Error,
 			status: Request_Status,
-		}{{.Peer_Closed, .Peer_Closed}, {.Timeout, .Deadline}, {.Cancelled, .Shutdown}, {.Network_Error, .Failed}}) {
+		}{
+			{.EOF, .Peer_Closed},
+			{.Deadline_Exceeded, .Deadline},
+			{.Host_Cancelled, .Shutdown},
+			{.Policy_Refused, .Failed},
+		}) {
 		task: Connection_Task
 		task.request.cancellation, _ = new_request_context(nil, {}, context.allocator)
 		retained, _ := retain_request_context(task.request.cancellation)
-		observe_io_error(&task, {kind = sample.error})
+		observe_io_error(&task, sample.error)
 		testing.expect_value(t, request_context_status(retained), sample.status)
 		release_request_context(&task.request.cancellation)
 		testing.expect_value(t, request_context_status(retained), sample.status)

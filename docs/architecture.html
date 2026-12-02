@@ -2611,19 +2611,19 @@ const tracePrograms = (() => {
     "open.h1": program(
       "Saba server", "Repository source", "src/core/server.odin",
       "../src/core/server.odin", [
-        [1016, "dispatch_request :: proc(task: ^Connection_Task) -> Response {"],
-        [1017, "  if !begin_request_context(task) {"],
-        [1018, "    return Response{status = .Internal_Server_Error, close_connection = true}"],
-        [1019, "  }"],
-        [1020, "  return call_request_handler(task, task.runtime.config.handler, task.runtime.config.handler_data)"],
-        [1021, "}"]
+        [1188, "dispatch_request :: proc(task: ^Connection_Task) -> Response {"],
+        [1189, "  if !begin_request_context(task) {"],
+        [1190, "    return Response{status = .Internal_Server_Error, close_connection = true}"],
+        [1191, "  }"],
+        [1192, "  return call_request_handler(task, task.runtime.config.handler, task.runtime.config.handler_data)"],
+        [1193, "}"]
       ], [
-        [0, 1016, "Enter shared dispatch with the connection task for this completed HTTP/1.1 request."],
-        [0.34, 1017, "Ensure the request has a cancellation context. If this fails, dispatch returns a server error."],
-        [0.78, 1020, "Call the configured handler through the shared wrapper and return its response."]
+        [0, 1188, "Enter shared dispatch with the connection task for this completed HTTP/1.1 request."],
+        [0.34, 1189, "Ensure the request has a cancellation context. If this fails, dispatch returns a server error."],
+        [0.78, 1192, "Call the configured handler through the shared wrapper and return its response."]
       ]
     ),
-    "open.h2": program("Saba server", "Repository source", "src/core/http2.odin", "../src/core/http2.odin", [[1751, "  task.request.body = task.request.body[:request.body_len]"], [1752, "  request.response_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.response)"], [1753, "  response := dispatch_request(task)"], [1754, ""], [1755, "  if !h2_queue_response(task, response) {"], [1756, "    request.failed = true"]], [[0, 1751, "Trim this stream’s request body to the bytes received. For this GET it is empty."], [0.34, 1752, "Set this stream’s response deadline: now plus the configured response timeout."], [0.78, 1753, "Dispatch the completed HTTP/2 request and queue its response on the stream."]]),
+    "open.h2": program("Saba server", "Repository source", "src/core/http2.odin", "../src/core/http2.odin", [[1893, "  task.request.body = task.request.body[:request.body_len]"], [1894, "  request.response_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.response)"], [1895, "  response := dispatch_request(task)"], [1896, ""], [1897, "  if !h2_queue_response(task, response) {"], [1898, "    request.failed = true"]], [[0, 1893, "Trim this stream’s request body to the bytes received. For this GET it is empty."], [0.34, 1894, "Set this stream’s response deadline: now plus the configured response timeout."], [0.78, 1895, "Dispatch the completed HTTP/2 request and queue its response on the stream."]]),
     "open.h3": program(
       "Saba server", "Repository source", "src/core/http3.odin",
       "../src/core/http3.odin", [

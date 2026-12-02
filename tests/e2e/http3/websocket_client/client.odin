@@ -16,15 +16,14 @@ import "core:sync"
 import "core:time"
 import async "shared:async"
 import h3 "shared:async/http/v3"
-import store "shared:async/tls/credentials/store"
 
 H3_COMMAND_TIMEOUT :: 10 * time.Second
 
 Client :: struct {
 	r:         ^async.Runtime,
 	pool:      ^async.H3_Pool,
-	roots:     ^async.Root_Pool,
-	identity:  ^store.Store,
+	roots:         ^async.Cert_Pool,
+	certificates:  []^async.Certificate,
 	port:      int,
 	// The origin requests name; the pool dials 127.0.0.1:port for it.
 	authority: string,
@@ -39,27 +38,27 @@ count_dial :: proc(host: string, addresses: []net.Endpoint, user: rawptr) -> boo
 	return true
 }
 
-client_start :: proc(c: ^Client, port: int, authority: string, roots: ^async.Root_Pool, identity: ^store.Store) {
+client_start :: proc(c: ^Client, port: int, authority: string, roots: ^async.Cert_Pool, certificates: []^async.Certificate) {
 	c.r = new(async.Runtime, runtime.heap_allocator())
-	assert(async.init(c.r, {workers = 2, task_capacity = 32, io_capacity = 64}).kind == .None)
-	assert(async.start(c.r).kind == .None)
+	assert(async.init(c.r, {workers = 2, task_capacity = 32, io_capacity = 64}) == nil)
+	assert(async.start(c.r) == nil)
 	c.pool = new(async.H3_Pool, runtime.heap_allocator())
 	config := async.H3_Pool_Config {
 		max_lanes = 8,
 		qpack     = {table_capacity = 4096, blocked_streams = 4},
 		allocator = runtime.heap_allocator(),
 	}
-	assert(async.h3_pool_init(c.pool, config).kind == .None)
-	c.port, c.authority, c.roots, c.identity = port, authority, roots, identity
+	assert(async.h3_pool_init(c.pool, config) == nil)
+	c.port, c.authority, c.roots, c.certificates = port, authority, roots, certificates
 }
 
 client_stop :: proc(c: ^Client) {
-	assert(async.wait_idle(c.r).kind == .None)
-	assert(async.h3_pool_destroy(c.pool).kind == .None)
+	assert(async.wait_idle(c.r) == nil)
+	assert(async.h3_pool_destroy(c.pool) == nil)
 	free(c.pool, runtime.heap_allocator())
 	async.shutdown(c.r)
-	assert(async.join(c.r).kind == .None)
-	assert(async.destroy(c.r).kind == .None)
+	assert(async.join(c.r) == nil)
+	assert(async.destroy(c.r) == nil)
 	free(c.r, runtime.heap_allocator())
 }
 
@@ -70,7 +69,7 @@ client_dial :: proc(c: ^Client) -> async.Dial_Config {
 		deadline = async.deadline_after(c.r, 5 * time.Second),
 		address_policy = count_dial,
 		policy_user = c,
-		tls = async.Dial_TLS{server_name = "localhost", roots = c.roots, client_credentials = c.identity},
+		tls = async.Dial_TLS{server_name = "localhost", root_cas = c.roots, certificates = c.certificates},
 	}
 }
 
@@ -120,18 +119,18 @@ Get :: struct {
 	identity:   [64]u8,
 	identity_n: int,
 	error:      async.Error,
-	failure:    async.H3_Failure,
+	failure:    async.Error,
 	done:       sync.Sema,
 }
 
 get_resume :: proc(data: rawptr) -> async.Resume_Result {
 	g := cast(^Get)data
 	if !g.begun {
-		request := async.Http_Request {
+		request := async.HTTP_Request {
 			method = .GET,
 			url    = g.url,
 		}
-		if error := async.h3_exchange_begin(g.client.pool, &g.x, &g.task, &request, -1, client_dial(g.client)); error.kind != .None {
+		if error := async.h3_exchange_begin(g.client.pool, &g.x, &g.task, &request, -1, client_dial(g.client)); error != nil {
 			g.error = error
 			g.failure = async.h3_exchange_failure(&g.x)
 			return .Done
@@ -148,7 +147,7 @@ get_resume :: proc(data: rawptr) -> async.Resume_Result {
 		if ended, taken := get_take(g); ended {
 			return taken
 		}
-		return get_end(g, {kind = .Closed})
+		return get_end(g, .Handle_Closed)
 	}
 
 	return result
@@ -158,7 +157,7 @@ get_resume :: proc(data: rawptr) -> async.Resume_Result {
 get_take :: proc(g: ^Get) -> (bool, async.Resume_Result) {
 	if !g.headed {
 		head, error := async.h3_exchange_head(&g.x)
-		if error.kind == .None {
+		if error == nil {
 			g.headed = true
 			g.status = head.status
 			for header in head.headers {
@@ -166,7 +165,7 @@ get_take :: proc(g: ^Get) -> (bool, async.Resume_Result) {
 					g.identity_n = copy(g.identity[:], header.value)
 				}
 			}
-		} else if error.kind != .Pending {
+		} else if error != .Pending {
 			return true, get_end(g, error)
 		}
 	}
@@ -178,10 +177,10 @@ get_take :: proc(g: ^Get) -> (bool, async.Resume_Result) {
 				append(&g.body, ..buffer[:n])
 				continue
 			}
-			if error.kind == .Peer_Closed {
+			if error == .EOF {
 				return true, get_end(g, {})
 			}
-			if error.kind != .Pending && error.kind != .None {
+			if error != .Pending && error != nil {
 				return true, get_end(g, error)
 			}
 			break
@@ -211,7 +210,7 @@ get :: proc(c: ^Client, path: string) -> ^Get {
 		resume  = get_resume,
 		on_done = proc(data: rawptr) {sync.post(&(cast(^Get)data).done)},
 	}
-	assert(async.spawn(c.r, &g.task).kind == .None)
+	assert(async.spawn(c.r, &g.task) == nil)
 	if !sync.sema_wait_with_timeout(&g.done, H3_COMMAND_TIMEOUT) {
 		panic("the exchange did not finish in time")
 	}
@@ -257,7 +256,7 @@ Message :: struct {
 Socket :: struct {
 	client:     ^Client,
 	task:       async.Task,
-	config:     async.WS_Config,
+	config:     async.WS_Session_Config,
 	tunnel:     async.H3_Client_Tunnel,
 	session:    async.WS_Session,
 	started:    bool,
@@ -267,7 +266,7 @@ Socket :: struct {
 	ended:      bool,
 	error:      async.Error,
 	close:      async.WS_Close,
-	failure:    async.H3_Failure,
+	failure:    async.Error,
 	status:     int,
 	protocol:   [64]u8,
 	protocol_n: int,
@@ -314,7 +313,7 @@ socket_resume :: proc(data: rawptr) -> async.Resume_Result {
 		config.max_frame_bytes = 256 * 1024
 		config.events = socket_events(s)
 		error := async.ws_connect_h3(s.client.pool, &s.tunnel, &s.task, options, client_dial(s.client), &s.session, config)
-		if error.kind != .None {
+		if error != nil {
 			s.error = error
 			s.failure = async.h3_tunnel_failure(&s.tunnel)
 			s.ended = true
@@ -360,7 +359,7 @@ socket_settle :: proc(s: ^Socket) {
 	if sync.atomic_load(&s.command) != .None {
 		socket_command(s, false)
 		if sync.atomic_load(&s.command) != .None {
-			s.result = {kind = .Closed}
+			s.result = .Handle_Closed
 			sync.atomic_store(&s.command, .None)
 			sync.post(&s.done)
 		}
@@ -375,21 +374,21 @@ socket_command :: proc(s: ^Socket, act: bool) {
 		if s.open {
 			finished = true
 		} else if s.ended {
-			s.result = s.error if s.error.kind != .None else s.close.error
-			if s.result.kind == .None {
-				s.result = {kind = .Closed}
+			s.result = s.error if s.error != nil else s.close.error
+			if s.result == nil {
+				s.result = .Handle_Closed
 			}
 			finished = true
 		}
 	case .Send:
 		if act && !s.ended {
-			error := async.ws_message_send(&s.session, s.kind, s.payload)
-			if error.kind != .Pending {
+			error := async.ws_session_message_send(&s.session, s.kind, s.payload)
+			if error != .Pending {
 				s.result = error
 				finished = true
 			}
 		} else if s.ended {
-			s.result = {kind = .Closed}
+			s.result = .Handle_Closed
 			finished = true
 		}
 	case .Recv:
@@ -397,13 +396,13 @@ socket_command :: proc(s: ^Socket, act: bool) {
 			s.message = pop_front(&s.inbox)
 			finished = true
 		} else if s.ended {
-			s.result = s.close.error if s.close.error.kind != .None else async.Error{kind = .Closed}
+			s.result = s.close.error if s.close.error != nil else .Handle_Closed
 			finished = true
 		}
 	case .Close:
 		if act && !s.closing && !s.ended {
 			s.closing = true
-			s.result = async.ws_close(&s.session, 1000, "")
+			s.result = async.ws_session_close(&s.session, 1000, "")
 		}
 		finished = s.ended
 	}
@@ -415,7 +414,7 @@ socket_command :: proc(s: ^Socket, act: bool) {
 
 // Opens a websocket on a task of its own and waits until it is open (or
 // failed). Free it with socket_destroy once it ended.
-socket_open :: proc(c: ^Client, config: async.WS_Config = {}) -> (^Socket, async.Error) {
+socket_open :: proc(c: ^Client, config: async.WS_Session_Config = {}) -> (^Socket, async.Error) {
 	s := new(Socket, runtime.heap_allocator())
 	s.client = c
 	s.config = config
@@ -444,7 +443,7 @@ socket_open :: proc(c: ^Client, config: async.WS_Config = {}) -> (^Socket, async
 		},
 	}
 	sync.atomic_store(&s.command, .Open)
-	assert(async.spawn(c.r, &s.task).kind == .None)
+	assert(async.spawn(c.r, &s.task) == nil)
 	if !sync.sema_wait_with_timeout(&s.done, H3_COMMAND_TIMEOUT) {
 		panic("the websocket did not open in time")
 	}
@@ -487,7 +486,7 @@ socket_close :: proc(s: ^Socket) -> async.Error {
 // Abandons the websocket at once: the task is cancelled and the tunnel reset
 // with H3_REQUEST_CANCELLED.
 socket_cancel :: proc(s: ^Socket) {
-	assert(async.cancel(s.client.r, &s.task).kind == .None)
+	assert(async.cancel(s.client.r, &s.task) == nil)
 	socket_wait(s)
 }
 

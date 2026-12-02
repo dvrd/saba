@@ -1,32 +1,31 @@
 package saba_offload
 
+import async "shared:async"
 import server "../core"
 import rt "base:runtime"
 import "core:mem"
 import "core:time"
-import pool "shared:async/offload"
-import signal "shared:async/signal"
 
 // Build runs only on the connection owner after successful work. It must copy
 // every response byte into allocator before the job is released. It must not
 // return another deferred response, block, or return job-owned continuations.
 Build :: #type proc(data: rawptr, allocator: mem.Allocator) -> (server.Response, bool)
 State :: struct {
-	lane:            ^pool.Pool,
-	work:            pool.Work,
-	handle:          pool.Handle,
+	lane:            ^async.Offload_Pool,
+	work:            async.Offload_Work,
+	handle:          async.Offload_Handle,
 	build:           Build,
 	started:         bool,
 	unmanaged_bytes: u64,
 }
 Notice :: struct {
-	signal: signal.Signal,
+	signal: async.Signal,
 }
 
 // Preserve the original procedure signature for existing callback tables.
 response :: proc(
-	lane: ^pool.Pool,
-	work: ^pool.Work,
+	lane: ^async.Offload_Pool,
+	work: ^async.Offload_Work,
 	build: Build,
 	timeout: time.Duration = 0,
 ) -> (
@@ -40,8 +39,8 @@ response :: proc(
 // owner poll. Failure preserves work. The pool and host dependencies outlive
 // every job, including non-interruptible work after connection shutdown.
 response_with_unmanaged_bytes :: proc(
-	lane: ^pool.Pool,
-	work: ^pool.Work,
+	lane: ^async.Offload_Pool,
+	work: ^async.Offload_Work,
 	build: Build,
 	timeout: time.Duration = 0,
 	unmanaged_bytes: u64 = 0,
@@ -70,7 +69,7 @@ expired_response :: proc() -> server.Response {
 }
 
 // A job the pool would not take: out of time before it started, or no room.
-admission_response :: proc(error: pool.Error) -> server.Response {
+admission_response :: proc(error: async.Offload_Error) -> server.Response {
 	if error == .Expired {
 		return {status = .Gateway_Timeout}
 	}
@@ -78,20 +77,20 @@ admission_response :: proc(error: pool.Error) -> server.Response {
 }
 
 wake :: proc(data: rawptr) {
-	_ = signal.wake((cast(^Notice)data).signal)
+	_ = async.signal_wake((cast(^Notice)data).signal)
 }
 drop_notice :: proc(data: rawptr) {
 	notice := cast(^Notice)data
-	signal.release(&notice.signal)
+	async.signal_release(&notice.signal)
 	free(notice, rt.heap_allocator())
 }
 
-start :: proc(state: ^State, io: ^server.Deferred_IO) -> pool.Error {
+start :: proc(state: ^State, io: ^server.Deferred_IO) -> async.Offload_Error {
 	notice, error := new(Notice, rt.heap_allocator())
 	if error != nil || notice == nil {
 		return .Allocation_Failed
 	}
-	retained, ok := signal.retain(io.wake)
+	retained, ok := async.signal_retain(io.wake)
 
 	if !ok {
 		free(notice, rt.heap_allocator())
@@ -99,8 +98,8 @@ start :: proc(state: ^State, io: ^server.Deferred_IO) -> pool.Error {
 	}
 
 	notice.signal = retained
-	notification := pool.Notification{notice, wake, drop_notice}
-	handle, admission := pool.submit_scoped(
+	notification := async.Offload_Notification{notice, wake, drop_notice}
+	handle, admission := async.offload_submit_scoped(
 		state.lane,
 		&state.work,
 		&notification,
@@ -130,7 +129,7 @@ poll_result :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, 
 		}
 	}
 
-	view, error := pool.poll(state.handle)
+	view, error := async.offload_poll(state.handle)
 	if error != .None {
 		return {}, .Failed
 	}
@@ -162,8 +161,8 @@ drop :: proc(data: rawptr) {
 	state := cast(^State)data
 
 	if state.started {
-		_ = pool.cancel(state.handle)
-		_ = pool.release(&state.handle)
+		_ = async.offload_cancel(state.handle)
+		_ = async.offload_release(&state.handle)
 	} else if state.work.drop != nil {
 		state.work.drop(state.work.data)
 	}

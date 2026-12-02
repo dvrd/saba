@@ -123,7 +123,7 @@ upgrade_prefetch_borrow_survives_until_resume_returns :: proc(t: ^testing.T) {
 	buffer: [5]u8
 	n, error := upgrade_read(&io, buffer[:], {})
 	testing.expect_value(t, n, 5)
-	testing.expect_value(t, error.kind, .None)
+	testing.expect(t, error == nil)
 	testing.expect_value(t, borrowed[0], u8('h'))
 	testing.expect_value(t, string(borrowed), "hello")
 	testing.expect(t, task.upgrade_prefetched != nil)

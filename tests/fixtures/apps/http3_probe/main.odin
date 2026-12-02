@@ -7,8 +7,7 @@
 package main
 
 import core "shared:saba/core"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
+import tls "shared:async/tls"
 import "core:fmt"
 import "core:log"
 import "core:net"
@@ -59,12 +58,10 @@ main :: proc() {
 	key, ke := os.read_entire_file(os.args[2], context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	identity, error := credentials.create(cert, key, {}, context.allocator)
-	assert(error == .None)
-	owner, se := store.create({}, context.allocator)
-	assert(se.kind == .None)
-	defer assert(store.destroy(&owner).kind == .None)
-	assert(store.replace(owner, &identity).kind == .None)
+	certificate, error := tls.certificate_from_pem(cert, key, context.allocator)
+	assert(error == nil)
+	defer assert(tls.certificate_destroy(certificate) == nil)
+	slot := [1]^tls.Certificate{certificate}
 	state: State
 	state.server = {
 		port = 0,
@@ -72,7 +69,7 @@ main :: proc() {
 		handler = route,
 		handler_data = &state,
 		control = &state.control,
-		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, credentials = owner, max_connections = 1},
+		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, certificates = slot[:], max_connections = 1},
 		drain_timeout = 300 * time.Millisecond,
 	}
 

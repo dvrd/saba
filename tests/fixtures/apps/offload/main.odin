@@ -1,5 +1,6 @@
 package main
 
+import async "shared:async"
 import rt "base:runtime"
 import "core:fmt"
 import "core:mem"
@@ -12,17 +13,16 @@ import "core:sync"
 import budget "shared:async/budget"
 import "core:thread"
 import "core:time"
-import pool "shared:async/offload"
 import server "shared:saba/core"
 import adapter "shared:saba/offload"
 
 State :: struct {
 	resources:             budget.Scope,
 	resource_mode:         string,
-	file_pool:             pool.Pool,
+	file_pool:             async.Offload_Pool,
 	file_path:             string,
 	control:               server.Server_Control,
-	pool:                  pool.Pool,
+	pool:                  async.Offload_Pool,
 	proceed:               sync.Sema,
 	runs, drops, finished: int,
 	result:                bool,
@@ -35,7 +35,7 @@ Job :: struct {
 	bytes:     []u8,
 	failed:    bool,
 }
-run :: proc(p: rawptr, _: pool.Work_Context) -> bool {
+run :: proc(p: rawptr, _: async.Offload_Work_Context) -> bool {
 	job := cast(^Job)p
 	sync.atomic_add(&job.state.runs, 1)
 	assert(sync.sema_wait_with_timeout(&job.state.proceed, 10 * time.Second))
@@ -79,7 +79,7 @@ route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> 
 	}
 
 	if request.path == "/file-status" && state.file_path != "" {
-		s := pool.stats(&state.file_pool)
+		s := async.offload_stats(&state.file_pool)
 		body := fmt.aprintf("%d %d %d", s.running, s.queued, s.retained, allocator = request.allocator)
 		return {status = .OK, body = transmute([]u8)body}
 	}
@@ -96,7 +96,7 @@ route :: proc(p: rawptr, conn: ^server.Connection, request: ^server.Request) -> 
 	}
 
 	if request.path == "/status" {
-		s := pool.stats(&state.pool)
+		s := async.offload_stats(&state.pool)
 		runs := sync.atomic_load(&state.runs)
 		drops := sync.atomic_load(&state.drops)
 		finished := sync.atomic_load(&state.finished)
@@ -150,11 +150,11 @@ main :: proc() {
 	state: State
 	mem.tracking_allocator_init(&state.tracker, rt.heap_allocator(), rt.heap_allocator())
 	initialize_resource_parent(&state)
-	assert(pool.init_scoped(&state.pool, {workers = 2, capacity = 4}, state.resources) == .None)
+	assert(async.offload_init_scoped(&state.pool, {workers = 2, capacity = 4}, state.resources) == .None)
 	state.file_path = os.get_env("SABA_OFFLOAD_FIFO", context.temp_allocator)
 
 	if state.file_path != "" {
-		assert(pool.init(&state.file_pool, {workers = 1, capacity = 1}) == .None)
+		assert(async.offload_init(&state.file_pool, {workers = 1, capacity = 1}) == .None)
 	}
 
 	worker := thread.create_and_start_with_poly_data(&state, serve)
@@ -191,17 +191,17 @@ main :: proc() {
 	os.flush(os.stdout)
 	// The harness observes request retirement before blocked work can finish.
 	_ = resource_command(&state)
-	pool.shutdown(&state.pool)
+	async.offload_shutdown(&state.pool)
 	for _ in 0 ..< 4 {
 		sync.post(&state.proceed)
 	}
-	assert(pool.join(&state.pool) == .None)
-	assert(pool.destroy(&state.pool) == .None)
+	assert(async.offload_join(&state.pool) == .None)
+	assert(async.offload_destroy(&state.pool) == .None)
 
 	if state.file_path != "" {
-		pool.shutdown(&state.file_pool)
-		assert(pool.join(&state.file_pool) == .None)
-		assert(pool.destroy(&state.file_pool) == .None)
+		async.offload_shutdown(&state.file_pool)
+		assert(async.offload_join(&state.file_pool) == .None)
+		assert(async.offload_destroy(&state.file_pool) == .None)
 	}
 
 	assert(state.tracker.current_memory_allocated == 0 && len(state.tracker.bad_free_array) == 0)
@@ -220,7 +220,7 @@ File_Job :: struct {
 	bytes: [64]u8,
 	used:  int,
 }
-file_run :: proc(p: rawptr, _: pool.Work_Context) -> bool {
+file_run :: proc(p: rawptr, _: async.Offload_Work_Context) -> bool {
 	job := cast(^File_Job)p
 	file, error := os.open(job.path)
 	if error != nil {
@@ -260,7 +260,7 @@ file_response :: proc(state: ^State) -> server.Response {
 	}
 
 	job.path = path
-	work := pool.Work{job, file_run, file_drop}
+	work := async.Offload_Work{job, file_run, file_drop}
 	response, ok := adapter.response_with_unmanaged_bytes(
 		&state.file_pool,
 		&work,
@@ -345,7 +345,7 @@ large_response :: proc(state: ^State, request: ^server.Request) -> server.Respon
 work_response :: proc(state: ^State, request: ^server.Request) -> server.Response {
 	backing := mem.tracking_allocator(&state.tracker)
 	binding, error := budget.create(request.resources, {backing = backing, metadata_allocator = backing})
-	if error.kind != .None {
+	if error != nil {
 		return {status = .Internal_Server_Error}
 	}
 	allocator := budget.allocator(binding)
@@ -367,7 +367,7 @@ work_response :: proc(state: ^State, request: ^server.Request) -> server.Respons
 
 	job.bytes = bytes
 	copy(job.bytes, request.body)
-	work := pool.Work{job, run, drop}
+	work := async.Offload_Work{job, run, drop}
 	response, ok := adapter.response(&state.pool, &work, build)
 
 	if !ok {
@@ -404,7 +404,7 @@ resource_next :: proc(p: rawptr, io: ^server.Stream_IO) -> server.Stream_Step {
 		return .Done
 	}
 	chunk, error := owned.allocate(64 * mem.Kilobyte, io.backing_allocator)
-	if error.kind != .None {
+	if error != nil {
 		return .Failed
 	}
 

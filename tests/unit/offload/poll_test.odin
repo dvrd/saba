@@ -7,8 +7,6 @@ import "core:testing"
 import "core:time"
 import async "shared:async"
 import budget "shared:async/budget"
-import pool "shared:async/offload"
-import signal "shared:async/signal"
 import adapter "shared:saba/offload"
 import server "shared:saba/core"
 
@@ -18,10 +16,10 @@ Held_Job :: struct {
 	drops:            int,
 }
 
-held_work :: proc(job: ^Held_Job) -> pool.Work {
+held_work :: proc(job: ^Held_Job) -> async.Offload_Work {
 	return {
 		data = job,
-		run = proc(data: rawptr, _: pool.Work_Context) -> bool {
+		run = proc(data: rawptr, _: async.Offload_Work_Context) -> bool {
 			job := cast(^Held_Job)data
 			sync.sema_post(&job.started)
 			sync.sema_wait(&job.release)
@@ -44,8 +42,8 @@ Owner :: struct {
 }
 
 owner_open :: proc(o: ^Owner) {
-	assert(async.init(&o.runtime, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
-	wake, created := signal.create(&o.runtime, &o.task)
+	assert(async.init(&o.runtime, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
+	wake, created := async.signal_create(&o.runtime, &o.task)
 	assert(created)
 	o.io = {
 		allocator = context.allocator,
@@ -54,10 +52,10 @@ owner_open :: proc(o: ^Owner) {
 }
 
 owner_close :: proc(o: ^Owner) {
-	signal.detach(o.io.wake)
-	signal.release(&o.io.wake)
+	async.signal_detach(o.io.wake)
+	async.signal_release(&o.io.wake)
 	server.release_request_context(&o.io.cancellation)
-	assert(async.destroy(&o.runtime).kind == .None)
+	assert(async.destroy(&o.runtime) == nil)
 }
 
 // A pool that shuts down under a running job cancels it. The owner answers
@@ -65,8 +63,8 @@ owner_close :: proc(o: ^Owner) {
 @(test)
 job_cancelled_by_pool_shutdown_answers_service_unavailable_and_closes :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)
-	lane: pool.Pool
-	assert(pool.init(&lane, {workers = 1, capacity = 1}) == .None)
+	lane: async.Offload_Pool
+	assert(async.offload_init(&lane, {workers = 1, capacity = 1}) == .None)
 	owner: Owner
 	owner_open(&owner)
 	defer owner_close(&owner)
@@ -79,7 +77,7 @@ job_cancelled_by_pool_shutdown_answers_service_unavailable_and_closes :: proc(t:
 	_, step := deferred.poll(deferred.data, &owner.io)
 	testing.expect_value(t, step, server.Deferred_Step.Waiting)
 	testing.expect(t, sync.sema_wait_with_timeout(&job.started, 4 * time.Second), "the job never ran")
-	pool.shutdown(&lane)
+	async.offload_shutdown(&lane)
 	answer, cancelled := deferred.poll(deferred.data, &owner.io)
 	testing.expect_value(t, cancelled, server.Deferred_Step.Ready)
 	testing.expect_value(t, answer.status, server.HTTP_Status.Service_Unavailable)
@@ -87,8 +85,8 @@ job_cancelled_by_pool_shutdown_answers_service_unavailable_and_closes :: proc(t:
 
 	server.discard_response(&response)
 	sync.sema_post(&job.release)
-	testing.expect_value(t, pool.join(&lane), pool.Error.None)
-	testing.expect_value(t, pool.destroy(&lane), pool.Error.None)
+	testing.expect_value(t, async.offload_join(&lane), async.Offload_Error.None)
+	testing.expect_value(t, async.offload_destroy(&lane), async.Offload_Error.None)
 	testing.expect_value(t, job.drops, 1)
 }
 
@@ -97,8 +95,8 @@ job_cancelled_by_pool_shutdown_answers_service_unavailable_and_closes :: proc(t:
 @(test)
 job_inherits_the_request_deadline :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)
-	lane: pool.Pool
-	assert(pool.init(&lane, {workers = 1, capacity = 1}) == .None)
+	lane: async.Offload_Pool
+	assert(async.offload_init(&lane, {workers = 1, capacity = 1}) == .None)
 	owner: Owner
 	owner_open(&owner)
 	defer owner_close(&owner)
@@ -117,13 +115,13 @@ job_inherits_the_request_deadline :: proc(t: ^testing.T) {
 	answer, step := response.deferred.poll(response.deferred.data, &owner.io)
 	testing.expect_value(t, step, server.Deferred_Step.Ready)
 	testing.expect_value(t, answer.status, server.HTTP_Status.Gateway_Timeout)
-	testing.expect_value(t, pool.stats(&lane).accepted, u64(0))
+	testing.expect_value(t, async.offload_stats(&lane).accepted, u64(0))
 
 	server.discard_response(&response)
 	sync.sema_post(&job.release)
-	pool.shutdown(&lane)
-	testing.expect_value(t, pool.join(&lane), pool.Error.None)
-	testing.expect_value(t, pool.destroy(&lane), pool.Error.None)
+	async.offload_shutdown(&lane)
+	testing.expect_value(t, async.offload_join(&lane), async.Offload_Error.None)
+	testing.expect_value(t, async.offload_destroy(&lane), async.Offload_Error.None)
 	testing.expect_value(t, job.drops, 1)
 }
 
@@ -132,8 +130,8 @@ job_inherits_the_request_deadline :: proc(t: ^testing.T) {
 @(test)
 unmanaged_bytes_are_charged_to_the_request_budget :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)
-	lane: pool.Pool
-	assert(pool.init(&lane, {workers = 1, capacity = 1}) == .None)
+	lane: async.Offload_Pool
+	assert(async.offload_init(&lane, {workers = 1, capacity = 1}) == .None)
 	owner: Owner
 	owner_open(&owner)
 	defer owner_close(&owner)
@@ -150,15 +148,15 @@ unmanaged_bytes_are_charged_to_the_request_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, step, server.Deferred_Step.Waiting)
 	testing.expect(t, sync.sema_wait_with_timeout(&job.started, 4 * time.Second), "the job never ran")
 	view, error := budget.snapshot(root)
-	testing.expect_value(t, error, budget.Error.None)
+	testing.expect_value(t, error, budget.Scope_Error.None)
 	testing.expect_value(t, view.used.jobs, 1)
 	testing.expect_value(t, view.used.bytes, 4096)
 
 	server.discard_response(&response)
 	sync.sema_post(&job.release)
-	pool.shutdown(&lane)
-	testing.expect_value(t, pool.join(&lane), pool.Error.None)
-	testing.expect_value(t, pool.destroy(&lane), pool.Error.None)
+	async.offload_shutdown(&lane)
+	testing.expect_value(t, async.offload_join(&lane), async.Offload_Error.None)
+	testing.expect_value(t, async.offload_destroy(&lane), async.Offload_Error.None)
 	testing.expect_value(t, job.drops, 1)
 	view, error = budget.snapshot(root)
 	testing.expect_value(t, view.used.jobs, 0)

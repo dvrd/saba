@@ -25,10 +25,10 @@ https80_secure_connection_and_detached_upgrade_never_use_raw_socket_helpers :: p
 
 	upgrade_n, upgrade_error := upgrade_read(&io, data[:], {})
 	testing.expect_value(t, upgrade_n, 0)
-	testing.expect_value(t, upgrade_error.kind, .Unsupported)
+	testing.expect(t, upgrade_error == .Unsupported_Operation)
 	upgrade_n, upgrade_error = upgrade_write(&io, []u8{3}, {})
 	testing.expect_value(t, upgrade_n, 0)
-	testing.expect_value(t, upgrade_error.kind, .Unsupported)
+	testing.expect(t, upgrade_error == .Unsupported_Operation)
 	conn.read_buffer = []u8{'p', 'r', 'e'}
 	n, read_error = read_connection(&conn, data[:])
 	testing.expect_value(t, n, 3)
@@ -42,8 +42,8 @@ https80_secure_connection_and_detached_upgrade_never_use_raw_socket_helpers :: p
 @(test)
 https80_phase_change_preserves_authenticated_staging_and_clears_only_internal_cancel :: proc(t: ^testing.T) {
 	runtime: Server_Runtime
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
-	defer assert(async.destroy(&runtime.executor).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
+	defer assert(async.destroy(&runtime.executor) == nil)
 
 	for cancelled in ([]bool{false, true}) {
 		state := TLS_State {
@@ -71,12 +71,12 @@ https80_phase_change_preserves_authenticated_staging_and_clears_only_internal_ca
 		first, second: [3]u8
 		n, error := transport_read(&task, first[:], deadline)
 		testing.expect_value(t, n, 3)
-		testing.expect_value(t, error.kind, .None)
+		testing.expect(t, error == nil)
 		testing.expect_value(t, string(first[:]), "abc")
 		testing.expect(t, state.read_started && state.read_done)
 		n, error = transport_read(&task, second[:], deadline)
 		testing.expect_value(t, n, 3)
-		testing.expect_value(t, error.kind, .None)
+		testing.expect(t, error == nil)
 		testing.expect_value(t, string(second[:]), "def")
 		testing.expect(t, !state.read_started && !state.read_done && !state.read_retarget)
 		testing.expect_value(t, state.input_at, 0)
@@ -101,7 +101,7 @@ https80_retarget_never_hides_peer_close_or_protocol_failure :: proc(t: ^testing.
 	data: [1]u8
 	n, error := transport_read(&task, data[:], {})
 	testing.expect_value(t, n, 0)
-	testing.expect_value(t, error.kind, .Peer_Closed)
+	testing.expect(t, error == .EOF)
 	testing.expect_value(t, state.error, net.Network_Error(net.Connection_Error.Peer_Closed))
 	testing.expect(t, !state.read_started && !state.read_done)
 }
@@ -130,7 +130,7 @@ https80_old_empty_cancel_or_timeout_retires_before_fresh_read_submission :: proc
 		// therefore fails; returning Pending would retain the obsolete read.
 		n, error := transport_read(&task, data[:], {})
 		testing.expect_value(t, n, 0)
-		testing.expect_value(t, error.kind, .Network_Error)
+		testing.expect(t, error != nil && error != .Pending)
 		testing.expect(t, !state.read_started && !state.read_done && !state.read_retarget)
 	}
 }
@@ -138,10 +138,10 @@ https80_old_empty_cancel_or_timeout_retires_before_fresh_read_submission :: proc
 @(test)
 https80_transport_deadlines_reject_foreign_epochs_before_consuming_completions :: proc(t: ^testing.T) {
 	runtime, foreign_runtime: Server_Runtime
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
-	defer assert(async.destroy(&runtime.executor).kind == .None)
-	assert(async.init(&foreign_runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
-	defer assert(async.destroy(&foreign_runtime.executor).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
+	defer assert(async.destroy(&runtime.executor) == nil)
+	assert(async.init(&foreign_runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
+	defer assert(async.destroy(&foreign_runtime.executor) == nil)
 	own := async.deadline_after(&runtime.executor, time.Second)
 	other := async.deadline_after(&foreign_runtime.executor, time.Second)
 	assert(own.epoch != 0 && other.epoch != 0 && own.epoch != other.epoch)
@@ -169,10 +169,10 @@ https80_transport_deadlines_reject_foreign_epochs_before_consuming_completions :
 		data: [1]u8
 		n, error := transport_read(&task, data[:], invalid)
 		testing.expect_value(t, n, 0)
-		testing.expect_value(t, error.kind, .Invalid_Config)
+		testing.expect(t, error == async.General_Error.Invalid_Config)
 		n, error = transport_write(&task, []u8{'w'}, invalid)
 		testing.expect_value(t, n, 0)
-		testing.expect_value(t, error.kind, .Invalid_Config)
+		testing.expect(t, error == async.General_Error.Invalid_Config)
 		testing.expect(t, state.read_started && state.read_done && !state.read_retarget)
 		testing.expect(t, state.write_started && state.write_done)
 		testing.expect_value(t, state.input_at, 0)
@@ -197,11 +197,11 @@ https80_transport_deadlines_reject_foreign_epochs_before_consuming_completions :
 		data: [1]u8
 		n, error := transport_read(&task, data[:], valid)
 		testing.expect_value(t, n, 1)
-		testing.expect_value(t, error.kind, .None)
+		testing.expect(t, error == nil)
 		testing.expect_value(t, data[0], u8('x'))
 		n, error = transport_write(&task, []u8{'w'}, valid)
 		testing.expect_value(t, n, 1)
-		testing.expect_value(t, error.kind, .None)
+		testing.expect(t, error == nil)
 		testing.expect(t, !state.read_started && !state.read_done)
 		testing.expect(t, !state.write_started && !state.write_done)
 	}
@@ -225,7 +225,6 @@ https80_handshake_callback_preserves_first_failure_and_retains_new_protocol_erro
 	op = {
 		user_data = &state,
 		err = net.Connection_Error.Protocol_Failed,
-		result = {kind = .Handshake, engine = .Finished_Failed},
 	}
 
 	tls_handshake_done(&op)

@@ -13,7 +13,7 @@ import async "shared:async"
 import budget "shared:async/budget"
 import http3 "shared:async/http/v3"
 import "shared:async/tls"
-import credential_store "shared:async/tls/credentials/store"
+
 
 // What application code allocates with the default allocator while it serves
 // a request belongs to the request: it is freed with it, the handler's state
@@ -57,6 +57,9 @@ rm_handler :: proc(_: rawptr, conn: ^Connection, request: ^Request) -> Response 
 		return rm_held(conn, request)
 	case "/default":
 		return rm_default(conn)
+	case "/size":
+		text := fmt.aprintf("%d", len(request.body), allocator = request.allocator)
+		return {status = .OK, body = transmute([]u8)text}
 	case "/leak":
 		// Never freed, and neither is the body: both end with the request.
 		left := make([]u8, RM_LEFT)
@@ -100,10 +103,10 @@ rm_handler :: proc(_: rawptr, conn: ^Connection, request: ^Request) -> Response 
 				}
 				for session.sent < len(session.greeting) {
 					n, error := upgrade_write(io, transmute([]u8)session.greeting[session.sent:], async.deadline_after(io.runtime, time.Minute))
-					if error.kind == .Pending {
+					if error == .Pending {
 						return .Waiting
 					}
-					if error.kind != .None {
+					if error != nil {
 						return .Done
 					}
 					session.sent += n
@@ -437,10 +440,11 @@ h2_handlers_run_with_the_requests_heap :: proc(t: ^testing.T) {
 @(test)
 http3_handlers_run_with_the_requests_heap :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, time.Minute)
-	store := h3_limits_store()
-	defer credential_store.destroy(&store)
+	store := h3_limits_certificate()
+	defer tls.certificate_destroy(store)
+	store_slot := [1]^tls.Certificate{store}
 	fixture: H3W_Server
-	worker, port := h3w_start(&fixture, store)
+	worker, port := h3w_start(&fixture, store_slot[:])
 	defer thread.destroy(worker)
 	defer {
 		stop_server(&fixture.control)
@@ -450,7 +454,7 @@ http3_handlers_run_with_the_requests_heap :: proc(t: ^testing.T) {
 		return
 	}
 	roots := h3_limits_roots()
-	defer tls.root_pool_destroy(&roots)
+	defer tls.cert_pool_destroy(&roots)
 	pool := new(http3.Pool)
 	defer {
 		http3.pool_close(pool)

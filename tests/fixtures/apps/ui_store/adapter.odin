@@ -1,11 +1,11 @@
 package ui_store
 
+import async "shared:async"
 import rt "base:runtime"
 import "core:encoding/json"
 import "core:mem"
 import "core:strings"
 import "core:time"
-import pool "shared:async/offload"
 import db "shared:kakunou"
 import server "shared:saba/core"
 import offload "shared:saba/offload"
@@ -31,7 +31,7 @@ Stage :: enum {
 Checkpoint :: #type proc(data: rawptr, stage: Stage, operation: string)
 State :: struct {
 	database:        ^db.SQLite_DB,
-	lane:            pool.Pool,
+	lane:            async.Offload_Pool,
 	authorize:       Authorize,
 	may_write:       May_Write,
 	checkpoint:      Checkpoint,
@@ -73,7 +73,7 @@ open :: proc(s: ^State, path: string, authorize: Authorize, may_write: May_Write
 	s.authorize, s.may_write = authorize, may_write
 	if db.execute_sql(s.database, SCHEMA).kind != .None ||
 	   !recover(s) ||
-	   pool.init(&s.lane, {workers = 4, capacity = 32}) != .None {
+	   async.offload_init(&s.lane, {workers = 4, capacity = 32}) != .None {
 		db.close(s.database)
 		s.database = nil
 		return false
@@ -81,9 +81,9 @@ open :: proc(s: ^State, path: string, authorize: Authorize, may_write: May_Write
 	return true
 }
 close :: proc(s: ^State) {
-	pool.shutdown(&s.lane)
-	_ = pool.join(&s.lane)
-	_ = pool.destroy(&s.lane)
+	async.offload_shutdown(&s.lane)
+	_ = async.offload_join(&s.lane)
+	_ = async.offload_destroy(&s.lane)
 	db.close(s.database)
 	s.database = nil
 }
@@ -318,7 +318,7 @@ Job :: struct {
 	body:               []u8,
 	result:             Result,
 }
-work :: proc(data: rawptr, _: pool.Work_Context) -> bool {
+work :: proc(data: rawptr, _: async.Offload_Work_Context) -> bool {
 	job := cast(^Job)data
 	out: Result
 	switch job.action {
@@ -399,7 +399,7 @@ handle :: proc(s: ^State, _: ^server.Connection, req: ^server.Request) -> server
 	if action == .Save {
 		job.body = make([]u8, len(req.body), heap); copy(job.body, req.body)
 	}
-	task := pool.Work{job, work, drop}
+	task := async.Offload_Work{job, work, drop}
 	res, ok := offload.response_with_unmanaged_bytes(
 		&s.lane,
 		&task,

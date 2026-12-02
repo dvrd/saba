@@ -33,7 +33,7 @@ ws79_frame_fixture :: proc(
 	budget.Scope,
 	IO,
 ) {
-	assert(async.init(runtime, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(runtime, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	transport^ = {
 		runtime    = runtime,
 		connection = conn,
@@ -70,7 +70,7 @@ fragmented_utf8_message_and_interleaved_ping_share_one_fixed_message_deadline ::
 		&transport,
 		&conn,
 	)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	probe: WS79_Message_Probe
@@ -112,7 +112,7 @@ zero_payload_fragment_flood_hits_fragment_limit_without_extending_message_deadli
 	conn: core.Connection
 	transport: core.Upgrade_IO
 	session, scope, io := ws79_frame_fixture(t, {max_fragments = 1}, &runtime, &transport, &conn)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	ws79_header(session, 0x01, 0)
@@ -143,7 +143,7 @@ aggregate_message_limit_is_independent_of_individually_valid_frame_limits :: pro
 		&transport,
 		&conn,
 	)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	ws79_header(session, 0x02, 2)
@@ -155,7 +155,7 @@ aggregate_message_limit_is_independent_of_individually_valid_frame_limits :: pro
 	ws79_header(session, 0x80, 2)
 	assert(accept_header(session, &io) == .Progress)
 	testing.expect(t, session.close_requested)
-	testing.expect_value(t, session.event.message.kind, .Message_Oversized)
+	testing.expect_value(t, session.event.message, .Message_Oversized)
 	testing.expect_value(t, session.event.code, u16(1009))
 	after, after_error := budget.snapshot(scope)
 	assert(after_error == .None)
@@ -190,7 +190,7 @@ malformed_frame_after_sent_application_close_escalates_without_reparsing :: proc
 	conn: core.Connection
 	transport: core.Upgrade_IO
 	session, scope, io := ws79_frame_fixture(t, {}, &runtime, &transport, &conn)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	assert(close(&io, 1000, "done").kind == .None)
@@ -214,7 +214,7 @@ application_close_drains_accepted_output_under_fixed_close_deadline :: proc(t: ^
 	conn: core.Connection
 	transport: core.Upgrade_IO
 	session, scope, io := ws79_frame_fixture(t, {max_frame_bytes = 2}, &runtime, &transport, &conn)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	assert(send(&io, .Text, []u8{'a', 'b', 'c'}) == .Accepted)
@@ -283,14 +283,14 @@ empty_peer_close_is_clean_and_application_close_cutoff_retains_timeout_detail ::
 
 		if expired {
 			testing.expect_value(t, probe.event.reason, .Application_Close)
-			testing.expect_value(t, probe.event.transport.kind, .Timeout)
+			testing.expect_value(t, probe.event.transport, .Deadline_Exceeded)
 		} else {
 			testing.expect_value(t, probe.event.reason, .Peer_Close)
-			testing.expect_value(t, probe.event.transport.kind, .None)
+			testing.expect(t, probe.event.transport == nil)
 		}
 
 		budget.release_scope(&scope)
-		assert(async.destroy(&runtime).kind == .None)
+		assert(async.destroy(&runtime) == nil)
 	}
 }
 
@@ -319,7 +319,7 @@ inbound_budget_expiry_preempts_longer_outbound_write_and_keeps_borrowed_frame_st
 		}
 
 		testing.expect_value(t, resume_session(session, &transport), .Done)
-		testing.expect_value(t, session.event.transport.kind, .Timeout)
+		testing.expect_value(t, session.event.transport, .Deadline_Exceeded)
 		testing.expect_value(t, session.event.reason, .Timeout)
 		testing.expect_value(t, session.frame_sent, 1)
 		testing.expect_value(t, session.outputs[session.output_head].deadline, deadline)
@@ -330,7 +330,7 @@ inbound_budget_expiry_preempts_longer_outbound_write_and_keeps_borrowed_frame_st
 		assert(error == .None)
 		testing.expect_value(t, snapshot.used, budget.Usage{})
 		budget.release_scope(&scope)
-		assert(async.destroy(&runtime).kind == .None)
+		assert(async.destroy(&runtime) == nil)
 	}
 }
 
@@ -360,7 +360,7 @@ quiet_receive_only_peer_is_pinged_before_idle_timeout_and_pong_rearms_both_timer
 	conn: core.Connection
 	transport: core.Upgrade_IO
 	session, scope, io := ws79_frame_fixture(t, {}, &runtime, &transport, &conn)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	sink: WS_Ping_Sink
@@ -400,7 +400,7 @@ disabled_keepalive_never_pings_and_a_closing_session_does_not_start_one :: proc(
 	conn: core.Connection
 	transport: core.Upgrade_IO
 	session, scope, io := ws79_frame_fixture(t, {ping_interval = -1}, &runtime, &transport, &conn)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	sink: WS_Ping_Sink
@@ -424,7 +424,7 @@ data_frame_after_sent_close_is_dropped_and_the_peer_close_still_completes :: pro
 	conn: core.Connection
 	transport: core.Upgrade_IO
 	session, scope, io := ws79_frame_fixture(t, {}, &runtime, &transport, &conn)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	assert(close(&io, 1000, "done").kind == .None)
@@ -452,7 +452,7 @@ data_frame_after_sent_close_is_dropped_and_the_peer_close_still_completes :: pro
 }
 
 ws_read_timeout :: proc(_: rawptr, _: []u8, _: async.Deadline) -> (int, async.Error) {
-	return 0, {kind = .Timeout}
+	return 0, .Deadline_Exceeded
 }
 
 // A peer that goes quiet past idle_timeout is closed with 1001 Going Away
@@ -463,7 +463,7 @@ idle_read_timeout_closes_with_going_away :: proc(t: ^testing.T) {
 	conn: core.Connection
 	transport: core.Upgrade_IO
 	session, scope, io := ws79_frame_fixture(t, {}, &runtime, &transport, &conn)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	transport.stream_read = ws_read_timeout
@@ -472,7 +472,7 @@ idle_read_timeout_closes_with_going_away :: proc(t: ^testing.T) {
 	testing.expect(t, session.close_requested && session.abort_after_close)
 	testing.expect_value(t, session.event.code, u16(1001))
 	testing.expect_value(t, session.event.reason, Close_Reason.Timeout)
-	testing.expect_value(t, session.event.transport.kind, async.Error_Kind.Timeout)
+	testing.expect(t, session.event.transport == .Deadline_Exceeded)
 	testing.expect_value(t, session.close_payload[0], u8(0x03))
 	testing.expect_value(t, session.close_payload[1], u8(0xe9))
 }
@@ -485,7 +485,7 @@ server_shutdown_closes_open_session_with_going_away :: proc(t: ^testing.T) {
 	conn: core.Connection
 	transport: core.Upgrade_IO
 	session, scope, _ := ws79_frame_fixture(t, {}, &runtime, &transport, &conn)
-	defer assert(async.destroy(&runtime).kind == .None)
+	defer assert(async.destroy(&runtime) == nil)
 	defer budget.release_scope(&scope)
 	defer drop_session(session)
 	stopping, allocated := new(core.Server_Cancellation, rt.heap_allocator())

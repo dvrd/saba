@@ -8,8 +8,6 @@ import "core:thread"
 import "core:time"
 import "shared:async/quic"
 import "shared:async/tls"
-import tlscredentials "shared:async/tls/credentials"
-import credential_store "shared:async/tls/credentials/store"
 import http3 "shared:async/http/v3"
 
 H3_Limits_Server :: struct {
@@ -34,18 +32,14 @@ h3_limits_handler :: proc(_: rawptr, _: ^Connection, request: ^Request) -> Respo
 	return {status = .OK, body = transmute([]u8)body}
 }
 
-h3_limits_store :: proc() -> ^credential_store.Store {
-	credential, ce := tlscredentials.create(
+h3_limits_certificate :: proc() -> ^tls.Certificate {
+	cert, error := tls.certificate_from_pem(
 		#load("../../tests/fixtures/tls/localhost.pem"),
 		#load("../../tests/fixtures/tls/rsa2048.pem"),
-		{},
 		context.allocator,
 	)
-	assert(ce == .None)
-	store, se := credential_store.create({}, context.allocator)
-	assert(se.kind == .None)
-	assert(credential_store.replace(store, &credential).kind == .None)
-	return store
+	assert(error == nil)
+	return cert
 }
 
 h3_limits_start :: proc(fixture: ^H3_Limits_Server) -> (^thread.Thread, int) {
@@ -62,16 +56,17 @@ h3_limits_start :: proc(fixture: ^H3_Limits_Server) -> (^thread.Thread, int) {
 	return worker, endpoint.port if ready else 0
 }
 
-h3_limits_roots :: proc() -> tls.Root_Pool {
-	roots: tls.Root_Pool
-	assert(tls.root_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem")) == nil)
+h3_limits_roots :: proc() -> tls.Cert_Pool {
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem"))
+	assert(added && failure == nil)
 	return roots
 }
 
 h3_limits_exchange :: proc(
 	pool: ^http3.Pool,
 	port: int,
-	roots: ^tls.Root_Pool,
+	roots: ^tls.Cert_Pool,
 	timeout: time.Duration,
 	headers: []http3.Field = nil,
 ) -> http3.Client_Result {
@@ -88,14 +83,15 @@ h3_limits_exchange :: proc(
 @(test)
 http3_serves_requests_within_the_http1_field_limits :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 20 * time.Second)
-	store := h3_limits_store()
-	defer credential_store.destroy(&store)
+	store := h3_limits_certificate()
+	defer tls.certificate_destroy(store)
+	store_slot := [1]^tls.Certificate{store}
 	fixture: H3_Limits_Server
 	fixture.config = {
 		handler = h3_limits_handler,
 		control = &fixture.control,
 		workers = 1,
-		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, credentials = store},
+		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, certificates = store_slot[:]},
 	}
 	worker, port := h3_limits_start(&fixture)
 	defer thread.destroy(worker)
@@ -109,7 +105,7 @@ http3_serves_requests_within_the_http1_field_limits :: proc(t: ^testing.T) {
 	}
 
 	roots := h3_limits_roots()
-	defer tls.root_pool_destroy(&roots)
+	defer tls.cert_pool_destroy(&roots)
 
 	// Forty ordinary fields, as a browser sends with client hints and a few
 	// application headers.
@@ -145,14 +141,15 @@ http3_serves_requests_within_the_http1_field_limits :: proc(t: ^testing.T) {
 @(test)
 http3_refuses_connections_beyond_the_per_address_limit :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
-	store := h3_limits_store()
-	defer credential_store.destroy(&store)
+	store := h3_limits_certificate()
+	defer tls.certificate_destroy(store)
+	store_slot := [1]^tls.Certificate{store}
 	fixture: H3_Limits_Server
 	fixture.config = {
 		handler = h3_limits_handler,
 		control = &fixture.control,
 		workers = 1,
-		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, credentials = store},
+		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, certificates = store_slot[:]},
 	}
 	worker, port := h3_limits_start(&fixture)
 	defer thread.destroy(worker)
@@ -166,7 +163,7 @@ http3_refuses_connections_beyond_the_per_address_limit :: proc(t: ^testing.T) {
 	}
 
 	roots := h3_limits_roots()
-	defer tls.root_pool_destroy(&roots)
+	defer tls.cert_pool_destroy(&roots)
 
 	// Each pool holds its own connection, all from 127.0.0.1.
 	pools: [HTTP3_CONNECTIONS_PER_ADDRESS]^http3.Pool
@@ -211,7 +208,7 @@ h3_limits_isolated_exchange :: proc(port: int, timeout: time.Duration) -> int {
 	}
 	worker := thread.create_and_start_with_poly_data(&isolated, proc(i: ^Isolated) {
 		roots := h3_limits_roots()
-		defer tls.root_pool_destroy(&roots)
+		defer tls.cert_pool_destroy(&roots)
 		pool := new(http3.Pool)
 		defer {
 			http3.pool_close(pool)
@@ -241,21 +238,44 @@ http3_limits_resolve_to_production_defaults :: proc(t: ^testing.T) {
 	testing.expect_value(t, http3_limits({max_connections = 16, max_connections_per_address = 16}).max_connections_per_address, 0)
 	testing.expect_value(t, http3_limits({max_connections = 16, max_connections_per_address = 15}).max_connections_per_address, 15)
 
+	above, idle_timeout, min_rate, reset_budget := http3_listener_policy({})
+	testing.expect_value(t, above, 0)
+	testing.expect_value(t, idle_timeout, time.Duration(0))
+	testing.expect_value(t, min_rate, 0)
+	testing.expect_value(t, reset_budget, 0)
+	off := Http3_Config {
+		retry_above          = -1,
+		request_idle_timeout = -1,
+		response_min_rate    = -1,
+		unproductive_frames  = -1,
+	}
+	above, idle_timeout, min_rate, reset_budget = http3_listener_policy(off)
+	testing.expect_value(t, above, -1)
+	testing.expect_value(t, idle_timeout, time.Duration(-1))
+	testing.expect_value(t, min_rate, -1)
+	testing.expect_value(t, reset_budget, -1)
+	testing.expect(t, http3_limits_valid(off))
+
 	tokens: quic.Retry_Tokens
 	config.retry = &tokens
 	limits = http3_limits(config)
 	testing.expect_value(t, limits.retry_above, http3.LISTENER_CONNECTIONS / 2)
+	above, _, _, _ = http3_listener_policy(config)
+	testing.expect_value(t, above, http3.LISTENER_CONNECTIONS / 2)
 	config.max_connections = 100
 	testing.expect_value(t, http3_limits(config).retry_above, 50)
 	config.retry_every_connection = true
 	testing.expect_value(t, http3_limits(config).retry_above, 0)
+	above, _, _, _ = http3_listener_policy(config)
+	testing.expect_value(t, above, 0)
 
 	testing.expect(t, http3_limits_valid({}))
 	testing.expect(t, !http3_limits_valid({max_request_fields = http3.MAX_REQUEST_FIELDS + 1}))
 	testing.expect(t, !http3_limits_valid({max_request_field_bytes = -1}))
 	testing.expect(t, !http3_limits_valid({max_request_field_bytes = http3.MAX_REQUEST_FIELD_BYTES + 1}))
 	testing.expect(t, !http3_limits_valid({max_connections_per_address = -1}))
-	testing.expect(t, !http3_limits_valid({retry_above = -1}))
+	testing.expect(t, http3_limits_valid({retry_above = -1}))
+	testing.expect(t, !http3_limits_valid({retry = &tokens, retry_above = -1}))
 	testing.expect(t, !http3_limits_valid({max_connections = http3.MAX_LISTENER_CONNECTIONS + 1}))
 	testing.expect(t, !http3_limits_valid({max_connections = 8, retry_above = 9}))
 	testing.expect(t, !http3_limits_valid({retry_above = 4, retry_every_connection = true}))
@@ -263,4 +283,8 @@ http3_limits_resolve_to_production_defaults :: proc(t: ^testing.T) {
 	testing.expect(t, http3_limits_valid({receive_buffer_bytes = 64 * 1024}))
 	testing.expect(t, !http3_limits_valid({receive_buffer_bytes = -2}))
 	testing.expect(t, !http3_limits_valid({receive_buffer_bytes = http3.LISTENER_RECEIVE_BUFFER_MAX + 1}))
+	testing.expect(t, !http3_limits_valid({max_request_streams = http3.MAX_REQUEST_STREAMS + 1}))
+	testing.expect(t, http3_limits_valid({max_request_streams = http3.REQUEST_STREAMS}))
+	testing.expect(t, !http3_limits_valid({unproductive_refill = http3.MAX_UNPRODUCTIVE_REFILL + 1}))
+	testing.expect(t, !http3_limits_valid({max_connection_duration = -1}))
 }

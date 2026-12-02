@@ -1,9 +1,8 @@
 package saba_offload_test
 
+import async "shared:async"
 import receipts "../../fixtures/apps/ui_store"
 import "shared:async/tls"
-import "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
 import "core:fmt"
 import "core:mem"
 import "core:net"
@@ -13,7 +12,6 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import pool "shared:async/offload"
 import h2 "shared:async/http/v2"
 import "shared:async/http/hpack"
 import h3 "shared:async/http/v3"
@@ -29,7 +27,7 @@ Progress_Protocol :: enum {
 Progress_Server :: struct {
 	config:           server.Server,
 	control:          server.Server_Control,
-	pool:             pool.Pool,
+	pool:             async.Offload_Pool,
 	started, release: sync.Sema,
 	drops:            int,
 	store:            ^receipts.State,
@@ -46,9 +44,9 @@ progress_handler :: proc(
 	case "/fast":
 		return {status = .OK, body = transmute([]u8)string("fast")}
 	case "/slow":
-		work := pool.Work {
+		work := async.Offload_Work {
 			data = state,
-			run = proc(p: rawptr, _: pool.Work_Context) -> bool {
+			run = proc(p: rawptr, _: async.Offload_Work_Context) -> bool {
 				s := cast(^Progress_Server)p
 				sync.sema_post(&s.started)
 				sync.sema_wait(&s.release)
@@ -83,33 +81,32 @@ progress_fixture :: proc(
 		t: ^testing.T,
 		state: ^Progress_Server,
 		endpoint: net.Endpoint,
-		roots: ^tls.Root_Pool,
+		roots: ^tls.Cert_Pool,
 	),
 ) {
 	testing.set_fail_timeout(t, 30 * time.Second)
 	cert := #load("../../fixtures/tls/localhost.pem")
-	credential, created := credentials.create(
+	certificate, created := tls.certificate_from_pem(
 		cert,
 		#load("../../fixtures/tls/rsa2048.pem"),
-		{},
 		context.allocator,
 	)
-	assert(created == .None)
-	identity, allocated := store.create({}, context.allocator)
-	assert(allocated.kind == .None && store.replace(identity, &credential).kind == .None)
-	defer store.destroy(&identity)
-	roots: tls.Root_Pool
-	assert(tls.root_pool_parse(&roots, cert) == nil)
-	defer tls.root_pool_destroy(&roots)
+	assert(created == nil)
+	defer tls.certificate_destroy(certificate)
+	slot := [1]^tls.Certificate{certificate}
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_parse(&roots, cert)
+	assert(added && failure == nil)
+	defer tls.cert_pool_destroy(&roots)
 
-	assert(pool.init(&state.pool, {workers = 1, capacity = 1}) == .None)
+	assert(async.offload_init(&state.pool, {workers = 1, capacity = 1}) == .None)
 	defer {
-		pool.shutdown(&state.pool)
-		assert(pool.join(&state.pool) == .None && pool.destroy(&state.pool) == .None)
+		async.offload_shutdown(&state.pool)
+		assert(async.offload_join(&state.pool) == .None && async.offload_destroy(&state.pool) == .None)
 		testing.expect_value(t, state.drops, 1 if state.store == nil else 0)
 	}
 	tls_config := server.TLS_Config {
-		store = identity,
+		certificates = slot[:],
 	}
 	state.config = {
 		address = "127.0.0.1",
@@ -124,7 +121,7 @@ progress_fixture :: proc(
 		state.config.http3 = {
 			enabled     = true,
 			endpoint    = {net.IP4_Loopback, 0},
-			credentials = identity,
+			certificates = slot[:],
 		}
 	}
 
@@ -163,7 +160,7 @@ progress_fixture :: proc(
 // connection after the slow job owns the sole offload worker.
 progress_h3_exchange :: proc(
 	endpoint: net.Endpoint,
-	roots: ^tls.Root_Pool,
+	roots: ^tls.Cert_Pool,
 	path: string,
 ) -> h3.Client_Result {
 	return h3.client_exchange_request(
@@ -186,11 +183,11 @@ one_worker_serves_fast_h3_peer_while_offload_is_running :: proc(t: ^testing.T) {
 			t: ^testing.T,
 			state: ^Progress_Server,
 			endpoint: net.Endpoint,
-			roots: ^tls.Root_Pool,
+			roots: ^tls.Cert_Pool,
 		) {
 			Slow_Client :: struct {
 				endpoint: net.Endpoint,
-				roots:    ^tls.Root_Pool,
+				roots:    ^tls.Cert_Pool,
 				result:   h3.Client_Result,
 			}
 			slow := Slow_Client {
@@ -245,7 +242,7 @@ h2_request :: proc(
 		{name = ":path", value = path},
 	}
 	size, packed := hpack.encoder_encode(encoder, headers[:], fields)
-	if packed.kind != .None {
+	if packed != nil {
 		return false
 	}
 	n, encoded := h2.headers_frame_encode(
@@ -253,7 +250,7 @@ h2_request :: proc(
 		stream_id,
 		{fragment = headers[:size], end_stream = len(body) == 0, end_headers = true},
 	)
-	if encoded.kind != .None || !h2_send(conn, wire[:n]) {
+	if encoded != nil || !h2_send(conn, wire[:n]) {
 		return false
 	}
 	if len(body) == 0 {
@@ -264,7 +261,7 @@ h2_request :: proc(
 		stream_id,
 		{data = transmute([]u8)body, end_stream = true},
 	)
-	return encoded.kind == .None && h2_send(conn, wire[:n])
+	return encoded == nil && h2_send(conn, wire[:n])
 }
 
 h2_read_exact :: proc(conn: ^tls.Conn, bytes: []u8) -> bool {
@@ -286,14 +283,14 @@ h2_expect_body :: proc(conn: ^tls.Conn, stream_id: u32, body: string) -> bool {
 	at := 0
 	for h2_read_exact(conn, header_wire[:]) {
 		header, decoded := h2.frame_header_decode(header_wire[:], len(payload))
-		if decoded.error.kind != .None || !h2_read_exact(conn, payload[:header.length]) {
+		if decoded.error != nil || !h2_read_exact(conn, payload[:header.length]) {
 			return false
 		}
 		#partial switch header.kind {
 		case .Settings:
 			if header.flags & h2.FLAG_ACK == 0 {
 				n, encoded := h2.settings_frame_encode(header_wire[:], nil, true)
-				if encoded.kind != .None || !h2_send(conn, header_wire[:n]) {
+				if encoded != nil || !h2_send(conn, header_wire[:n]) {
 					return false
 				}
 			}
@@ -302,10 +299,10 @@ h2_expect_body :: proc(conn: ^tls.Conn, stream_id: u32, body: string) -> bool {
 				return false
 			}
 			if header.kind == .Data {
-				data, error := h2.data_payload_decode(
+				data, error, _ := h2.data_payload_decode(
 					{header = header, payload = payload[:header.length]},
 				)
-				if error.kind != .None ||
+				if error != nil ||
 				   len(data.data) > len(body) - at ||
 				   string(data.data) != body[at:][:len(data.data)] {
 					return false
@@ -328,7 +325,7 @@ h2_progress_exchange :: proc(
 	t: ^testing.T,
 	state: ^Progress_Server,
 	endpoint: net.Endpoint,
-	roots: ^tls.Root_Pool,
+	roots: ^tls.Cert_Pool,
 ) {
 	conn: tls.Conn
 	dialed := tls.dial(
@@ -338,7 +335,7 @@ h2_progress_exchange :: proc(
 		{
 			server_name = "localhost",
 			root_cas = roots.roots[:roots.count],
-			alpn_protocols = {"h2"},
+			next_protos = {"h2"},
 			handshake_timeout = PROGRESS_TIMEOUT,
 		},
 	)
@@ -352,7 +349,7 @@ h2_progress_exchange :: proc(
 		return
 	}
 	encoder: hpack.Encoder
-	assert(hpack.encoder_init(&encoder, hpack.DEFAULT_LIMITS, 0, context.allocator).kind == .None)
+	assert(hpack.encoder_init(&encoder, hpack.DEFAULT_LIMITS, 0, context.allocator) == nil)
 	defer hpack.encoder_destroy(&encoder)
 	path, submission, expected := string("/slow"), string(""), string("slow")
 	if state.store != nil {
@@ -362,7 +359,7 @@ h2_progress_exchange :: proc(
 	}
 	settings: [h2.FRAME_HEADER_SIZE]u8
 	size, encoded := h2.settings_frame_encode(settings[:], nil)
-	assert(encoded.kind == .None)
+	assert(encoded == nil)
 	if !testing.expect(
 		   t,
 		   h2_send(&conn, transmute([]u8)string(h2.CLIENT_PREFACE)) &&

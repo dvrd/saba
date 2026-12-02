@@ -7,7 +7,6 @@ import "core:sync"
 import budget "shared:async/budget"
 import "core:time"
 import async "shared:async"
-import signal "shared:async/signal"
 import surf "shared:surf"
 
 // Build runs on the connection owner. Copy any borrowed headers/body needed by
@@ -21,7 +20,7 @@ Dispatcher :: struct {
 	task:       async.Task,
 	// surf's Client_Config.notify: the client wakes the dispatcher task
 	// whenever a completion is ready.
-	notify:     signal.Signal,
+	notify:     async.Signal,
 	mu:         sync.Mutex,
 	slots:      []Slot,
 	pending:    int,
@@ -43,7 +42,7 @@ State :: struct {
 	handle:     surf.Request_Handle,
 	build:      Build,
 	lease:      budget.Lease,
-	wake:       signal.Signal,
+	wake:       async.Signal,
 	complete:   bool,
 	abandoned:  bool,
 }
@@ -95,22 +94,22 @@ attach :: proc(
 	}
 	// The signal targets d.task, registered below. The client keeps its own
 	// reference, and nothing completes before the first submit.
-	notify, created := signal.create(runtime, &d.task)
+	notify, created := async.signal_create(runtime, &d.task)
 	if !created {
 		return false
 	}
 	config.notify = notify
 	if surf.client_init(c, runtime, config, allocator).kind != .None {
-		signal.detach(notify)
-		signal.release(&notify)
+		async.signal_detach(notify)
+		async.signal_release(&notify)
 		return false
 	}
 	attached := false
 	defer if !attached {
 		_ = surf.client_close(c)
 		_ = surf.client_destroy(c)
-		signal.detach(notify)
-		signal.release(&notify)
+		async.signal_detach(notify)
+		async.signal_release(&notify)
 	}
 	capacities := config.capacities.? or_else surf.DEFAULT_CAPACITIES
 	if capacities.requests < 1 {
@@ -132,7 +131,7 @@ attach :: proc(
 		resume    = dispatch,
 		on_cancel = stop_dispatch,
 	}
-	if async.register(runtime, &d.task).kind != .None {
+	if async.register(runtime, &d.task) != nil {
 		delete(slots, allocator)
 		d^ = {}
 		return false
@@ -190,7 +189,7 @@ response :: proc(
 	}
 	lease: budget.Lease
 	if request.resources != (budget.Scope{}) {
-		cause: budget.Error
+		cause: budget.Scope_Error
 		lease, cause = budget.reserve(
 			request.resources,
 			{jobs = 1, bytes = size_of(State)},
@@ -274,16 +273,16 @@ publish :: proc(d: ^Dispatcher, handle: surf.Request_Handle) {
 	d.pending -= 1
 	state.complete = true
 	abandoned := state.abandoned
-	wake, _ := signal.retain(state.wake)
+	wake, _ := async.signal_retain(state.wake)
 	sync.unlock(&d.mu)
 
 	if abandoned {
 		_ = surf.client_release(d.client, handle)
 		dispose(state)
 	} else {
-		_ = signal.wake(wake)
+		_ = async.signal_wake(wake)
 	}
-	signal.release(&wake)
+	async.signal_release(&wake)
 }
 
 @(private)
@@ -310,7 +309,7 @@ stop_dispatch :: proc(data: rawptr) -> async.Resume_Result {
 	d.stopped = true
 	for &slot in d.slots {
 		if slot.state != nil {
-			_ = signal.wake(slot.state.wake)
+			_ = async.signal_wake(slot.state.wake)
 		}
 	}
 	return .Done
@@ -326,9 +325,9 @@ poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.
 			sync.unlock(&d.mu)
 			return {status = .Service_Unavailable}, .Ready
 		}
-		if state.wake == (signal.Signal{}) {
+		if state.wake == (async.Signal{}) {
 			ok: bool
-			state.wake, ok = signal.retain(io.wake)
+			state.wake, ok = async.signal_retain(io.wake)
 			if !ok {
 				sync.unlock(&d.mu)
 				return {}, .Failed
@@ -363,7 +362,7 @@ drop :: proc(data: rawptr) {
 	handle, complete, wake := state.handle, state.complete, state.wake
 	state.wake = {}
 	sync.unlock(&d.mu)
-	signal.release(&wake)
+	async.signal_release(&wake)
 	if !complete {
 		// The dispatcher owns disposal from here. Cancellation can race
 		// physical completion/reuse; the Surf handle includes a generation.
@@ -396,11 +395,11 @@ detach :: proc(d: ^Dispatcher) -> bool {
 	}
 	if d.registered {
 		cause := async.unregister(d.runtime, &d.task)
-		if cause.kind == .Task_Busy {
+		if cause == .Task_Busy {
 			tasks := [1]^async.Task{&d.task}
 			cause = async.retire_group_unstarted(d.runtime, tasks[:])
 		}
-		if cause.kind != .None {
+		if cause != nil {
 			// The dispatcher task is still registered and can keep serving. A
 			// failed detach must not leave every later request answered 503.
 			sync.lock(&d.mu)
@@ -415,7 +414,7 @@ detach :: proc(d: ^Dispatcher) -> bool {
 		d.registered = false
 	}
 	// The task is gone: the client must not wake it any more.
-	signal.detach(d.notify)
+	async.signal_detach(d.notify)
 	for {
 		next, ok := surf.client_poll(d.client)
 		if !ok {
@@ -427,7 +426,7 @@ detach :: proc(d: ^Dispatcher) -> bool {
 		return false
 	}
 	delete(d.slots, d.allocator)
-	signal.release(&d.notify)
+	async.signal_release(&d.notify)
 	d^ = {}
 	return true
 }

@@ -11,8 +11,6 @@ import rt "base:runtime"
 import budget "shared:async/budget"
 import "core:sync"
 import async "shared:async"
-import store "shared:async/tls/credentials/store"
-import bridge "shared:async/connection"
 import "core:strings"
 import http "shared:async/http"
 import http3 "shared:async/http/v3"
@@ -434,7 +432,7 @@ serve :: proc(config: Server) -> bool {
 			allocator = config.runtime_allocator,
 			dedicated_poller = config.dedicated_poller,
 		},
-	); err.kind != .None {
+	); err != nil {
 		log.error("Could not initialize server runtime:", err)
 		return false
 	}
@@ -459,7 +457,7 @@ serve :: proc(config: Server) -> bool {
 			on_done = http3_retire,
 		}
 
-		if e := async.spawn(&runtime.executor, &runtime.http3.task); e.kind != .None {
+		if e := async.spawn(&runtime.executor, &runtime.http3.task); e != nil {
 			http3.listener_close(&runtime.http3.live)
 			return false
 		}
@@ -470,14 +468,14 @@ serve :: proc(config: Server) -> bool {
 		data   = runtime,
 	}
 
-	if err := async.register(&runtime.executor, &runtime.accept_task); err.kind != .None {
+	if err := async.register(&runtime.executor, &runtime.accept_task); err != nil {
 		log.error("Could not register listener task:", err)
 		return false
 	}
 
 	listener, listen_error := async.listen(&runtime.executor, &runtime.accept_task, {address, config.port}, backlog)
 
-	if listen_error.kind != .None {
+	if listen_error != nil {
 		log.error("Could not start server:", listen_error)
 		return false
 	}
@@ -485,7 +483,7 @@ serve :: proc(config: Server) -> bool {
 	runtime.listener = listener
 	endpoint, endpoint_error := async.bound_endpoint(listener)
 
-	if endpoint_error.kind != .None {
+	if endpoint_error != nil {
 		log.error("Could not obtain listening address:", endpoint_error)
 		return false
 	}
@@ -507,7 +505,7 @@ serve :: proc(config: Server) -> bool {
 	err := async.run(&runtime.executor)
 	signalled := sync.atomic_load(&runtime.signal_drained)
 
-	if err.kind != .None && !(err.kind == .Stopping && (signalled || server_stop_requested(config.control))) {
+	if err != nil && !(err == .Stopping && (signalled || server_stop_requested(config.control))) {
 		log.error("Server runtime failed:", err)
 		return false
 	}
@@ -524,10 +522,10 @@ accept_connections :: proc(data: rawptr) -> async.Resume_Result {
 
 	if runtime.accept_retry.at != 0 {
 		err := async.sleep_until(&runtime.executor, runtime.accept_retry)
-		if err.kind == .Pending {
+		if err == .Pending {
 			return .Waiting
 		}
-		if err.kind != .None {
+		if err != nil {
 			return .Done
 		}
 		runtime.accept_retry = {}
@@ -541,14 +539,14 @@ accept_connections :: proc(data: rawptr) -> async.Resume_Result {
 			return drain_connections(runtime)
 		}
 		client, err := async.accept(runtime.listener)
-		if err.kind == .Pending {
+		if err == .Pending {
 			return .Waiting
 		}
-		if err.kind == .Cancelled || err.kind == .Closed {
+		if err == .Host_Cancelled || err == .Handle_Closed {
 			return .Done
 		}
 
-		if err.kind != .None {
+		if err != nil {
 			action := accept_error_action(err, runtime.accepted)
 
 			if action == .Fatal {
@@ -567,7 +565,7 @@ accept_connections :: proc(data: rawptr) -> async.Resume_Result {
 
 			runtime.accept_retry = async.deadline_after(&runtime.executor, ACCEPT_RETRY_INTERVAL)
 
-			if async.sleep_until(&runtime.executor, runtime.accept_retry).kind == .Pending {
+			if async.sleep_until(&runtime.executor, runtime.accept_retry) == .Pending {
 				return .Waiting
 			}
 
@@ -613,11 +611,11 @@ Accept_Action :: enum {
 // error belongs to one pending connection. Before the first accept the two
 // cannot be told apart, and retrying a listener that can never accept would
 // spin, so the error stays fatal until listener_accepted is true.
-accept_error_action :: proc(err: async.Error, listener_accepted: bool) -> Accept_Action {
-	if err.kind != .Network_Error {
+accept_error_action :: proc(err: async.Runtime_Error, listener_accepted: bool) -> Accept_Action {
+	cause, ok := err.(net.Accept_Error)
+	if !ok {
 		return .Fatal
 	}
-	cause, _ := err.network_cause.(net.Accept_Error)
 
 	#partial switch cause {
 	case .Invalid_Argument, .Not_Listening:
@@ -635,7 +633,7 @@ ACCEPT_LOG_INTERVAL :: 5 * time.Second
 
 // At most one line per interval: descriptor exhaustion repeats every retry and
 // a peer can provoke aborted connections at will. True when a line was written.
-accept_error_log :: proc(runtime: ^Server_Runtime, err: async.Error, now: time.Tick) -> bool {
+accept_error_log :: proc(runtime: ^Server_Runtime, err: async.Runtime_Error, now: time.Tick) -> bool {
 	if runtime.accept_log_at != (time.Tick{}) && time.tick_diff(now, runtime.accept_log_at) > 0 {
 		runtime.accept_errors_suppressed += 1
 		return false
@@ -731,7 +729,7 @@ server_admit_connection :: proc(runtime: ^Server_Runtime, client: net.TCP_Socket
 	// resume, so shutdown can safely dispose even an unexecuted task.
 	sync.atomic_add(&runtime.active_connections, 1)
 
-	if async.spawn(&runtime.executor, &task.task).kind != .None {
+	if async.spawn(&runtime.executor, &task.task) != nil {
 		sync.atomic_sub(&runtime.active_connections, 1)
 		server_capacity_allocation_failed(runtime)
 		reject_connection(client, runtime.config.tls != nil)
@@ -742,10 +740,13 @@ server_admit_connection :: proc(runtime: ^Server_Runtime, client: net.TCP_Socket
 	}
 }
 
-// Nil Server.tls preserves HTTP. Config, store and callbacks outlive serve.
-// Store replacement is thread-safe; Core pins each admitted credential generation.
+// Nil Server.tls preserves HTTP. The certificate slice and callbacks outlive
+// serve. The connection borrows the slice until it closes. Replacing a
+// certificate is thread-safe; a handshake pins the generation it started with.
 TLS_Config :: struct {
-	store:                                  ^store.Store,
+	certificates:                           []^tls.Certificate,
+	get_certificate:                        tls.Get_Certificate,
+	get_certificate_user:                   rawptr,
 	client_auth:                            ^tls.Client_Auth_Config,
 	tickets:                                ^tls.Server_Ticket_Config,
 	handshake_timeout, close_timeout:       time.Duration,
@@ -773,8 +774,8 @@ TLS_Event :: struct {
 
 TLS_State :: struct {
 	owner:                                                   tls.Server_Async_Conn,
-	executor:                                                bridge.Executor,
-	transport:                                               bridge.Transport,
+	executor:                                                async.Connection_Executor,
+	transport:                                               async.Connection_Transport,
 	handshake:                                               tls.Server_Async_Handshake_Operation,
 	read, write, close:                                      net.Async_Operation,
 	initialized, handshake_done, ready, closing, close_done: bool,
@@ -801,7 +802,6 @@ tls_config_valid :: proc(config: ^TLS_Config) -> bool {
 	}
 	if !tls.server_ticket_config_valid(config.tickets) ||
 	   !tls.client_auth_config_valid(config.client_auth) ||
-	   config.store == nil ||
 	   !timeout_in_range(config.handshake_timeout) ||
 	   !timeout_in_range(config.close_timeout) {
 		return false
@@ -815,9 +815,20 @@ tls_config_valid :: proc(config: ^TLS_Config) -> bool {
 	if config.max_handshake_records < 0 || config.max_handshake_records > 65536 {
 		return false
 	}
-	stats, error := store.stats(config.store)
+	if config.get_certificate != nil {
+		return true
+	}
+	if len(config.certificates) == 0 {
+		return false
+	}
+	for cert in config.certificates {
+		stats, error := tls.certificate_stats(cert)
+		if error != nil || stats.closed || stats.current_generation == 0 {
+			return false
+		}
+	}
 
-	return error.kind == .None && !stats.closed && stats.current_generation != 0
+	return true
 }
 
 tls_begin :: proc(task: ^Connection_Task) -> bool {
@@ -831,27 +842,29 @@ tls_begin :: proc(task: ^Connection_Task) -> bool {
 		return false
 	}
 	task.tls_state = state
-	if bridge.init_executor(&state.executor, &task.runtime.executor, &task.task).kind != .None {
+	if async.connection_init_executor(&state.executor, &task.runtime.executor, &task.task) != nil {
 		return false
 	}
-	if bridge.init_transport(&state.transport, &state.executor, task.socket).kind != .None {
+	if async.connection_init_transport(&state.transport, &state.executor, task.socket) != nil {
 		return false
 	}
 	state.protocols = {"h2", "http/1.1"}
 	settings := tls.Server_Async_Config {
-		store = config.store,
+		certificates = config.certificates,
+		get_certificate = config.get_certificate,
+		get_certificate_user = config.get_certificate_user,
 		handshake_timeout = config.handshake_timeout,
 		close_timeout = config.close_timeout,
 		max_owned_bytes = config.max_owned_bytes,
 		max_handshake_records = config.max_handshake_records,
-		parameters = {alpn_protocols = state.protocols[:]},
+		parameters = {next_protos = state.protocols[:]},
 		handshake = {client_auth = config.client_auth, tickets = config.tickets},
 	}
 
 	if tls.server_async_server(
 		   &state.owner,
-		   bridge.stream(&state.transport),
-		   bridge.executor(&state.executor),
+		   async.connection_stream(&state.transport),
+		   async.connection_executor(&state.executor),
 		   settings,
 		   allocator,
 	   ) !=
@@ -885,10 +898,10 @@ tls_begin :: proc(task: ^Connection_Task) -> bool {
 		duration = 10 * time.Second
 	}
 	state.handshake_deadline = async.deadline_after(&task.runtime.executor, duration)
-	if bridge.set_request_budget(&state.executor, state.handshake_deadline).kind != .None {
+	if async.connection_set_request_budget(&state.executor, state.handshake_deadline) != nil {
 		return false
 	}
-	if tls.server_async_handshake(&state.owner, &state.handshake, bridge.wall_budget(&state.executor)) != nil {
+	if tls.server_async_handshake(&state.owner, &state.handshake, async.connection_wall_budget(&state.executor)) != nil {
 		state.error = net.Connection_Error.Protocol_Failed
 		return false
 	}
@@ -903,7 +916,7 @@ tls_handshake_done :: proc(op: ^tls.Server_Async_Handshake_Operation) {
 		state.error = op.err
 	}
 	if state.error == nil {
-		state.error = bridge.budget_error(&state.executor)
+		state.error = async.connection_budget_error(&state.executor)
 	}
 }
 tls_read_done :: proc(op: ^net.Async_Operation) {
@@ -974,14 +987,19 @@ tls_start_close :: proc(task: ^Connection_Task, abort: bool) {
 			state.error = error
 		}
 		tls_abandon(state)
-		bridge.abort(&state.executor)
+		async.connection_abort(&state.executor)
 		return
 	}
 
 	if abort {
-		bridge.abort(&state.executor)
+		async.connection_abort(&state.executor)
 	}
 }
+
+// How often a connection drives its TLS engine in one turn while the engine
+// asks for more and nothing has completed for the connection: enough for the
+// records of one write (RESPONSE_WRITE_CHUNK_BYTES) to leave in that turn.
+TLS_DRIVES :: 8
 
 handle_connection :: proc(data: rawptr) -> async.Resume_Result {
 	task := cast(^Connection_Task)data
@@ -1006,7 +1024,7 @@ handle_connection :: proc(data: rawptr) -> async.Resume_Result {
 		if state.error != nil {
 			tls_event(task, .Handshake)
 			tls_start_close(task, false)
-		} else if bridge.set_request_budget(&state.executor, {}).kind == .None {
+		} else if async.connection_set_request_budget(&state.executor, {}) == nil {
 			state.ready = true
 			selected := tls.server_async_connection_state(&state.owner).negotiated_protocol
 			state.protocol_len = 0
@@ -1050,11 +1068,28 @@ handle_connection :: proc(data: rawptr) -> async.Resume_Result {
 	}
 
 	read_was_done, write_was_done := state.read_done, state.write_done
-	step := bridge.drive(&state.executor)
+	step := async.connection_drive(&state.executor)
+
+	// The TLS engine sends a write one record at a time and asks to be driven
+	// again after each: a 64 KiB write took nine turns of this task. Until a
+	// read or a write of the connection completes there is nothing for the
+	// connection itself to do, so it drives on here. A turn through the
+	// executor for every record ran the whole HTTP step for nothing each
+	// time.
+	for drives := 1; drives < TLS_DRIVES && step == .Yield; drives += 1 {
+		if state.closing ||
+		   !state.ready ||
+		   state.read_done != read_was_done ||
+		   state.write_done != write_was_done ||
+		   async.connection_fault(&state.executor) != .None {
+			break
+		}
+		step = async.connection_drive(&state.executor)
+	}
 
 	// A bridge fault fails this connection only. The TLS engine gets no further
 	// callbacks after one, so its buffers and keys are released here.
-	if fault := bridge.fault(&state.executor); fault != .None {
+	if fault := async.connection_fault(&state.executor); fault != .None {
 		log.errorf("TLS bridge fault: %v", fault)
 		if state.error == nil {
 			state.error = net.Connection_Error.Protocol_Failed
@@ -1067,7 +1102,7 @@ handle_connection :: proc(data: rawptr) -> async.Resume_Result {
 		return .Done
 	}
 
-	if state.closing && state.close_done && bridge.quiescent(&state.executor) {
+	if state.closing && state.close_done && async.connection_quiescent(&state.executor) {
 		if !state.handshake_reported {
 			tls_event(task, .Handshake)
 		}
@@ -1121,25 +1156,60 @@ tls_timed_out :: proc(error: net.Network_Error) -> bool {
 
 tls_translate :: proc(error: net.Network_Error) -> async.Error {
 	if error == nil {
-		return {}
+		return nil
 	}
 	if tls_timed_out(error) {
-		return {kind = .Timeout}
+		return .Deadline_Exceeded
 	}
 	if e, is_connection := error.(net.Connection_Error); is_connection {
 		#partial switch e {
 		case .None:
-			return {}
+			return nil
 		case .Cancelled:
-			return {kind = .Cancelled}
+			return .Host_Cancelled
 		case .Peer_Closed:
-			return {kind = .Peer_Closed}
+			return .EOF
 		case .Closed:
-			return {kind = .Closed}
+			return .Handle_Closed
 		}
 	}
 
-	return {kind = .Network_Error}
+	switch cause in error {
+	case net.Create_Socket_Error:
+		return cause
+	case net.Dial_Error:
+		return cause
+	case net.Listen_Error:
+		return cause
+	case net.Accept_Error:
+		return cause
+	case net.Bind_Error:
+		return cause
+	case net.TCP_Send_Error:
+		return cause
+	case net.UDP_Send_Error:
+		return cause
+	case net.TCP_Recv_Error:
+		return cause
+	case net.UDP_Recv_Error:
+		return cause
+	case net.Socket_Info_Error:
+		return cause
+	case net.Socket_Option_Error:
+		return cause
+	case net.Set_Blocking_Error:
+		return cause
+	case net.Shutdown_Error:
+		return cause
+	case net.Connection_Error:
+		return cause
+	case net.Resolve_Error:
+		return cause
+	case net.Interfaces_Error, net.Parse_Endpoint_Error, net.DNS_Error:
+		return net.Connection_Error.Invalid_Operation
+	}
+
+	return nil
 }
 
 tls_deadline_valid :: proc(task: ^Connection_Task, deadline: async.Deadline) -> bool {
@@ -1177,10 +1247,11 @@ tls_retarget_read :: proc(state: ^TLS_State) {
 transport_read :: proc(task: ^Connection_Task, destination: []u8, deadline: async.Deadline) -> (int, async.Error) {
 	state := task.tls_state
 	if state == nil {
-		return async.read(task.socket, destination, deadline)
+		n, err := async.read(task.socket, destination, deadline)
+		return n, async.error_from_runtime(err)
 	}
 	if !tls_deadline_valid(task, deadline) {
-		return 0, {kind = .Invalid_Config}
+		return 0, async.General_Error.Invalid_Config
 	}
 
 	if state.read_started && (state.read_phase != task.phase || state.read_deadline != deadline) {
@@ -1228,16 +1299,17 @@ transport_read :: proc(task: ^Connection_Task, destination: []u8, deadline: asyn
 		}
 	}
 
-	return 0, {kind = .Pending}
+	return 0, .Pending
 }
 
 transport_write :: proc(task: ^Connection_Task, source: []u8, deadline: async.Deadline) -> (int, async.Error) {
 	state := task.tls_state
 	if state == nil {
-		return async.write(task.socket, source, deadline)
+		n, err := async.write(task.socket, source, deadline)
+		return n, async.error_from_runtime(err)
 	}
 	if !tls_deadline_valid(task, deadline) {
-		return 0, {kind = .Invalid_Config}
+		return 0, async.General_Error.Invalid_Config
 	}
 
 	if state.write_done {
@@ -1263,7 +1335,7 @@ transport_write :: proc(task: ^Connection_Task, source: []u8, deadline: async.De
 		}
 	}
 
-	return 0, {kind = .Pending}
+	return 0, .Pending
 }
 
 // Authenticated identity only; the digest is an owned value, never a borrow of
@@ -1559,6 +1631,7 @@ keep_alive_next_request :: #force_no_inline proc(task: ^Connection_Task) -> bool
 	task.output_index, task.output_offset = 0, 0
 	task.reuse_after_write = false
 	task.finish_after_write = true
+	task.linger_after_write = false
 	task.header = task.initial_header
 
 	if count > len(task.header) {

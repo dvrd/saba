@@ -10,8 +10,7 @@
 package main
 
 import server "shared:saba"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
+import tls "shared:async/tls"
 import "core:fmt"
 import "core:mem"
 import owned "shared:async/owned"
@@ -70,7 +69,7 @@ route :: proc(_: ^server.Connection, request: ^server.Request) -> server.Respons
 
 					chunk, error := owned.copy_bounded(transmute([]u8)string("stream-ok"), 9, io.backing_allocator)
 
-					if error.kind != .None {
+					if error != nil {
 						return .Failed
 					}
 
@@ -120,7 +119,7 @@ route :: proc(_: ^server.Connection, request: ^server.Request) -> server.Respons
 					buffer: [1]u8
 					_, error := io.stream_read(io.stream_data, buffer[:], {})
 
-					if error.kind == .Cancelled || error.kind == .Peer_Closed || error.kind == .Closed {
+					if error == .Host_Cancelled || error == .EOF || error == net.Connection_Error.Peer_Closed || error == .Handle_Closed {
 						return .Done
 					}
 
@@ -145,12 +144,10 @@ main :: proc() {
 	key, ke := os.read_entire_file(os.args[2], context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	identity, error := credentials.create(cert, key, {}, context.allocator)
-	assert(error == .None)
-	owned, created := store.create({}, context.allocator)
-	assert(created.kind == .None)
-	defer assert(store.destroy(&owned).kind == .None)
-	assert(store.replace(owned, &identity).kind == .None)
+	certificate, error := tls.certificate_from_pem(cert, key, context.allocator)
+	assert(error == nil)
+	defer assert(tls.certificate_destroy(certificate) == nil)
+	slot := [1]^tls.Certificate{certificate}
 	state: State
 	active = &state
 	// The server is stopped and its worker joined before main returns: nothing reads this frame afterwards.
@@ -167,7 +164,7 @@ main :: proc() {
 		http3 = {
 			enabled = true,
 			enable_connect_protocol = true,
-			credentials = owned,
+			certificates = slot[:],
 			endpoint = {net.IP4_Loopback, 0},
 			request_timeout = 2 * time.Second,
 			request_phases = {

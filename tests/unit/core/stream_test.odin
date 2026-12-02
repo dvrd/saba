@@ -1,6 +1,5 @@
 package saba_core
 
-import exchange "shared:async/http/exchange"
 import "core:mem"
 import owned "shared:async/owned"
 import "core:strings"
@@ -11,12 +10,12 @@ import async "shared:async"
 
 @(test)
 stream_submission_moves_only_on_acceptance :: proc(t: ^testing.T) {
-	transfer: exchange.Exchange
+	transfer: async.Exchange_Body
 	assert(
-		exchange.init(&transfer, .GET, {chunk_capacity = 1, max_retained_bytes = 8}, context.allocator).kind == .None,
+		async.exchange_init(&transfer, .GET, {chunk_capacity = 1, max_retained_bytes = 8}, context.allocator) == nil,
 	)
-	defer exchange.destroy(&transfer)
-	assert(exchange.respond(&transfer, {status = 200, content_length = -1}).kind == .None)
+	defer async.exchange_destroy(&transfer)
+	assert(async.exchange_respond(&transfer, {status = 200, content_length = -1}) == nil)
 	io := Stream_IO {
 		_exchange = &transfer,
 	}
@@ -28,7 +27,7 @@ stream_submission_moves_only_on_acceptance :: proc(t: ^testing.T) {
 	testing.expect(t, first.storage == nil && first.allocator.procedure == nil)
 	testing.expect_value(t, stream_submit(&io, &second), .Backpressure)
 	testing.expect_value(t, len(second.storage), 1)
-	testing.expect(t, exchange.release_body(&transfer))
+	testing.expect(t, async.exchange_release_body(&transfer))
 	io._submitted = false
 	large, _ := owned.allocate(9, context.allocator)
 	defer owned.destroy(&large)
@@ -79,7 +78,7 @@ stream_driver_releases_chunk_before_next_and_drops_once :: proc(t: ^testing.T) {
 		config = {keep_alive = {enabled = true}},
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	source: Stream_Test_Source
 	task := Connection_Task {
@@ -131,7 +130,7 @@ head_and_rejected_streams_release_producer_without_polling :: proc(t: ^testing.T
 		config = {keep_alive = {enabled = true}},
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 
 	for method in ([]string{"HEAD", "GET"}) {
@@ -185,7 +184,7 @@ producer_wait_without_registered_timer_is_rejected :: proc(t: ^testing.T) {
 		timeouts = resolve_timeouts({}),
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	task := Connection_Task {
 		runtime = &runtime,
@@ -215,7 +214,7 @@ stream_wait_and_write_budget_inherit_request_deadline :: proc(t: ^testing.T) {
 		timeouts = resolve_timeouts({}),
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	deadline := time.tick_add(time.tick_now(), time.Second)
 	ctx, ok := new_request_context(nil, deadline, context.allocator)
@@ -257,7 +256,7 @@ Stream_Wait_Probe :: struct {
 @(test)
 stream_waits_of_one_turn_keep_the_earlier_timer :: proc(t: ^testing.T) {
 	executor: async.Runtime
-	assert(async.init(&executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&executor)
 	probe := Stream_Wait_Probe {
 		runtime = &executor,
@@ -283,7 +282,7 @@ stream_waits_of_one_turn_keep_the_earlier_timer :: proc(t: ^testing.T) {
 			}
 			first := stream_wait(&near, async.deadline_after(probe.runtime, 50 * time.Millisecond))
 			second := stream_wait(&far, async.deadline_after(probe.runtime, 30 * time.Second))
-			assert(first.kind == .Pending && second.kind == .Pending)
+			assert(first == .Pending && second == .Pending)
 
 			return .Waiting
 		},
@@ -291,8 +290,8 @@ stream_waits_of_one_turn_keep_the_earlier_timer :: proc(t: ^testing.T) {
 			sync.post(&(cast(^Stream_Wait_Probe)data).done)
 		},
 	}
-	assert(async.start(&executor).kind == .None)
-	assert(async.spawn(&executor, &task).kind == .None)
+	assert(async.start(&executor) == nil)
+	assert(async.spawn(&executor, &task) == nil)
 	if testing.expect(t, sync.sema_wait_with_timeout(&probe.done, 20 * time.Second), "the later wait replaced the earlier timer") {
 		testing.expectf(t, probe.woken < 10 * time.Second, "woken after %v", probe.woken)
 	}

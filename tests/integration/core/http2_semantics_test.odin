@@ -18,8 +18,8 @@ H2W_Decoder :: struct {
 }
 
 h2w_decoder_init :: proc(d: ^H2W_Decoder) {
-	assert(hpack.decoder_init(&d.decoder, hpack.DEFAULT_LIMITS, 4096, context.allocator).kind == .None)
-	assert(hpack.section_init(&d.section, hpack.DEFAULT_LIMITS, context.allocator).kind == .None)
+	assert(hpack.decoder_init(&d.decoder, hpack.DEFAULT_LIMITS, 4096, context.allocator) == nil)
+	assert(hpack.section_init(&d.section, hpack.DEFAULT_LIMITS, context.allocator) == nil)
 }
 
 h2w_decoder_destroy :: proc(d: ^H2W_Decoder) {
@@ -47,7 +47,7 @@ h2w_decode :: proc(d: ^H2W_Decoder, frame: H2W_Frame) -> ([]hpack.Field, bool) {
 		block = block[5:]
 	}
 	_ = hpack.section_reset(&d.section)
-	if hpack.decoder_begin(&d.decoder, &d.section).kind != .None {
+	if hpack.decoder_begin(&d.decoder, &d.section) != nil {
 		return nil, false
 	}
 	for _ in 0 ..< 64 {

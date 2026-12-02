@@ -11,8 +11,7 @@ package main
 import core "shared:saba/core"
 import ws "shared:saba/websocket"
 import codec "shared:async/websocket"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
+import tls "shared:async/tls"
 import budget "shared:async/budget"
 import rt "base:runtime"
 import "core:fmt"
@@ -28,7 +27,8 @@ State :: struct {
 	control:                                 core.Server_Control,
 	config:                                  core.Server,
 	tls_config:                              core.TLS_Config,
-	credentials:                             ^store.Store,
+	certificate:                             ^tls.Certificate,
+	slot:                                    [1]^tls.Certificate,
 	opened, dropped, messages, http, resets: u64,
 }
 Peer :: struct {
@@ -62,7 +62,7 @@ message :: proc(data: rawptr, io: ^ws.IO, opcode: codec.Opcode, payload: []u8) {
 closed :: proc(data: rawptr, event: ^ws.Close_Event) {
 	peer := cast(^Peer)data
 
-	if event.transport.kind == .Cancelled {
+	if event.transport == .Host_Cancelled {
 		sync.atomic_add(&peer.state.resets, 1)
 	}
 }
@@ -125,14 +125,13 @@ main :: proc() {
 	key, ke := os.read_entire_file(key_path, context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	owner, e := credentials.create(cert, key, {}, context.allocator)
-	assert(e == .None)
-	state.credentials, _ = store.create({}, context.allocator)
-	assert(state.credentials != nil)
-	defer assert(store.destroy(&state.credentials).kind == .None)
-	assert(store.replace(state.credentials, &owner).kind == .None)
+	certificate, e := tls.certificate_from_pem(cert, key, context.allocator)
+	assert(e == nil)
+	state.certificate = certificate
+	state.slot[0] = certificate
+	defer assert(tls.certificate_destroy(state.certificate) == nil)
 	state.tls_config = {
-		store             = state.credentials,
+		certificates      = state.slot[:],
 		handshake_timeout = 2 * time.Second,
 		close_timeout     = 200 * time.Millisecond,
 	}
@@ -149,7 +148,7 @@ main :: proc() {
 			enable_connect_protocol = true,
 			qpack = {table_capacity = 4096, blocked_streams = 4},
 			endpoint = {net.IP4_Loopback, 0},
-			credentials = state.credentials,
+			certificates = state.slot[:],
 		},
 		keep_alive = {enabled = true},
 		resources = {connection_limits = {64 * mem.Megabyte, 8, 8}},

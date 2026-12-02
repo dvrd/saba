@@ -33,7 +33,7 @@ allocate :: proc(
 	mem.Allocator_Error,
 ) {
 	maximum, validation := budget.allocation_cost(16384, mem.DEFAULT_ALIGNMENT)
-	assert(validation.kind == .None)
+	assert(validation == nil)
 	assert(size <= int(maximum), "file backing exceeds one chunk plus accounting overhead")
 	backing := rt.heap_allocator()
 	bytes, error := backing.procedure(backing.data, mode, size, alignment, old, old_size, loc)

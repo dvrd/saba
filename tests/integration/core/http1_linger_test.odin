@@ -8,8 +8,6 @@ import "core:testing"
 import "core:time"
 import budget "shared:async/budget"
 import "shared:async/tls"
-import tlscredentials "shared:async/tls/credentials"
-import credential_store "shared:async/tls/credentials/store"
 
 // A body the server refuses from its length alone: over the limit by a megabyte.
 H1L_BODY :: H1_BODY_LIMIT + mem.Megabyte
@@ -38,27 +36,28 @@ h1l_read_head :: proc(client: net.TCP_Socket) -> [dynamic]u8 {
 
 // A server identity and the roots that trust it, for the tests over TLS.
 H1L_TLS :: struct {
-	store:  ^credential_store.Store,
-	roots:  tls.Root_Pool,
-	config: TLS_Config,
+	certificate: ^tls.Certificate,
+	slot:        [1]^tls.Certificate,
+	roots:       tls.Cert_Pool,
+	config:      TLS_Config,
 }
 
 h1l_tls_init :: proc(identity: ^H1L_TLS) {
 	certificate := #load("../../tests/fixtures/tls/localhost.pem")
-	credential, created := tlscredentials.create(certificate, #load("../../tests/fixtures/tls/rsa2048.pem"), {}, context.allocator)
-	assert(created == .None)
-	store, stored := credential_store.create({}, context.allocator)
-	assert(stored.kind == .None && credential_store.replace(store, &credential).kind == .None)
-	assert(tls.root_pool_parse(&identity.roots, certificate) == nil)
-	identity.store = store
+	cert, created := tls.certificate_from_pem(certificate, #load("../../tests/fixtures/tls/rsa2048.pem"), context.allocator)
+	assert(created == nil)
+	added, failure := tls.cert_pool_parse(&identity.roots, certificate)
+	assert(added && failure == nil)
+	identity.certificate = cert
+	identity.slot[0] = cert
 	identity.config = {
-		store = store,
+		certificates = identity.slot[:],
 	}
 }
 
 h1l_tls_destroy :: proc(identity: ^H1L_TLS) {
-	tls.root_pool_destroy(&identity.roots)
-	credential_store.destroy(&identity.store)
+	tls.cert_pool_destroy(&identity.roots)
+	tls.certificate_destroy(identity.certificate)
 }
 
 @(private = "file")
@@ -68,7 +67,7 @@ h1l_tls_dial :: proc(identity: ^H1L_TLS, conn: ^tls.Conn, endpoint: net.Endpoint
 	config := tls.Config {
 		server_name       = "localhost",
 		root_cas          = identity.roots.roots[:identity.roots.count],
-		alpn_protocols    = h1l_alpn[:],
+		next_protos    = h1l_alpn[:],
 		handshake_timeout = 10 * time.Second,
 	}
 	if tls.dial(conn, "127.0.0.1", endpoint.port, config) != nil {

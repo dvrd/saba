@@ -1,6 +1,6 @@
 package saba_core
 import http3 "shared:async/http/v3"
-import credential_store "shared:async/tls/credentials/store"
+import "shared:async/tls"
 import "core:log"
 import "core:net"
 import "core:testing"
@@ -58,8 +58,9 @@ http3_phase_policy_resolves_existing_timeouts_and_requires_explicit_connect :: p
 
 @(test)
 http3_phase_policy_is_forwarded_and_idle_handler_budgets_remain_distinct :: proc(t: ^testing.T) {
-	identity := https80_make_store(t)
-	defer credential_store.destroy(&identity)
+	identity := https80_make_certificate(t)
+	defer tls.certificate_destroy(identity)
+	identity_slot := [1]^tls.Certificate{identity}
 	runtime: Server_Runtime
 	runtime.config.handler = proc(_: rawptr, _: ^Connection, _: ^Request) -> Response {return {status = .OK}}
 	runtime.timeouts = resolve_timeouts(
@@ -71,7 +72,7 @@ http3_phase_policy_is_forwarded_and_idle_handler_budgets_remain_distinct :: proc
 	owner.config = {
 		enabled = true,
 		endpoint = {net.IP4_Loopback, 0},
-		credentials = identity,
+		certificates = identity_slot[:],
 		request_timeout = 7 * time.Second,
 		idle = {timeout = 11 * time.Second},
 		handshake_timeout = 13 * time.Second,
@@ -107,8 +108,9 @@ http3_phase_policy_is_forwarded_and_idle_handler_budgets_remain_distinct :: proc
 @(test)
 http3_phase_invalid_connect_fails_before_listener_configuration :: proc(t: ^testing.T) {
 	context.logger = log.nil_logger()
-	identity := https80_make_store(t)
-	defer credential_store.destroy(&identity)
+	identity := https80_make_certificate(t)
+	defer tls.certificate_destroy(identity)
+	identity_slot := [1]^tls.Certificate{identity}
 	runtime: Server_Runtime
 	runtime.config.handler = proc(_: rawptr, _: ^Connection, _: ^Request) -> Response {return {status = .OK}}
 
@@ -120,7 +122,7 @@ http3_phase_invalid_connect_fails_before_listener_configuration :: proc(t: ^test
 		owner.runtime = &runtime
 		owner.config = {
 			enabled        = true,
-			credentials    = identity,
+			certificates   = identity_slot[:],
 			request_phases = config,
 		}
 		_, ok := http3_listen(owner)

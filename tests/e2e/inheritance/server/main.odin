@@ -16,8 +16,7 @@ import "core:time"
 import async "shared:async"
 import core "shared:saba/core"
 import upstream "shared:saba/upstream"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
+import tls "shared:async/tls"
 import surf "shared:surf"
 
 App :: struct {
@@ -70,15 +69,14 @@ main :: proc() {
 	assert(ce == nil)
 	key, ke := os.read_entire_file(os.args[2], context.allocator)
 	assert(ke == nil)
-	identity, created := credentials.create(cert, key, {}, context.allocator)
-	assert(created == .None)
-	owner, se := store.create({}, context.allocator)
-	assert(se.kind == .None)
-	assert(store.replace(owner, &identity).kind == .None)
+	certificate, created := tls.certificate_from_pem(cert, key, context.allocator)
+	assert(created == nil)
+	defer tls.certificate_destroy(certificate)
+	slot := [1]^tls.Certificate{certificate}
 
 	app := new(App)
 	allocator := rt.heap_allocator()
-	assert(async.init(&app.runtime, {workers = 1, task_capacity = 4, io_capacity = 4, allocator = allocator}).kind == .None)
+	assert(async.init(&app.runtime, {workers = 1, task_capacity = 4, io_capacity = 4, allocator = allocator}) == nil)
 	client := surf.Client_Config {
 		http = {allow_http = true, timeout = time.Minute, max_body_size = 8192, address_policy = allow_loopback},
 		// The connection to the origin must still be open when the program
@@ -86,7 +84,7 @@ main :: proc() {
 		idle_timeout = 10 * time.Minute,
 	}
 	assert(upstream.attach(&app.dispatcher, &app.client, &app.runtime, client, allocator))
-	assert(async.start(&app.runtime).kind == .None)
+	assert(async.start(&app.runtime) == nil)
 
 	control: core.Server_Control
 	config := core.Server {
@@ -96,7 +94,7 @@ main :: proc() {
 		handler_data = app,
 		control      = &control,
 		keep_alive   = {enabled = true},
-		http3        = {enabled = true, endpoint = {net.IP4_Loopback, 0}, credentials = owner},
+		http3        = {enabled = true, endpoint = {net.IP4_Loopback, 0}, certificates = slot[:]},
 		// Not under test; generous for a loaded machine.
 		timeouts     = {header = time.Minute, idle = time.Minute, response = time.Minute},
 	}

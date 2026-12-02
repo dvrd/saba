@@ -7,7 +7,7 @@ import "core:testing"
 @(test)
 chunk_decode_errors_map_to_the_request_status :: proc(t: ^testing.T) {
 	for sample in ([]struct {
-			kind:   http.Error_Kind,
+			error:  http.HTTP_Error,
 			status: HTTP_Status,
 		} {
 			{.Body_Oversized, .Content_Too_Large},
@@ -15,7 +15,7 @@ chunk_decode_errors_map_to_the_request_status :: proc(t: ^testing.T) {
 			{.Header_Limit, .Content_Too_Large},
 			{.Invalid_Chunk, .Bad_Request},
 		}) {
-		testing.expect_value(t, chunk_error_status({kind = sample.kind}), sample.status)
+		testing.expect_value(t, chunk_error_status(sample.error), sample.status)
 	}
 }
 

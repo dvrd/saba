@@ -5,8 +5,6 @@ import ws "shared:saba/websocket"
 import assets "shared:saba/assets"
 import codec "shared:async/websocket"
 import tls "shared:async/tls"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
 import owned "shared:async/owned"
 import async "shared:async"
 import rt "base:runtime"
@@ -22,9 +20,10 @@ State :: struct {
 	control:                                                               core.Server_Control,
 	config:                                                                core.Server,
 	tls_config:                                                            core.TLS_Config,
-	credentials:                                                           ^store.Store,
+	certificate:                                                           ^tls.Certificate,
+	slot:                                                                  [1]^tls.Certificate,
 	auth:                                                                  tls.Client_Auth_Config,
-	roots:                                                                 tls.Root_Pool,
+	roots:                                                                 tls.Cert_Pool,
 	opened, dropped, messages, http, resets, created, disposed, cancelled: u64,
 	release:                                                               bool,
 }
@@ -54,7 +53,7 @@ message :: proc(data: rawptr, io: ^ws.IO, opcode: codec.Opcode, payload: []u8) {
 closed :: proc(data: rawptr, event: ^ws.Close_Event) {
 	peer := cast(^Peer)data
 
-	if event.transport.kind == .Cancelled {
+	if event.transport == .Host_Cancelled {
 		sync.atomic_add(&peer.state.resets, 1)
 	}
 }
@@ -67,7 +66,7 @@ route :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request
 	state := cast(^State)data
 	identity := core.tls_peer_identity(connection)
 
-	if state.auth.mode == .Require {
+	if state.auth.client_auth == .Require_And_Verify_Client_Cert {
 		assert(identity.authenticated)
 	}
 
@@ -143,14 +142,13 @@ server :: proc(cert_path, key_path: string, root_path: string = "", load: bool =
 	key, ke := os.read_entire_file(key_path, context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	owner, e := credentials.create(cert, key, {}, context.allocator)
-	assert(e == .None)
-	state.credentials, _ = store.create({}, context.allocator)
-	assert(state.credentials != nil)
-	defer store.destroy(&state.credentials)
-	assert(store.replace(state.credentials, &owner).kind == .None)
+	certificate, e := tls.certificate_from_pem(cert, key, context.allocator)
+	assert(e == nil)
+	state.certificate = certificate
+	state.slot[0] = certificate
+	defer tls.certificate_destroy(state.certificate)
 	state.tls_config = {
-		store             = state.credentials,
+		certificates      = state.slot[:],
 		handshake_timeout = 10 * time.Second, // not under test; generous for a loaded machine
 		close_timeout     = 200 * time.Millisecond,
 	}
@@ -159,16 +157,17 @@ server :: proc(cert_path, key_path: string, root_path: string = "", load: bool =
 		state.tls_config.handshake_timeout = 0
 	} // Use the existing production default10s.
 	if root_path != "" {
-		assert(tls.root_pool_load_file(&state.roots, root_path) == nil)
+		added, failure := tls.cert_pool_load_file(&state.roots, root_path)
+		assert(added && failure == nil)
 		state.auth = {
-			mode  = .Require,
-			roots = state.roots.roots[:state.roots.count],
+			client_auth = .Require_And_Verify_Client_Cert,
+			client_cas  = state.roots.roots[:state.roots.count],
 		}
 
 		state.tls_config.client_auth = &state.auth
 	}
 
-	defer tls.root_pool_destroy(&state.roots)
+	defer tls.cert_pool_destroy(&state.roots)
 	state.config = {
 		port = 0,
 		workers = 2,
@@ -272,7 +271,7 @@ next :: proc(data: rawptr, io: ^core.Stream_IO) -> core.Stream_Step {
 
 		chunk, e := owned.allocate(16384, io.backing_allocator)
 
-		if e.kind != .None {
+		if e != nil {
 			return .Failed
 		}
 
@@ -295,7 +294,7 @@ next :: proc(data: rawptr, io: ^core.Stream_IO) -> core.Stream_Step {
 
 	chunk, e := owned.copy_bounded(transmute([]u8)string("held-ok"), 16384, io.backing_allocator)
 
-	if e.kind != .None {
+	if e != nil {
 		return .Failed
 	}
 

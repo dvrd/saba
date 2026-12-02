@@ -137,12 +137,14 @@ Chunk_Request :: struct {
 }
 
 chunk_error_status :: proc(error: http.Error) -> HTTP_Status {
-	#partial switch error.kind {
-	case .Body_Oversized, .Header_Oversized, .Header_Limit:
-		return .Content_Too_Large
-	case:
-		return .Bad_Request
+	if cause, ok := error.(http.HTTP_Error); ok {
+		#partial switch cause {
+		case .Body_Oversized, .Header_Oversized, .Header_Limit:
+			return .Content_Too_Large
+		}
 	}
+
+	return .Bad_Request
 }
 
 route_parameter_name :: proc(name: string) -> bool {

@@ -44,8 +44,7 @@ attach :: proc(
 ) {
 	allocator := rt.heap_allocator()
 	assert(
-		async.init(&f.runtime, {workers = 1, task_capacity = tasks, io_capacity = 4, allocator = allocator}).kind ==
-		.None,
+		async.init(&f.runtime, {workers = 1, task_capacity = tasks, io_capacity = 4, allocator = allocator}) == nil,
 	)
 	config := surf.Client_Config {
 		http = {
@@ -109,7 +108,7 @@ start :: proc(
 	policy: upstream.Address_Policy = allow_loopback,
 ) -> net.Endpoint {
 	attach(f, timeout, policy = policy)
-	assert(async.start(&f.runtime).kind == .None)
+	assert(async.start(&f.runtime) == nil)
 	f.worker = thread.create_and_start_with_poly_data(f, proc(f: ^Fixture) {
 		f.served = server.serve(
 			{port = 0, workers = 1, control = &f.control, handler = route, handler_data = f},
@@ -131,7 +130,7 @@ start :: proc(
 // close or a cancel, so a runtime that never started is started here.
 retire :: proc(f: ^Fixture, started := false) {
 	if !started {
-		assert(async.start(&f.runtime).kind == .None)
+		assert(async.start(&f.runtime) == nil)
 	}
 	_ = surf.client_close(&f.client)
 	until := time.tick_add(time.tick_now(), 4 * time.Second)
@@ -139,7 +138,7 @@ retire :: proc(f: ^Fixture, started := false) {
 		time.sleep(time.Millisecond)
 	}
 	async.shutdown(&f.runtime)
-	assert(async.join(&f.runtime).kind == .None)
+	assert(async.join(&f.runtime) == nil)
 }
 
 stop :: proc(f: ^Fixture) {
@@ -149,10 +148,10 @@ stop :: proc(f: ^Fixture) {
 	assert(f.served)
 	_ = surf.client_close(&f.client)
 	async.shutdown(&f.runtime)
-	assert(async.join(&f.runtime).kind == .None)
+	assert(async.join(&f.runtime) == nil)
 	assert(upstream.detach(&f.dispatcher))
 	assert(surf.client_destroy(&f.client).kind == .None)
-	assert(async.destroy(&f.runtime).kind == .None)
+	assert(async.destroy(&f.runtime) == nil)
 }
 
 @(test)
@@ -406,7 +405,7 @@ abandoned_request_keeps_its_budget_until_physical_retirement :: proc(t: ^testing
 	testing.expect_value(t, view.used.jobs, 0)
 	testing.expect_value(t, view.used.bytes, 0)
 	testing.expect_value(t, surf.client_destroy(&f.client).kind, .None)
-	testing.expect_value(t, async.destroy(&f.runtime).kind, .None)
+	testing.expect(t, async.destroy(&f.runtime) == nil)
 }
 
 // The request arrived whole; only the time to answer ran out. That is the
@@ -436,7 +435,7 @@ expired_request_deadline_answers_gateway_timeout :: proc(t: ^testing.T) {
 	retire(&f)
 	testing.expect(t, upstream.detach(&f.dispatcher))
 	testing.expect_value(t, surf.client_destroy(&f.client).kind, .None)
-	testing.expect_value(t, async.destroy(&f.runtime).kind, .None)
+	testing.expect(t, async.destroy(&f.runtime) == nil)
 }
 
 Detach_Blocker :: struct {
@@ -462,10 +461,10 @@ refused_detach_leaves_the_dispatcher_serving :: proc(t: ^testing.T) {
 		},
 	}
 	registered := async.register(&f.runtime, &blocker.task)
-	if !testing.expect_value(t, registered.kind, async.Error_Kind.None) {
+	if !testing.expect(t, registered == nil) {
 		return
 	}
-	assert(async.start(&f.runtime).kind == .None)
+	assert(async.start(&f.runtime) == nil)
 	assert(async.wake(&f.runtime, &blocker.task))
 	assert(sync.sema_wait_with_timeout(&blocker.entered, 4 * time.Second))
 	// The only worker is occupied, so the woken dispatcher stays queued and
@@ -478,10 +477,10 @@ refused_detach_leaves_the_dispatcher_serving :: proc(t: ^testing.T) {
 
 	_ = surf.client_close(&f.client)
 	async.shutdown(&f.runtime)
-	assert(async.join(&f.runtime).kind == .None)
+	assert(async.join(&f.runtime) == nil)
 	testing.expect(t, upstream.detach(&f.dispatcher))
 	assert(surf.client_destroy(&f.client).kind == .None)
-	assert(async.destroy(&f.runtime).kind == .None)
+	assert(async.destroy(&f.runtime) == nil)
 }
 
 // A request cancelled for any reason other than its deadline (here the peer
@@ -508,7 +507,7 @@ cancelled_request_answers_service_unavailable :: proc(t: ^testing.T) {
 	retire(&f)
 	testing.expect(t, upstream.detach(&f.dispatcher))
 	testing.expect_value(t, surf.client_destroy(&f.client).kind, .None)
-	testing.expect_value(t, async.destroy(&f.runtime).kind, .None)
+	testing.expect(t, async.destroy(&f.runtime) == nil)
 }
 
 // A request the client refuses to submit returns its job lease at once.
@@ -538,7 +537,7 @@ refused_submission_returns_its_budget_lease :: proc(t: ^testing.T) {
 	retire(&f)
 	testing.expect(t, upstream.detach(&f.dispatcher))
 	testing.expect_value(t, surf.client_destroy(&f.client).kind, .None)
-	testing.expect_value(t, async.destroy(&f.runtime).kind, .None)
+	testing.expect(t, async.destroy(&f.runtime) == nil)
 }
 
 // Accepts connections and never answers them.
@@ -572,7 +571,7 @@ inherited_deadline_shorter_than_the_timeout_bounds_the_upstream :: proc(t: ^test
 	testing.set_fail_timeout(t, 12 * time.Second)
 	f: Fixture
 	attach(&f, 10 * time.Second)
-	assert(async.start(&f.runtime).kind == .None)
+	assert(async.start(&f.runtime) == nil)
 	listener, endpoint := silent_listener()
 	defer net.close(listener)
 	cancellation, created := server.new_request_context(
@@ -601,7 +600,7 @@ inherited_deadline_shorter_than_the_timeout_bounds_the_upstream :: proc(t: ^test
 	retire(&f, started = true)
 	testing.expect(t, upstream.detach(&f.dispatcher))
 	testing.expect_value(t, surf.client_destroy(&f.client).kind, .None)
-	testing.expect_value(t, async.destroy(&f.runtime).kind, .None)
+	testing.expect(t, async.destroy(&f.runtime) == nil)
 }
 
 // Once the dispatcher has stopped (runtime shutdown cancelled its task), a
@@ -612,7 +611,7 @@ stopped_dispatcher_answers_a_waiting_request_service_unavailable :: proc(t: ^tes
 	testing.set_fail_timeout(t, 12 * time.Second)
 	f: Fixture
 	attach(&f, 10 * time.Second)
-	assert(async.start(&f.runtime).kind == .None)
+	assert(async.start(&f.runtime) == nil)
 	listener, endpoint := silent_listener()
 	defer net.close(listener)
 	request: server.Request
@@ -638,5 +637,5 @@ stopped_dispatcher_answers_a_waiting_request_service_unavailable :: proc(t: ^tes
 	retire(&f, started = true)
 	testing.expect(t, upstream.detach(&f.dispatcher))
 	testing.expect_value(t, surf.client_destroy(&f.client).kind, .None)
-	testing.expect_value(t, async.destroy(&f.runtime).kind, .None)
+	testing.expect(t, async.destroy(&f.runtime) == nil)
 }

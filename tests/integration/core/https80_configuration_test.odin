@@ -1,7 +1,6 @@
 package saba_core
 
-import credential_store "shared:async/tls/credentials/store"
-import credentials "shared:async/tls/credentials"
+import "shared:async/tls"
 import "core:testing"
 import "core:mem"
 import "core:log"
@@ -58,43 +57,39 @@ KiRhi0U4QyOG4DSCNy8xI48=
 -----END PRIVATE KEY-----
 `
 
-https80_make_store :: proc(t: ^testing.T) -> ^credential_store.Store {
-	store, error := credential_store.create({}, context.allocator)
-	assert(error.kind == .None)
-	owner, created := credentials.create(
+https80_make_certificate :: proc(t: ^testing.T) -> ^tls.Certificate {
+	cert, error := tls.certificate_from_pem(
 		transmute([]u8)string(HTTPS80_TEST_CERT),
 		transmute([]u8)string(HTTPS80_TEST_KEY),
-		{},
 		context.allocator,
 	)
-	assert(created == .None)
-	assert(credential_store.replace(store, &owner).kind == .None)
-	testing.expect(t, owner == nil)
-
-	return store
+	assert(error == nil)
+	testing.expect(t, cert != nil)
+	return cert
 }
 
 @(test)
 https80_configuration_defaults_and_invalid_bounds_are_checked_before_startup :: proc(t: ^testing.T) {
-	store := https80_make_store(t)
-	defer credential_store.destroy(&store)
+	cert := https80_make_certificate(t)
+	defer tls.certificate_destroy(cert)
+	slot := [1]^tls.Certificate{cert}
 	context.logger = log.nil_logger()
 	testing.expect(t, tls_config_valid(nil))
 	valid := TLS_Config {
-		store = store,
+		certificates = slot[:],
 	}
 
 	testing.expect(t, tls_config_valid(&valid))
 	samples := []TLS_Config {
 		{},
-		{store = store, handshake_timeout = -time.Nanosecond},
-		{store = store, close_timeout = -time.Nanosecond},
-		{store = store, handshake_timeout = MAX_SERVER_TIMEOUT + time.Nanosecond},
-		{store = store, close_timeout = MAX_SERVER_TIMEOUT + time.Nanosecond},
-		{store = store, max_owned_bytes = 1023},
-		{store = store, max_owned_bytes = 256 * 1024 + 1},
-		{store = store, max_handshake_records = -1},
-		{store = store, max_handshake_records = 65537},
+		{certificates = slot[:], handshake_timeout = -time.Nanosecond},
+		{certificates = slot[:], close_timeout = -time.Nanosecond},
+		{certificates = slot[:], handshake_timeout = MAX_SERVER_TIMEOUT + time.Nanosecond},
+		{certificates = slot[:], close_timeout = MAX_SERVER_TIMEOUT + time.Nanosecond},
+		{certificates = slot[:], max_owned_bytes = 1023},
+		{certificates = slot[:], max_owned_bytes = 256 * 1024 + 1},
+		{certificates = slot[:], max_handshake_records = -1},
+		{certificates = slot[:], max_handshake_records = 65537},
 	}
 
 	for &config in samples {
@@ -107,27 +102,17 @@ https80_configuration_defaults_and_invalid_bounds_are_checked_before_startup :: 
 
 @(test)
 https80_empty_and_closed_credential_stores_are_invalid_without_consuming_them :: proc(t: ^testing.T) {
-	empty, error := credential_store.create({}, context.allocator)
-	assert(error.kind == .None)
-	defer credential_store.destroy(&empty)
-	config := TLS_Config {
-		store = empty,
-	}
-
+	config := TLS_Config{}
 	testing.expect(t, !tls_config_valid(&config))
-	owner, created := credentials.create(
-		transmute([]u8)string(HTTPS80_TEST_CERT),
-		transmute([]u8)string(HTTPS80_TEST_KEY),
-		{},
-		context.allocator,
-	)
-	assert(created == .None)
-	assert(credential_store.replace(empty, &owner).kind == .None)
+	cert := https80_make_certificate(t)
+	defer tls.certificate_destroy(cert)
+	slot := [1]^tls.Certificate{cert}
+	config.certificates = slot[:]
 	testing.expect(t, tls_config_valid(&config))
-	assert(credential_store.close(empty).kind == .None)
+	assert(tls.certificate_close(cert) == nil)
 	testing.expect(t, !tls_config_valid(&config))
-	view, viewed := credential_store.stats(empty)
-	testing.expect_value(t, viewed.kind, .None)
+	view, viewed := tls.certificate_stats(cert)
+	testing.expect(t, viewed == nil)
 	testing.expect(t, view.closed)
 	testing.expect_value(t, view.active_leases, 0)
 }

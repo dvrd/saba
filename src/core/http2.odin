@@ -11,7 +11,6 @@ import hpack "shared:async/http/hpack"
 import owned "shared:async/owned"
 import "core:net"
 import http "shared:async/http"
-import exchange "shared:async/http/exchange"
 import "core:strconv"
 
 // One serialized socket/engine owner, independent lazily allocated request and
@@ -21,11 +20,11 @@ H2_MAX_STREAMS :: 256
 H2_STREAM_SLOTS :: 8
 // What a connection asks of the engine before it has served anything: records
 // for two streams, the one being served and the one before it, which waits to
-// be given back; and two header sections, one more than the one a HEADERS
-// event borrows until it is released. The engine keeps what it was given for
-// the life of the connection, so an idle connection pays for all of it: about
-// 4 KiB for a stream record (h2_feed adds one each time the connection needs
-// another at once) and 13 KiB for a header section.
+// be given back; and room for two header sections, one more than the one a
+// HEADERS event borrows until it is released. A record's send ring starts
+// short and grows up to the send pool. A header section takes its storage
+// the first time it is used and keeps it. h2_feed adds a record each time
+// the connection needs another stream at once.
 H2_INITIAL_STREAMS :: 2
 H2_HEADER_SECTIONS :: 2
 H2_FRAME_BYTES :: 16384
@@ -224,11 +223,11 @@ h2_begin :: proc(task: ^Connection_Task) -> bool {
 	// The send pool holds a chunk for every stream the connection allows, so
 	// none waits for another's to be written before it has queued its first.
 	// A stream queues further ahead only while that leaves the others their
-	// room. Every stream record carries a queue as long as the pool, which is
-	// why the pool is no larger than this.
+	// room. A record's send ring starts short and grows up to this pool, so
+	// the pool stays one chunk for every stream.
 	limits.body_chunks = max(H2_BODY_CHUNKS, allowance)
 	limits.retained_body_bytes = max(H2_BODY_BUFFER, 2 * allowance * H2_FRAME_BYTES, window)
-	if h2.limits_validate(limits).kind != .None {
+	if h2.limits_validate(limits) != nil {
 		return false
 	}
 	allocator := connection_storage_allocator(task)
@@ -259,8 +258,8 @@ h2_begin :: proc(task: ^Connection_Task) -> bool {
 
 		// An absent connection scope is the zero Scope, which leaves the engine unbudgeted.
 		ready =
-			h2.connection_init(&session.engine, {role = .Server, limits = limits, initial_stream_capacity = min(H2_INITIAL_STREAMS, capacity), scope = task.resource_connection}, options, allocator).kind ==
-			.None
+			h2.connection_init(&session.engine, {role = .Server, limits = limits, initial_stream_capacity = min(H2_INITIAL_STREAMS, capacity), scope = task.resource_connection}, options, allocator) ==
+			nil
 	}
 
 	if !ready {
@@ -337,7 +336,7 @@ h2_shutdown :: proc(task: ^Connection_Task) {
 		return
 	}
 	error := h2.connection_shutdown_begin(&session.engine)
-	if error.kind == .None || error.kind == .Closed {
+	if error == nil || error == h2.HTTP2_Error.Closed || error == budget.Scope_Error.Closed {
 		session.shutdown = true
 	}
 }
@@ -381,7 +380,7 @@ h2_settle :: proc(task: ^Connection_Task) {
 			handle := session.reap[index]
 			error := h2.connection_reap(&session.engine, handle)
 
-			if error.kind == .Invalid_State {
+			if error == .Invalid_State {
 				session.reap[kept] = handle
 				kept += 1
 				continue
@@ -397,13 +396,9 @@ h2_settle :: proc(task: ^Connection_Task) {
 	}
 }
 
+// content-length is the server's. The rest are the fields HTTP/2 forbids.
 h2_skip_response_header :: proc(name: string) -> bool {
-	switch name {
-	case "connection", "proxy-connection", "keep-alive", "upgrade", "transfer-encoding", "te", "content-length":
-		return true
-	}
-
-	return len(name) > 0 && name[0] == ':'
+	return name == "content-length" || http.response_header_forbidden_h2_h3(name)
 }
 
 h2_clone :: proc(value: string, allocator: mem.Allocator) -> (string, bool) {
@@ -656,18 +651,18 @@ h2_read :: proc(task: ^Connection_Task) -> (bool, bool) {
 		session.idle_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.idle)
 	}
 
-	if error.kind == .Pending {
+	if error == .Pending {
 		return n > 0, true
 	}
 
-	if error.kind == .Timeout {
+	if async.is_timeout(error) {
 		if task.tls_state != nil && tls_timed_out(task.tls_state.error) {
 			task.tls_state.error = nil
 		}
 		return n > 0, false
 	}
 
-	if error.kind != .None || n == 0 {
+	if error != nil || n == 0 {
 		session.peer_gone = true
 	}
 
@@ -698,7 +693,7 @@ h2_feed :: proc(task: ^Connection_Task) -> bool {
 		progress = true
 	}
 
-	if fed.error.kind != .None && h2_connection_fatal(fed.error.kind) {
+	if h2_connection_fatal(fed.error) {
 		session.failed = true
 		session.ingress_len = 0
 	}
@@ -712,7 +707,7 @@ h2_feed :: proc(task: ^Connection_Task) -> bool {
 			// needed and nothing beyond it.
 			capacity := stats.metadata_capacity + 1
 
-			if h2.connection_reserve_streams(&session.engine, capacity).kind == .None {
+			if h2.connection_reserve_streams(&session.engine, capacity) == nil {
 				progress = true
 			}
 		}
@@ -807,7 +802,7 @@ h2_write_settle :: proc(task: ^Connection_Task) -> bool {
 // bytes of it left, the rest is lent again by the next write.
 h2_written :: proc(task: ^Connection_Task, n: int, error: async.Error) -> (bool, bool) {
 	session := task.http2
-	if error.kind == .Pending {
+	if error == .Pending {
 		return false, true
 	}
 
@@ -816,7 +811,7 @@ h2_written :: proc(task: ^Connection_Task, n: int, error: async.Error) -> (bool,
 	}
 	session.output_lent = false
 
-	if error.kind != .None || n <= 0 {
+	if error != nil || n <= 0 {
 		_ = h2.connection_output_advance(&session.engine, session.output_token, 0)
 		session.peer_gone = true
 
@@ -828,7 +823,7 @@ h2_written :: proc(task: ^Connection_Task, n: int, error: async.Error) -> (bool,
 		session.parting = true
 	}
 
-	if h2.connection_output_advance(&session.engine, session.output_token, n).kind != .None {
+	if h2.connection_output_advance(&session.engine, session.output_token, n) != nil {
 		session.failed = true
 	} else if task.observed {
 		task.event.bytes_sent += u64(n)
@@ -893,10 +888,10 @@ h2_pump_engine :: proc(task: ^Connection_Task) {
 		fed := h2.connection_feed(&session.engine, nil, H2_IDLE_WORK)
 		flushed := h2.connection_flush(&session.engine, work)
 		life := h2.connection_lifecycle(&session.engine, H2_IDLE_WORK)
-		if h2_connection_fatal(flushed.error.kind) {
+		if h2_connection_fatal(flushed.error) {
 			session.failed = true
 		}
-		if h2_connection_fatal(life.error.kind) {
+		if h2_connection_fatal(life.error) {
 			session.failed = true
 		}
 		if session.failed {
@@ -912,20 +907,25 @@ h2_pump_engine :: proc(task: ^Connection_Task) {
 	}
 }
 
-h2_connection_fatal :: proc(kind: h2.Error_Kind) -> bool {
-	switch kind {
-	case .None, .Limit_Exceeded, .Allocation_Failed, .Budget_Rejected, .Closed:
-		return false
-	case .Invalid_Config,
-	     .Invalid_State,
-	     .Invalid_Input,
-	     .Destination_Undersized,
-	     .Overlapping_Buffers,
-	     .Protocol_Violation:
+// The send pool or a budget scope is full. The caller retries; the stream stays.
+h2_limited :: proc(error: h2.Error) -> bool {
+	return error == h2.HTTP2_Error.Limit_Exceeded || error == budget.Scope_Error.Limit_Exceeded
+}
+
+// A connection ends on the engine's own refusal, other than a full send pool
+// or a connection already closed, and on a peer's protocol code. An allocator
+// or a budget scope refusing is the caller's to retry or fail per stream.
+h2_connection_fatal :: proc(error: h2.Error) -> bool {
+	switch cause in error {
+	case h2.HTTP2_Error:
+		return cause != .None && cause != .Limit_Exceeded && cause != .Closed
+	case h2.Error_Code:
 		return true
+	case mem.Allocator_Error, budget.Scope_Error:
+		return false
 	}
 
-	return true
+	return error != nil
 }
 
 h2_finished :: proc(task: ^Connection_Task) -> bool {
@@ -1026,7 +1026,7 @@ h2_arm_timers :: proc(task: ^Connection_Task, read_armed, write_armed: bool) -> 
 		// A deadline that passed since this pass looked at it is acted on a
 		// millisecond from now rather than in a turn that would not end.
 		left := max(time.Millisecond, time.tick_diff(time.tick_now(), deadline))
-		timed = async.sleep_until_earlier(executor, async.deadline_after(executor, left)).kind == .Pending
+		timed = async.sleep_until_earlier(executor, async.deadline_after(executor, left)) == .Pending
 	}
 
 	reading := read_armed || session.failed || session.peer_gone || session.ingress_len == len(session.ingress)
@@ -1040,7 +1040,7 @@ h2_arm_timers :: proc(task: ^Connection_Task, read_armed, write_armed: bool) -> 
 		session.stalls = min(session.stalls + 1, H2_HEARTBEAT_SHIFT)
 	}
 
-	if beat > 0 && async.sleep_until_earlier(executor, async.deadline_after(executor, beat)).kind == .Pending {
+	if beat > 0 && async.sleep_until_earlier(executor, async.deadline_after(executor, beat)) == .Pending {
 		timed = true
 	}
 
@@ -1055,7 +1055,7 @@ h2_step :: proc(task: ^Connection_Task) -> async.Resume_Result {
 
 	if async.cancelled(&task.task) {
 		if !session.failed {
-			_ = h2.connection_abort(&session.engine, {kind = .Closed})
+			_ = h2.connection_abort(&session.engine)
 		}
 		return .Done
 	}
@@ -1407,11 +1407,11 @@ h2_upgrade_read :: proc(data: rawptr, destination: []u8, deadline: async.Deadlin
 	session := stream.parent.http2
 
 	if stream.remote_reset {
-		return 0, {kind = .Cancelled}
+		return 0, .Host_Cancelled
 	}
 
 	if h2_upgrade_expired(stream, deadline) {
-		return 0, {kind = .Timeout}
+		return 0, .Deadline_Exceeded
 	}
 
 	if len(destination) == 0 {
@@ -1421,32 +1421,32 @@ h2_upgrade_read :: proc(data: rawptr, destination: []u8, deadline: async.Deadlin
 	// Reading returns the octets' credit to the peer. Empty or padding-only
 	// DATA is legal HTTP/2 framing, not the end of the tunnel.
 	n, error := h2.connection_read(&session.engine, stream.handle, destination)
-	if error.kind != .None {
-		return 0, {kind = .Closed}
+	if error != nil {
+		return 0, .Handle_Closed
 	}
 	if n > 0 {
 		return n, {}
 	}
 
 	if stream.remote_end {
-		return 0, {kind = .Peer_Closed}
+		return 0, .EOF
 	}
 
-	return 0, {kind = .Pending}
+	return 0, .Pending
 }
 h2_upgrade_write :: proc(data: rawptr, source: []u8, deadline: async.Deadline) -> (int, async.Error) {
 	stream := cast(^H2_Upgrade)data
 
 	if stream.remote_reset {
-		return 0, {kind = .Cancelled}
+		return 0, .Host_Cancelled
 	}
 
 	if h2_upgrade_expired(stream, deadline) {
-		return 0, {kind = .Timeout}
+		return 0, .Deadline_Exceeded
 	}
 
 	if stream.fin_sent {
-		return 0, {kind = .Closed}
+		return 0, .Handle_Closed
 	}
 
 	amount := min(len(source), H2_SEND_CHUNK_BYTES)
@@ -1457,15 +1457,15 @@ h2_upgrade_write :: proc(data: rawptr, source: []u8, deadline: async.Deadline) -
 
 	chunk, e := owned.copy_bounded(source[:amount], H2_SEND_CHUNK_BYTES, connection_storage_allocator(&stream.connection))
 
-	if e.kind != .None {
-		return 0, {kind = .Allocation_Failed}
+	if e != nil {
+		return 0, mem.Allocator_Error.Out_Of_Memory
 	}
 
 	error := h2.connection_send_data(&stream.parent.http2.engine, stream.handle, &chunk, false)
 
-	if error.kind != .None {
+	if error != nil {
 		owned.destroy(&chunk)
-		return 0, {kind = .Pending if error.kind == .Limit_Exceeded else .Closed}
+		return 0, .Pending if h2_limited(error) else .Handle_Closed
 	}
 
 	return amount, {}
@@ -1474,7 +1474,7 @@ h2_upgrade_wait :: proc(data: rawptr, read, write: bool, deadline: async.Deadlin
 	stream := cast(^H2_Upgrade)data
 
 	if stream.remote_reset {
-		return {kind = .Cancelled}
+		return .Host_Cancelled
 	}
 
 	if read && (stream.remote_end || h2_upgrade_unread(stream) > 0) {
@@ -1482,10 +1482,10 @@ h2_upgrade_wait :: proc(data: rawptr, read, write: bool, deadline: async.Deadlin
 	}
 
 	if deadline.epoch != 0 {
-		return async.sleep_until_earlier(&stream.parent.runtime.executor, deadline)
+		return async.error_from_runtime(async.sleep_until_earlier(&stream.parent.runtime.executor, deadline))
 	}
 
-	return {kind = .Pending}
+	return .Pending
 }
 
 h2_upgrade_io :: proc(stream: ^H2_Upgrade) -> Upgrade_IO {
@@ -1500,9 +1500,10 @@ h2_upgrade_io :: proc(stream: ^H2_Upgrade) -> Upgrade_IO {
 }
 
 // origin-form or the OPTIONS asterisk. The engine also admits an empty path
-// for non-HTTP schemes and plain CONNECT, which no handler expects.
+// for non-HTTP schemes and plain CONNECT, which no handler expects. The path
+// itself is the shared request-target check.
 h2_target_valid :: proc(path: string) -> bool {
-	return path == "*" || (len(path) > 0 && path[0] == '/')
+	return path == "*" || (len(path) > 0 && path[0] == '/' && http.request_target_valid(path))
 }
 
 h2_status_digits :: proc(status: HTTP_Status) -> [3]u8 {
@@ -1530,8 +1531,9 @@ h2_append_lower :: proc(scratch: []u8, used: ^int, name: string) -> string {
 	return string(scratch[start:used^])
 }
 
-// Appends the lowercased, non-connection-specific headers as HPACK fields.
-// False means the field table or name scratch is full.
+// Appends the lowercased headers as HPACK fields, without the fields this
+// protocol skips. Values lose the SP and HTAB at either end. False means the
+// field table or name scratch is full, or a name or value is not a field.
 h2_append_response_fields :: proc(
 	fields: []hpack.Field,
 	count: ^int,
@@ -1546,13 +1548,20 @@ h2_append_response_fields :: proc(
 			return false
 		}
 
+		start := used^
 		lower := h2_append_lower(names, used, header.name)
 
 		if h2_skip_response_header(lower) || trailers && trailer_field_forbidden(lower) {
+			used^ = start
 			continue
 		}
 
-		fields[count^] = {lower, header.value, never_index_set_cookie && lower == "set-cookie"}
+		value := http.header_value_trim(header.value)
+		if !http.header_name_valid(lower) || !http.header_value_valid(value) {
+			return false
+		}
+
+		fields[count^] = {lower, value, never_index_set_cookie && lower == "set-cookie"}
 		count^ += 1
 	}
 
@@ -1566,6 +1575,7 @@ h2_upgrade_headers :: proc(stream: ^H2_Upgrade) -> bool {
 
 	fields: [H2_FIELD_CAP]hpack.Field
 	names: [H2_NAME_SCRATCH]u8
+	date_text: [http.DATE_LENGTH]u8
 	used := 0
 	count := 1
 	status := h2_status_digits(stream.response.status)
@@ -1584,14 +1594,28 @@ h2_upgrade_headers :: proc(stream: ^H2_Upgrade) -> bool {
 		fields[0] = {":status", string(status[:]), false}
 	}
 
+	if int(stream.response.status) >= 200 && count < len(fields) {
+		dated := false
+		for i in 0 ..< count {
+			if fields[i].name == "date" {
+				dated = true
+				break
+			}
+		}
+		if !dated {
+			fields[count] = {"date", http.date_format(date_text[:], time.now()), false}
+			count += 1
+		}
+	}
+
 	end := !stream.accepted && len(stream.response.body) == 0
 	e := h2.connection_send_headers(&stream.parent.http2.engine, stream.handle, fields[:count], end)
 
-	if e.kind == .Limit_Exceeded {
+	if h2_limited(e) {
 		return false
 	}
 
-	if e.kind != .None {
+	if e != nil {
 		_ = h2.connection_reset(&stream.parent.http2.engine, stream.handle, .Cancel)
 		stream.app_done = true
 		stream.failed = true
@@ -1649,7 +1673,7 @@ h2_upgrade_pump :: proc(parent: ^Connection_Task) -> bool {
 				)]
 				n, e := h2_upgrade_write(stream, part, {})
 
-				if e.kind == .None {
+				if e == nil {
 					stream.body_sent += n
 					progress = progress || n > 0
 				}
@@ -1679,24 +1703,24 @@ h2_upgrade_pump :: proc(parent: ^Connection_Task) -> bool {
 		if stream.app_done && !stream.fin_sent {
 			empty, allocation := owned.allocate(0, connection_storage_allocator(&stream.connection))
 
-			if allocation.kind != .None {
+			if allocation != nil {
 				continue
 			}
 
 			e := h2.connection_send_data(&parent.http2.engine, stream.handle, &empty, true)
 
-			if e.kind == .Limit_Exceeded {
+			if h2_limited(e) {
 				owned.destroy(&empty)
 				continue
 			}
 
-			if e.kind != .None {
+			if e != nil {
 				owned.destroy(&empty)
 			}
 
-			stream.fin_sent = e.kind == .None
+			stream.fin_sent = e == nil
 
-			if e.kind != .None {
+			if e != nil {
 				_ = h2.connection_reset(&parent.http2.engine, stream.handle, .Cancel)
 			}
 		}
@@ -2037,7 +2061,7 @@ h2_request_data :: proc(request: ^H2_Request, value: h2.Data_Event) {
 			case .Grown:
 				n, error := h2.connection_read(engine, request.handle, request.task.request.body[request.body_len:][:unread])
 				request.body_len += n
-				taken = error.kind == .None && n == unread
+				taken = error == nil && n == unread
 
 				if request.task.observed {
 					request.task.event.bytes_received += u64(n)
@@ -2070,6 +2094,7 @@ h2_request_data :: proc(request: ^H2_Request, value: h2.Data_Event) {
 h2_request_headers :: proc(request: ^H2_Request, trailers: bool) -> h2.Error {
 	fields: [H2_FIELD_CAP]hpack.Field
 	names: [H2_NAME_SCRATCH]u8
+	date_text: [http.DATE_LENGTH]u8
 	used, count := 0, 0
 	status: [3]u8
 	length: [32]u8
@@ -2090,7 +2115,7 @@ h2_request_headers :: proc(request: ^H2_Request, trailers: bool) -> h2.Error {
 		if trailers {
 			// Unrepresentable trailers are dropped; the caller then ends with DATA.
 			request.response.trailers = nil
-			return {kind = .Limit_Exceeded}
+			return h2.HTTP2_Error.Limit_Exceeded
 		}
 
 		// Too many or too long header names for one field section. The peer gets
@@ -2115,6 +2140,20 @@ h2_request_headers :: proc(request: ^H2_Request, trailers: bool) -> h2.Error {
 		}
 		if size >= 0 {
 			fields[count] = {"content-length", strconv.write_int(length[:], size, 10), false}
+			count += 1
+		}
+	}
+
+	if !trailers && count < len(fields) && int(request.response.status) >= 200 {
+		dated := false
+		for i in 0 ..< count {
+			if fields[i].name == "date" {
+				dated = true
+				break
+			}
+		}
+		if !dated {
+			fields[count] = {"date", http.date_format(date_text[:], time.now()), false}
 			count += 1
 		}
 	}
@@ -2176,11 +2215,11 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 	if !request.headers_sent {
 		error := h2_request_headers(request, false)
 
-		if error.kind == .Limit_Exceeded {
+		if h2_limited(error) {
 			return false
 		}
 
-		if error.kind != .None {
+		if error != nil {
 			request.failed = true
 			return false
 		}
@@ -2216,7 +2255,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 		}
 
 		if stream.pending {
-			body, ok := exchange.body(&stream.exchange)
+			body, ok := async.exchange_body(&stream.exchange)
 
 			if !ok {
 				request.failed = true
@@ -2236,17 +2275,17 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 		amount := min(len(source), H2_SEND_CHUNK_BYTES)
 		chunk, e := owned.copy_bounded(source[:amount], H2_SEND_CHUNK_BYTES, request.parent.http2.allocator)
 
-		if e.kind != .None {
+		if e != nil {
 			request.failed = true
 			return false
 		}
 
 		error := h2.connection_send_data(engine, request.handle, &chunk, false)
 
-		if error.kind != .None {
+		if error != nil {
 			owned.destroy(&chunk)
 
-			if error.kind != .Limit_Exceeded {
+			if !h2_limited(error) {
 				request.failed = true
 			}
 
@@ -2260,7 +2299,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 				request.producer_offset = 0
 				task.streaming.pending = false
 
-				if !exchange.release_body(&task.streaming.exchange) {
+				if !async.exchange_release_body(&task.streaming.exchange) {
 					request.failed = true
 				}
 			}
@@ -2278,18 +2317,18 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 	if len(request.response.trailers) > 0 {
 		error := h2_request_headers(request, true)
 
-		if error.kind == .Limit_Exceeded {
+		if h2_limited(error) {
 			return false
 		}
 
-		if error.kind != .None {
+		if error != nil {
 			request.failed = true
 			return false
 		}
 	} else {
 		empty, allocation := owned.copy_bounded(nil, 0, request.parent.http2.allocator)
 
-		if allocation.kind != .None {
+		if allocation != nil {
 			request.failed = true
 			return false
 		}
@@ -2297,10 +2336,10 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 		// A zero-byte DATA FIN has no payload backing and consumes no body credit.
 		error := h2.connection_send_data(engine, request.handle, &empty, true)
 
-		if error.kind != .None {
+		if error != nil {
 			owned.destroy(&empty)
 
-			if error.kind != .Limit_Exceeded {
+			if !h2_limited(error) {
 				request.failed = true
 			}
 

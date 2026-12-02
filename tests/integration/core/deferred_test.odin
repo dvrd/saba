@@ -7,20 +7,19 @@ import "core:testing"
 import "core:time"
 import http3 "shared:async/http/v3"
 import async "shared:async"
-import signal "shared:async/signal"
 
 Deferred_Source :: struct {
 	calls, drops: ^int,
 	expire:       ^time.Tick,
 	bytes:        [3]u8,
-	retained:     ^signal.Signal,
+	retained:     ^async.Signal,
 }
 deferred_poll :: proc(p: rawptr, io: ^Deferred_IO) -> (Response, Deferred_Step) {
 	source := cast(^Deferred_Source)p
 	source.calls^ += 1
 
 	if source.retained != nil {
-		retained, ok := signal.retain(io.wake)
+		retained, ok := async.signal_retain(io.wake)
 		assert(ok)
 		source.retained^ = retained
 	}
@@ -46,7 +45,7 @@ deferred_head_waits_for_ready_and_copies_survive_source_disposal :: proc(t: ^tes
 		timeouts = resolve_timeouts({}),
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	task := Connection_Task {
 		runtime = &runtime,
@@ -58,7 +57,7 @@ deferred_head_waits_for_ready_and_copies_survive_source_disposal :: proc(t: ^tes
 	assert(begin_request_context(&task))
 	defer finish_request_context(&task)
 	calls, drops: int
-	retained: signal.Signal
+	retained: async.Signal
 	source := new(Deferred_Source, rt.heap_allocator())
 	source^ = {
 		calls    = &calls,
@@ -83,8 +82,8 @@ deferred_head_waits_for_ready_and_copies_survive_source_disposal :: proc(t: ^tes
 	testing.expect(t, raw_data(task.connection.read_buffer) == raw_data(pipeline))
 	testing.expect_value(t, calls, 1)
 	testing.expect_value(t, drops, 1)
-	testing.expect(t, !signal.wake(retained))
-	signal.release(&retained)
+	testing.expect(t, !async.signal_wake(retained))
+	async.signal_release(&retained)
 	drop_deferred(&task)
 	testing.expect_value(t, drops, 1)
 }
@@ -95,7 +94,7 @@ late_deferred_result_does_not_commit_its_status_and_drops_once :: proc(t: ^testi
 		timeouts = resolve_timeouts({}),
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	task := Connection_Task {
 		runtime = &runtime,
@@ -238,7 +237,7 @@ deferred_setup_failure_after_transfer_keeps_drop_owned_by_connection :: proc(t: 
 		timeouts = resolve_timeouts({}),
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	task := Connection_Task {
 		runtime = &runtime,

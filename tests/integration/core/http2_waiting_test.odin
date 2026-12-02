@@ -1,11 +1,11 @@
 package saba_core
 
+import async "shared:async"
 import rt "base:runtime"
 import "core:sync"
 import "core:testing"
 import "core:time"
 import owned "shared:async/owned"
-import signal "shared:async/signal"
 
 // What an HTTP/2 connection waits for wakes its task by itself. The task used
 // to be polled every millisecond while a stream was open, and that polling
@@ -16,14 +16,14 @@ import signal "shared:async/signal"
 Waiting_Gate :: struct {
 	open:  bool,
 	guard: sync.Mutex,
-	wake:  signal.Signal,
+	wake:  async.Signal,
 }
 
 waiting_gate_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred_Step) {
 	gate := cast(^Waiting_Gate)data
 	sync.lock(&gate.guard)
-	if gate.wake == (signal.Signal{}) {
-		gate.wake, _ = signal.retain(io.wake)
+	if gate.wake == (async.Signal{}) {
+		gate.wake, _ = async.signal_retain(io.wake)
 	}
 	sync.unlock(&gate.guard)
 	if sync.atomic_load(&gate.open) {
@@ -37,7 +37,7 @@ waiting_gate_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred
 waiting_gate_reached :: proc(gate: ^Waiting_Gate) -> bool {
 	sync.lock(&gate.guard)
 	defer sync.unlock(&gate.guard)
-	return gate.wake != (signal.Signal{})
+	return gate.wake != (async.Signal{})
 }
 
 // Opens the gate and wakes the connection that waits behind it.
@@ -46,12 +46,12 @@ waiting_gate_open :: proc(gate: ^Waiting_Gate) {
 	sync.lock(&gate.guard)
 	wake := gate.wake
 	sync.unlock(&gate.guard)
-	_ = signal.wake(wake)
+	_ = async.signal_wake(wake)
 }
 
 waiting_gate_close :: proc(gate: ^Waiting_Gate) {
 	sync.lock(&gate.guard)
-	signal.release(&gate.wake)
+	async.signal_release(&gate.wake)
 	sync.unlock(&gate.guard)
 }
 
@@ -80,7 +80,7 @@ waiting_yielder_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 		return .Yield
 	}
 	chunk, error := owned.copy_bounded(transmute([]u8)string("yielded"), 7, io.backing_allocator)
-	if error.kind != .None {
+	if error != nil {
 		return .Failed
 	}
 	if stream_submit(io, &chunk) != .Accepted {

@@ -142,7 +142,7 @@ lazy_message_and_frame_allocation_failure_keep_existing_owners_until_drop :: pro
 		scope, created := budget.create_root({bytes = 1 << 20, streams = 1, jobs = 1})
 		assert(created == .None)
 		runtime: async.Runtime
-		assert(async.init(&runtime, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+		assert(async.init(&runtime, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 		conn: core.Connection
 		transport := core.Upgrade_IO {
 			runtime    = &runtime,
@@ -176,7 +176,7 @@ lazy_message_and_frame_allocation_failure_keep_existing_owners_until_drop :: pro
 		} else {
 			ws79_header(session, 0x82, 2)
 			testing.expect_value(t, accept_header(session, &io), .Progress)
-			testing.expect_value(t, session.event.message.kind, .Allocation_Failed)
+			testing.expect_value(t, session.event.message, .Out_Of_Memory)
 			testing.expect_value(t, session.event.code, u16(1011))
 		}
 
@@ -191,6 +191,6 @@ lazy_message_and_frame_allocation_failure_keep_existing_owners_until_drop :: pro
 		testing.expect_value(t, state.track.current_memory_allocated, i64(0))
 		mem.tracking_allocator_destroy(&state.track)
 		budget.release_scope(&scope)
-		assert(async.destroy(&runtime).kind == .None)
+		assert(async.destroy(&runtime) == nil)
 	}
 }

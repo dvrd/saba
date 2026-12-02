@@ -11,8 +11,7 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
+import tls "shared:async/tls"
 import core "shared:saba/core"
 import s3 "shared:saba/s3"
 
@@ -60,16 +59,12 @@ legacy_calls_delegate_to_aws :: proc(t: ^testing.T) {
 	if !testing.expectf(t, e1 == nil && e2 == nil, "TLS fixtures: %v %v", e1, e2) {
 		return
 	}
-	identity, created := credentials.create(certificate, key, {}, context.allocator)
-	if !testing.expect_value(t, created, credentials.Error.None) {
+	identity, created := tls.certificate_from_pem(certificate, key, context.allocator)
+	if !testing.expect(t, created == nil && identity != nil) {
 		return
 	}
-	owner, opened := store.create({}, context.allocator)
-	if !testing.expect_value(t, opened.kind, store.Error_Kind.None) {
-		return
-	}
-	defer store.destroy(&owner)
-	testing.expect_value(t, store.replace(owner, &identity).kind, store.Error_Kind.None)
+	defer tls.certificate_destroy(identity)
+	slot := [1]^tls.Certificate{identity}
 
 	fake: Fake_S3
 	fake.seen.allocator = context.allocator
@@ -83,7 +78,7 @@ legacy_calls_delegate_to_aws :: proc(t: ^testing.T) {
 		delete(fake.seen)
 	}
 	fake.tls = {
-		store = owner,
+		certificates = slot[:],
 	}
 	fake.config = {
 		port         = 0,

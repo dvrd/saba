@@ -1,7 +1,6 @@
 package saba_core
 
-import "shared:async/compress/brotli"
-import incremental "shared:async/compress/step"
+import compress "shared:async/compress"
 import "core:compress/deflate"
 import "core:bytes"
 import "core:fmt"
@@ -50,11 +49,11 @@ gzip_round_trip_and_short_writes_match_limits :: proc(t: ^testing.T) {
 	testing.expect(t, deflate.compress_gzip_bound(GZIP_MAX_INPUT) <= GZIP_MAX_OUTPUT)
 	plain := coding_repeat(4096, context.allocator)
 	defer delete(plain)
-	encoder, alloc_error := new(incremental.Deflate_Encoder)
+	encoder, alloc_error := new(compress.Deflate_Encoder)
 	testing.expect(t, alloc_error == nil && encoder != nil)
 	defer free(encoder)
-	testing.expect_value(t, incremental.deflate_encoder_init(encoder, .Gzip, GZIP_DYNAMIC_LEVEL, GZIP_MAX_OUTPUT), nil)
-	defer incremental.deflate_encoder_destroy(encoder)
+	testing.expect_value(t, compress.deflate_encoder_init(encoder, .Gzip, GZIP_DYNAMIC_LEVEL, GZIP_MAX_OUTPUT), nil)
+	defer compress.deflate_encoder_destroy(encoder)
 	encoded, encode_error := make([]u8, deflate.compress_gzip_bound(len(plain)))
 	testing.expect(t, encode_error == nil)
 	defer delete(encoded)
@@ -62,20 +61,20 @@ gzip_round_trip_and_short_writes_match_limits :: proc(t: ^testing.T) {
 
 	for offset < len(plain) {
 		step := min(5, len(plain) - offset)
-		count := incremental.deflate_encoder_write(encoder, plain[offset:offset + step])
+		count := compress.deflate_encoder_write(encoder, plain[offset:offset + step])
 		testing.expect(t, count > 0 && count <= step)
 		offset += count
-		written += incremental.deflate_encoder_pull(encoder, encoded[written:])
+		written += compress.deflate_encoder_pull(encoder, encoded[written:])
 	}
 
-	for !incremental.deflate_encoder_finish(encoder) {
-		count := incremental.deflate_encoder_pull(encoder, encoded[written:])
+	for !compress.deflate_encoder_finish(encoder) {
+		count := compress.deflate_encoder_pull(encoder, encoded[written:])
 		testing.expect(t, count > 0)
 		written += count
 	}
 
-	for incremental.deflate_encoder_pending(encoder) > 0 {
-		written += incremental.deflate_encoder_pull(encoder, encoded[written:])
+	for compress.deflate_encoder_pending(encoder) > 0 {
+		written += compress.deflate_encoder_pull(encoder, encoded[written:])
 	}
 
 	testing.expect(t, encoder.finished && !encoder.overflow && written > 0 && written < len(plain))
@@ -264,7 +263,7 @@ coding_probe_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 	}
 	copy(storage[:count], probe.payload[probe.offset:][:count])
 	chunk, take_error := owned.take_custom(&storage, count, coding_probe_release, probe)
-	if take_error.kind != .None {
+	if take_error != nil {
 		return .Failed
 	}
 	probe.pending = chunk
@@ -335,7 +334,7 @@ content_coding_head_has_no_body_and_stream_keeps_backpressure :: proc(t: ^testin
 		timeouts = resolve_timeouts({}),
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	arena: mem.Dynamic_Arena
 	mem.dynamic_arena_init(&arena)
@@ -473,7 +472,7 @@ content_coding_head_has_no_body_and_stream_keeps_backpressure :: proc(t: ^testin
 coding_decode_brotli :: proc(t: ^testing.T, encoded, expected: []u8) {
 	output: [dynamic]u8
 	defer delete(output)
-	error := brotli.decompress(&output, encoded, expected_output_size = len(expected))
+	error := compress.brotli_decompress(&output, encoded, expected_output_size = len(expected))
 	testing.expect_value(t, error, nil)
 	testing.expect(t, string(output[:]) == string(expected))
 }
@@ -623,7 +622,7 @@ content_coding_streams_brotli_with_bounded_memory :: proc(t: ^testing.T) {
 		timeouts = resolve_timeouts({}),
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	arena: mem.Dynamic_Arena
 	mem.dynamic_arena_init(&arena)
@@ -875,7 +874,7 @@ coded_stream_past_its_output_ceiling_fails_instead_of_growing :: proc(t: ^testin
 		timeouts = resolve_timeouts({}),
 	}
 
-	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 	arena: mem.Dynamic_Arena
 	mem.dynamic_arena_init(&arena)
@@ -916,11 +915,11 @@ coded_stream_past_its_output_ceiling_fails_instead_of_growing :: proc(t: ^testin
 		// input passes; the stream must then fail rather than keep emitting.
 		if state.coding == .Gzip {
 			testing.expect_value(t, state.encoder.gzip.max_output, i64(GZIP_MAX_OUTPUT))
-			reset := incremental.deflate_encoder_reset(&state.encoder.gzip, .Gzip, GZIP_DYNAMIC_LEVEL, CEILING)
+			reset := compress.deflate_encoder_reset(&state.encoder.gzip, .Gzip, GZIP_DYNAMIC_LEVEL, CEILING)
 			testing.expect_value(t, reset, nil)
 		} else {
 			testing.expect_value(t, state.encoder.brotli.max_output, GZIP_MAX_OUTPUT)
-			brotli.stream_reset(&state.encoder.brotli, CEILING)
+			compress.brotli_stream_reset(&state.encoder.brotli, CEILING)
 		}
 
 		_, body, ok := coding_drive(&task)

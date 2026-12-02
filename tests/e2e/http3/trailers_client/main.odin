@@ -18,9 +18,10 @@ main :: proc() {
 	context.logger = log.nil_logger()
 	assert(len(os.args) == 3)
 	port_text, cert_path := os.args[1], os.args[2]
-	roots: tls.Root_Pool
-	assert(tls.root_pool_load_file(&roots, cert_path) == nil)
-	defer tls.root_pool_destroy(&roots)
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_load_file(&roots, cert_path)
+	assert(added && failure == nil)
+	defer tls.cert_pool_destroy(&roots)
 	port, valid := strconv.parse_int(port_text)
 	assert(valid)
 	c: Client
@@ -34,7 +35,7 @@ main :: proc() {
 
 	for body in ([]string{"payload", ""}) {
 		response := post(&c, url, transmute([]u8)body, trailer_headers[:])
-		assert(response.error.kind == .None && response.status == 200 && string(response.response[:]) == "echo")
+		assert(response.error == nil && response.status == 200 && string(response.response[:]) == "echo")
 		value, found := post_trailer(response, "X-Response-Checksum")
 		assert(found && value == "ack")
 		assert(!response.merged)

@@ -88,7 +88,7 @@ observability_bounds_labels_and_preserves_failure_outcomes :: proc(t: ^testing.T
 
 	observe_start(&task)
 	task.request.method = "USER-SUPPLIED-SECRET"
-	observe_io_error(&task, {kind = .Timeout})
+	observe_io_error(&task, .Deadline_Exceeded)
 	task.event.status = .Request_Timeout
 	observe_finish(&task)
 	testing.expect_value(t, runtime.metrics.timeouts, u64(1))

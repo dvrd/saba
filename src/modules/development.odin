@@ -1,12 +1,12 @@
 package saba_modules
 
+import async "shared:async"
 import core "../core"
 import offload "../offload"
 import rt "base:runtime"
 import "core:mem"
 import "core:slice"
 import "core:strings"
-import pool "shared:async/offload"
 
 @(private)
 Development_Module_Job :: struct {
@@ -21,7 +21,7 @@ Development_Module_Job :: struct {
 serve_development_modules :: proc(
 	request: ^Request,
 	mounts: []Module_Cache,
-	lane: ^pool.Pool,
+	lane: ^async.Offload_Pool,
 ) -> (
 	Response,
 	bool,
@@ -57,7 +57,7 @@ serve_development_modules :: proc(
 			return {status = .Service_Unavailable}, true
 		}
 
-		work := pool.Work{job, run_development_module, drop_development_module}
+		work := async.Offload_Work{job, run_development_module, drop_development_module}
 		response, ok := offload.response(lane, &work, build_development_module)
 		if !ok {
 			drop_development_module(job)
@@ -69,9 +69,9 @@ serve_development_modules :: proc(
 }
 
 @(private)
-run_development_module :: proc(data: rawptr, ctx: pool.Work_Context) -> bool {
+run_development_module :: proc(data: rawptr, ctx: async.Offload_Work_Context) -> bool {
 	job := cast(^Development_Module_Job)data
-	if pool.cancelled(ctx) {
+	if async.offload_cancelled(ctx) {
 		return false
 	}
 	// Development representations depend only on the module path. The HTTP

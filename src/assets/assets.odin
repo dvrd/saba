@@ -709,7 +709,7 @@ file_storage_allocator :: proc(
 		return configured, {}, valid && budget.covers(scope, request.resources)
 	}
 	binding, error := budget.create(request.resources, {backing = configured})
-	if error.kind != .None {
+	if error != nil {
 		return {}, {}, false
 	}
 	return budget.allocator(binding), binding, true

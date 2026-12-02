@@ -6,16 +6,15 @@ import "core:testing"
 import "core:time"
 import budget "shared:async/budget"
 
-// What a connection may hold once it has served one stream at a time and
-// gone quiet: TLS (about 74 KiB), the session with its input buffer, and what
-// the engine keeps before it serves anything. The server's whole budget
-// divided by this is how many idle HTTP/2 connections it can hold, so growth
-// here is growth of every deployment's memory. Measured: 201134 bytes.
-H2I_IDLE_BYTES :: 208 * mem.Kilobyte
-// What each further stream it has had open at once adds for good: the
-// engine's record of a stream, which it keeps for the next one. Measured:
-// 4078 bytes.
-H2I_STREAM_BYTES :: 5 * mem.Kilobyte
+// What an HTTP/2 connection may hold once it has served one stream and gone
+// quiet, TLS included. The server's whole budget divided by this is how many
+// idle HTTP/2 connections it can hold, so growth here is growth of every
+// deployment's memory. Measured: 131630 bytes.
+H2I_IDLE_BYTES :: 140 * mem.Kilobyte
+// What each further stream it has had open at once adds and keeps. A record's
+// send ring stays short once the stream is idle. Eight streams added 5844
+// bytes.
+H2I_STREAM_BYTES :: 2 * mem.Kilobyte
 
 @(test)
 h2_idle_connection_holds_a_bounded_budget :: proc(t: ^testing.T) {
@@ -66,7 +65,7 @@ h2_idle_connection_holds_a_bounded_budget :: proc(t: ^testing.T) {
 		time.sleep(200 * time.Millisecond)
 		many, _ := budget.snapshot(parent.resource_connection)
 		grown := int(many.used.bytes) - int(one.used.bytes)
-		// A record for each of them, and one that a stream just ended still held.
+		// A short record for each stream that was open at once.
 		testing.expectf(
 			t,
 			grown <= STREAMS * H2I_STREAM_BYTES,

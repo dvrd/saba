@@ -16,25 +16,25 @@ import http "shared:async/http"
 Client :: struct {
 	runtime: ^async.Runtime,
 	pool:    ^async.H3_Pool,
-	roots:   ^async.Root_Pool,
+	roots:   ^async.Cert_Pool,
 	port:    int,
 }
 
-client_open :: proc(c: ^Client, port: int, roots: ^async.Root_Pool) {
+client_open :: proc(c: ^Client, port: int, roots: ^async.Cert_Pool) {
 	c.runtime = new(async.Runtime, runtime.heap_allocator())
-	assert(async.init(c.runtime, {workers = 1, task_capacity = 8, io_capacity = 16}).kind == .None)
-	assert(async.start(c.runtime).kind == .None)
+	assert(async.init(c.runtime, {workers = 1, task_capacity = 8, io_capacity = 16}) == nil)
+	assert(async.start(c.runtime) == nil)
 	c.pool = new(async.H3_Pool, runtime.heap_allocator())
-	assert(async.h3_pool_init(c.pool, {allocator = runtime.heap_allocator()}).kind == .None)
+	assert(async.h3_pool_init(c.pool, {allocator = runtime.heap_allocator()}) == nil)
 	c.port, c.roots = port, roots
 }
 
 client_close :: proc(c: ^Client) {
-	assert(async.wait_idle(c.runtime).kind == .None)
-	assert(async.h3_pool_destroy(c.pool).kind == .None)
+	assert(async.wait_idle(c.runtime) == nil)
+	assert(async.h3_pool_destroy(c.pool) == nil)
 	async.shutdown(c.runtime)
-	assert(async.join(c.runtime).kind == .None)
-	assert(async.destroy(c.runtime).kind == .None)
+	assert(async.join(c.runtime) == nil)
+	assert(async.destroy(c.runtime) == nil)
 	free(c.pool, runtime.heap_allocator())
 	free(c.runtime, runtime.heap_allocator())
 }
@@ -61,7 +61,7 @@ Post :: struct {
 post_resume :: proc(data: rawptr) -> async.Resume_Result {
 	p := cast(^Post)data
 	if !p.begun {
-		request := async.Http_Request {
+		request := async.HTTP_Request {
 			method = .POST,
 			url    = p.url,
 		}
@@ -69,9 +69,9 @@ post_resume :: proc(data: rawptr) -> async.Resume_Result {
 			host     = "127.0.0.1",
 			port     = p.client.port,
 			deadline = async.deadline_after(p.client.runtime, 5 * time.Second),
-			tls      = async.Dial_TLS{server_name = "localhost", roots = p.client.roots},
+			tls      = async.Dial_TLS{server_name = "localhost", root_cas = p.client.roots},
 		}
-		if error := async.h3_exchange_begin(p.client.pool, &p.x, &p.task, &request, i64(len(p.body)), dial); error.kind != .None {
+		if error := async.h3_exchange_begin(p.client.pool, &p.x, &p.task, &request, i64(len(p.body)), dial); error != nil {
 			p.error = error
 			return .Done
 		}
@@ -80,16 +80,16 @@ post_resume :: proc(data: rawptr) -> async.Resume_Result {
 	for !p.sent && p.written < len(p.body) {
 		n, error := async.h3_exchange_write(&p.x, p.body[p.written:])
 		p.written += n
-		if error.kind == .Pending || n == 0 && error.kind == .None {
+		if error == .Pending || n == 0 && error == nil {
 			return async.h3_exchange_resume(&p.x)
 		}
-		if error.kind != .None {
+		if error != nil {
 			return post_end(p, error)
 		}
 	}
 	if !p.sent {
-		if error := async.h3_exchange_finish(&p.x, p.trailers); error.kind != .None {
-			if error.kind == .Pending {
+		if error := async.h3_exchange_finish(&p.x, p.trailers); error != nil {
+			if error == .Pending {
 				return async.h3_exchange_resume(&p.x)
 			}
 			return post_end(p, error)
@@ -104,7 +104,7 @@ post_resume :: proc(data: rawptr) -> async.Resume_Result {
 		if ended, taken := post_take(p); ended {
 			return taken
 		}
-		return post_end(p, {kind = .Closed})
+		return post_end(p, .Handle_Closed)
 	}
 
 	return result
@@ -114,7 +114,7 @@ post_resume :: proc(data: rawptr) -> async.Resume_Result {
 post_take :: proc(p: ^Post) -> (bool, async.Resume_Result) {
 	if !p.headed {
 		head, error := async.h3_exchange_head(&p.x)
-		if error.kind == .None {
+		if error == nil {
 			p.headed = true
 			p.status = head.status
 			for header in head.headers {
@@ -122,7 +122,7 @@ post_take :: proc(p: ^Post) -> (bool, async.Resume_Result) {
 					p.merged = true
 				}
 			}
-		} else if error.kind != .Pending {
+		} else if error != .Pending {
 			return true, post_end(p, error)
 		}
 	}
@@ -134,13 +134,13 @@ post_take :: proc(p: ^Post) -> (bool, async.Resume_Result) {
 				append(&p.response, ..buffer[:n])
 				continue
 			}
-			if error.kind == .Peer_Closed {
+			if error == .EOF {
 				for trailer in async.h3_exchange_trailers(&p.x) {
 					append(&p.response_trailers, http.Header{strings.clone(trailer.name), strings.clone(trailer.value)})
 				}
 				return true, post_end(p, {})
 			}
-			if error.kind != .Pending && error.kind != .None {
+			if error != .Pending && error != nil {
 				return true, post_end(p, error)
 			}
 			break
@@ -167,7 +167,7 @@ post :: proc(c: ^Client, url: string, body: []u8, trailers: []http.Header) -> ^P
 		resume  = post_resume,
 		on_done = proc(data: rawptr) {sync.post(&(cast(^Post)data).done)},
 	}
-	assert(async.spawn(c.runtime, &p.task).kind == .None)
+	assert(async.spawn(c.runtime, &p.task) == nil)
 	if !sync.sema_wait_with_timeout(&p.done, 10 * time.Second) {
 		panic("the exchange did not finish in time")
 	}

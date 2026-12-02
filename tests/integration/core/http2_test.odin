@@ -16,10 +16,10 @@ h2_limits_match_exchange_budgets :: proc(t: ^testing.T) {
 	testing.expect_value(t, one.hpack_table_bytes, 4096)
 	testing.expect_value(t, one.retained_body_bytes, H2_BODY_BUFFER)
 	testing.expect_value(t, one.body_chunks, H2_BODY_CHUNKS)
-	testing.expect(t, h2.limits_validate(one).kind == .None)
+	testing.expect(t, h2.limits_validate(one) == nil)
 	zero := h2_make_limits(0)
 	testing.expect_value(t, zero.streams, 0)
-	testing.expect(t, h2.limits_validate(zero).kind == .None)
+	testing.expect(t, h2.limits_validate(zero) == nil)
 }
 
 @(test)

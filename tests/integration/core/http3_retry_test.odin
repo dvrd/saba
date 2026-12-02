@@ -3,8 +3,6 @@ package saba_core
 import surf "shared:surf"
 import "core:crypto"
 import "shared:async/tls"
-import tlscredentials "shared:async/tls/credentials"
-import credential_store "shared:async/tls/credentials/store"
 import "core:fmt"
 import "core:net"
 import "shared:async/quic"
@@ -50,17 +48,14 @@ retry_saba_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -
 @(test)
 http3_retry_normal_serve_uses_explicit_store_before_dispatch :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 15 * time.Second)
-	credential, ce := tlscredentials.create(
+	store, created := tls.certificate_from_pem(
 		#load("../../tests/fixtures/tls/localhost.pem"),
 		#load("../../tests/fixtures/tls/rsa2048.pem"),
-		{},
 		context.allocator,
 	)
-	assert(ce == .None)
-	store, se := credential_store.create({}, context.allocator)
-	assert(se.kind == .None)
-	assert(credential_store.replace(store, &credential).kind == .None)
-	defer credential_store.destroy(&store)
+	assert(created == nil)
+	defer tls.certificate_destroy(store)
+	store_slot := [1]^tls.Certificate{store}
 	tokens: quic.Retry_Tokens
 	secret: [32]u8
 	crypto.rand_bytes(secret[:])
@@ -75,7 +70,7 @@ http3_retry_normal_serve_uses_explicit_store_before_dispatch :: proc(t: ^testing
 		handler_data = &probe,
 		control = &fixture.control,
 		workers = 2,
-		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, credentials = store, retry = &tokens, retry_every_connection = true},
+		http3 = {enabled = true, endpoint = {net.IP4_Loopback, 0}, certificates = store_slot[:], retry = &tokens, retry_every_connection = true},
 	}
 
 	worker := thread.create_and_start_with_poly_data(&fixture, proc(f: ^Retry_Saba_Server) {f.ok = serve(f.config)})
@@ -99,9 +94,10 @@ http3_retry_normal_serve_uses_explicit_store_before_dispatch :: proc(t: ^testing
 
 	url_buffer: [96]u8
 	url := fmt.bprintf(url_buffer[:], "https://127.0.0.1:%d/retry", endpoint.port)
-	roots: tls.Root_Pool
-	assert(tls.root_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem")) == nil)
-	defer tls.root_pool_destroy(&roots)
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem"))
+	assert(added && failure == nil)
+	defer tls.cert_pool_destroy(&roots)
 	native := http3.client_exchange_request(
 		endpoint, "127.0.0.1", {method = "GET", target = "/retry", authority = "127.0.0.1"},
 		roots.roots[:roots.count], time.time_add(time.now(), 5 * time.Second),

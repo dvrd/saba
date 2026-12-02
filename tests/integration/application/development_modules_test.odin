@@ -9,8 +9,6 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import async "shared:async"
-import pool "shared:async/offload"
-import signal "shared:async/signal"
 import http "shared:async/http"
 import surf "shared:surf"
 
@@ -26,19 +24,19 @@ development_module_route_defers_and_rejects_when_the_lane_is_full :: proc(t: ^te
 		config = {development = true},
 		modules = []modules.Module_Cache{{mount = {directory = ".", prefix = "/js/"}}},
 	}
-	assert(pool.init(&state.module_pool, {workers = 1, capacity = 1}) == .None)
+	assert(async.offload_init(&state.module_pool, {workers = 1, capacity = 1}) == .None)
 	defer {
-		pool.shutdown(&state.module_pool)
-		assert(pool.join(&state.module_pool) == .None)
-		assert(pool.destroy(&state.module_pool) == .None)
+		async.offload_shutdown(&state.module_pool)
+		assert(async.offload_join(&state.module_pool) == .None)
+		assert(async.offload_destroy(&state.module_pool) == .None)
 	}
 	// The held handle occupies the only slot even if its worker finishes first.
-	work := pool.Work {
-		run = proc(_: rawptr, _: pool.Work_Context) -> bool {return true},
+	work := async.Offload_Work {
+		run = proc(_: rawptr, _: async.Offload_Work_Context) -> bool {return true},
 	}
-	held, submitted := pool.submit(&state.module_pool, &work)
+	held, submitted := async.offload_submit(&state.module_pool, &work)
 	assert(submitted == .None)
-	defer pool.release(&held)
+	defer async.offload_release(&held)
 	request := core.Request {
 		method    = "GET",
 		path      = "/js/view.js",
@@ -51,11 +49,11 @@ development_module_route_defers_and_rejects_when_the_lane_is_full :: proc(t: ^te
 	}
 	runtime: async.Runtime
 	task: async.Task
-	wake, ok := signal.create(&runtime, &task)
+	wake, ok := async.signal_create(&runtime, &task)
 	assert(ok)
 	defer {
-		signal.detach(wake)
-		signal.release(&wake)
+		async.signal_detach(wake)
+		async.signal_release(&wake)
 	}
 	result, step := response.deferred.poll(
 		response.deferred.data,

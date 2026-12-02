@@ -32,10 +32,11 @@ h3_test_client_start :: proc(client: ^H3_Test_Client) {
 }
 
 h3_test_client_run :: proc(client: ^H3_Test_Client) {
-	roots: tls.Root_Pool
-	defer tls.root_pool_destroy(&roots)
+	roots: tls.Cert_Pool
+	defer tls.cert_pool_destroy(&roots)
 	if !client.untrusted {
-		assert(tls.root_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT)) == nil)
+		added, failure := tls.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
+		assert(added && failure == nil)
 	}
 	client.result = http3.client_exchange_request(
 		client.endpoint,

@@ -1,6 +1,5 @@
 package saba_core
 
-import exchange "shared:async/http/exchange"
 import rt "base:runtime"
 import "core:mem"
 import owned "shared:async/owned"
@@ -19,7 +18,7 @@ resource_test_init :: proc(fixture: ^Resource_Test, config: Resource_Config = {}
 	fixture.runtime.config.resources = config
 	fixture.runtime.timeouts = resolve_timeouts({})
 	assert(initialize_resources(&fixture.runtime))
-	assert(async.init(&fixture.runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}).kind == .None)
+	assert(async.init(&fixture.runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	fixture.task.runtime = &fixture.runtime
 	fixture.task.phase = .Dispatch
 	fixture.task.initial_header = fixture.initial_header[:]
@@ -46,7 +45,7 @@ resource_test_finish :: proc(fixture: ^Resource_Test) {
 	budget.binding_release(&fixture.task.resource_transport)
 	_ = budget.close(fixture.task.resource_connection)
 	budget.release_scope(&fixture.task.resource_connection)
-	assert(async.destroy(&fixture.runtime.executor).kind == .None)
+	assert(async.destroy(&fixture.runtime.executor) == nil)
 	budget.release_scope(&fixture.runtime.resources)
 }
 
@@ -81,9 +80,9 @@ charged_backing_and_late_context_survive_operation_retirement :: proc(t: ^testin
 	retained, ok := retain_request_context(fixture.task.request.cancellation)
 	assert(ok)
 	job_binding, created := budget.create(request_resources(retained))
-	assert(created.kind == .None)
+	assert(created == nil)
 	data, allocated := budget.allocate(job_binding, 1024)
-	assert(allocated.kind == .None)
+	assert(allocated == nil)
 	job, accepted := budget.reserve(request_resources(retained), {jobs = 1}, .Running)
 	assert(accepted == .None)
 	finish_request_context(&fixture.task)
@@ -94,8 +93,7 @@ charged_backing_and_late_context_survive_operation_retirement :: proc(t: ^testin
 	testing.expect(t, late.used.bytes > 1024 && late.used.jobs == 1 && late.used.running == 1)
 	testing.expect_value(t, request_context_status(retained), .Failed)
 	_, denied := budget.allocate(job_binding, 1)
-	testing.expect_value(t, denied.kind, .Budget_Rejected)
-	testing.expect_value(t, denied.budget, .Closed)
+	testing.expect(t, denied == .Closed)
 	assert(budget.set_job_phase(&job, .Held) == .None)
 	held, he := budget.snapshot(fixture.runtime.resources)
 	assert(he == .None)
@@ -108,7 +106,7 @@ charged_backing_and_late_context_survive_operation_retirement :: proc(t: ^testin
 	assert(ne == .None)
 	testing.expect_value(t, new_view.used.bytes, u64(0))
 	testing.expect_value(t, new_view.used.jobs, u64(0))
-	testing.expect_value(t, budget.deallocate(job_binding, raw_data(data)).kind, .None)
+	testing.expect(t, budget.deallocate(job_binding, raw_data(data)) == nil)
 	budget.binding_release(&job_binding)
 	budget.release(&job)
 	release_request_context(&retained)
@@ -270,7 +268,7 @@ review_ka_metadata :: proc(
 	if mode == .Free && state.armed {
 		state.armed = false
 		allocated, error := budget.allocate(state.binding, state.busy_size)
-		assert(error.kind == .None)
+		assert(error == nil)
 		state.busy = allocated
 	}
 	backing := rt.heap_allocator()
@@ -283,10 +281,10 @@ review_keepalive_prefetch_growth_pressure_uses_fixed_503 :: proc(t: ^testing.T) 
 	parent, error := budget.create_root({64 * mem.Kilobyte, 2, 2}, {review_ka_metadata, &state})
 	assert(error == .None)
 	binding, created := budget.create(parent)
-	assert(created.kind == .None)
+	assert(created == nil)
 	state.binding = binding
 	one, computed := budget.allocation_cost(1, mem.DEFAULT_ALIGNMENT)
-	assert(computed.kind == .None)
+	assert(computed == nil)
 	state.busy_size = 64 * mem.Kilobyte - int(one) + 1
 	fixture: Resource_Test
 	resource_test_init(&fixture, {parent = parent})
@@ -313,7 +311,7 @@ review_keepalive_prefetch_growth_pressure_uses_fixed_503 :: proc(t: ^testing.T) 
 		queued,
 	)
 	resource_test_finish(&fixture)
-	assert(budget.deallocate(binding, raw_data(state.busy)).kind == .None)
+	assert(budget.deallocate(binding, raw_data(state.busy)) == nil)
 	budget.binding_release(&binding)
 	budget.release_scope(&parent)
 }

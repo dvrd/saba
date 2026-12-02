@@ -80,7 +80,7 @@ next :: proc(data: rawptr, io: ^server.Stream_IO) -> server.Stream_Step {
 
 	if producer.mode == .Stall {
 		err := server.stream_wait(io, async.deadline_after(io.runtime, STALL_WAIT))
-		return .Waiting if err.kind == .Pending else .Failed
+		return .Waiting if err == .Pending else .Failed
 	}
 
 	if producer.mode == .Error && producer.sequence == 1 {
@@ -97,10 +97,10 @@ next :: proc(data: rawptr, io: ^server.Stream_IO) -> server.Stream_Step {
 			producer.next_at = async.deadline_after(io.runtime, 10 * time.Millisecond)
 		}
 		error := server.stream_wait(io, producer.next_at)
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
-		if error.kind != .None {
+		if error != nil {
 			return .Failed
 		}
 		producer.next_at = {}
@@ -112,10 +112,10 @@ next :: proc(data: rawptr, io: ^server.Stream_IO) -> server.Stream_Step {
 			producer.next_at = async.deadline_after(io.runtime, 50 * time.Millisecond)
 		}
 		error := server.stream_wait(io, producer.next_at)
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
-		if error.kind != .None {
+		if error != nil {
 			return .Failed
 		}
 		producer.next_at = {}

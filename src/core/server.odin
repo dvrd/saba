@@ -11,7 +11,6 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import async "shared:async"
-import signal "shared:async/signal"
 
 CONNECTION_STEP_LIMIT :: 32
 RESPONSE_WRITE_CHUNK_BYTES :: 64 * mem.Kilobyte
@@ -115,7 +114,7 @@ Connection_Task :: struct {
 	output:                                            [3][]u8,
 	streaming:                                         ^Response_Stream_State,
 	deferred:                                          Deferred_Response,
-	deferred_signal:                                   signal.Signal,
+	deferred_signal:                                   async.Signal,
 	deferred_expires:                                  time.Tick,
 	deferred_deadline:                                 async.Deadline,
 	deferred_buffer:                                   []u8,
@@ -163,7 +162,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			// cancelled before this invocation close it in finish_connection.
 			task.native_pending = false
 			socket, err := async.adopt(&task.runtime.executor, &task.task, conn.socket)
-			if err.kind != .None {
+			if err != nil {
 				return .Done
 			}
 			task.socket = socket
@@ -186,11 +185,11 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				return .Done
 			}
 			n, err := transport_read(task, task.header, task.deadline)
-			if err.kind == .Pending {
+			if err == .Pending {
 				return .Waiting
 			}
 			// Idle timeout/EOF has no admitted request and emits no extra event.
-			if err.kind != .None || n == 0 {
+			if err != nil || n == 0 {
 				return .Done
 			}
 			if !keep_alive_begin_request(task, n) {
@@ -245,11 +244,11 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			}
 
 			n, err := transport_read(task, task.header[task.header_used:], task.deadline)
-			if err.kind == .Pending {
+			if err == .Pending {
 				return .Waiting
 			}
 
-			if err.kind == .Timeout {
+			if async.is_timeout(err) {
 				observe_io_error(task, err)
 				if !queue_response(task, {status = .Request_Timeout}) {
 					return .Done
@@ -257,7 +256,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				continue
 			}
 
-			if err.kind != .None {
+			if err != nil {
 				observe_io_error(task, err)
 				return .Done
 			}
@@ -316,11 +315,11 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			}
 
 			n, err := task_read(task, task.request.body[task.body_used:])
-			if err.kind == .Pending {
+			if err == .Pending {
 				return .Waiting
 			}
 
-			if err.kind == .Timeout {
+			if async.is_timeout(err) {
 				observe_io_error(task, err)
 				if !queue_response(task, {status = .Request_Timeout}) {
 					return .Done
@@ -328,7 +327,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				continue
 			}
 
-			if err.kind == .Peer_Closed {
+			if (err == .EOF || err == net.Connection_Error.Peer_Closed) {
 				observe_io_error(task, err)
 				if !queue_response(task, {status = .Bad_Request}) {
 					return .Done
@@ -336,7 +335,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				continue
 			}
 
-			if err.kind != .None {
+			if err != nil {
 				observe_io_error(task, err)
 				return .Done
 			}
@@ -364,16 +363,16 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 
 			if len(conn.read_buffer) == 0 {
 				n, error := transport_read(task, task.chunked.input[:], task.deadline)
-				if error.kind == .Pending {
+				if error == .Pending {
 					return .Waiting
 				}
 
-				if error.kind != .None {
+				if error != nil {
 					observe_io_error(task, error)
 
-					if error.kind == .Timeout || error.kind == .Peer_Closed {
+					if async.is_timeout(error) || (error == .EOF || error == net.Connection_Error.Peer_Closed) {
 						status: HTTP_Status = .Bad_Request
-						if error.kind == .Timeout {
+						if async.is_timeout(error) {
 							status = .Request_Timeout
 						}
 						if !queue_response(task, {status = status, close_connection = true}) {
@@ -407,7 +406,7 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				task.event.bytes_received += u64(consumed)
 			}
 
-			if error.kind != .None {
+			if error != nil {
 				observe_failure(task, .Protocol_Error)
 				if !queue_response(task, {status = chunk_error_status(error), close_connection = true}) {
 					return .Done
@@ -511,14 +510,14 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 
 			chunk := data[task.output_offset:min(task.output_offset + RESPONSE_WRITE_CHUNK_BYTES, len(data))]
 			n, err := transport_write(task, chunk, task.deadline)
-			if err.kind == .Pending {
+			if err == .Pending {
 				return .Waiting
 			}
 			if task.observed && n > 0 {
 				task.event.bytes_sent += u64(n)
 			}
 
-			if err.kind != .None {
+			if err != nil {
 				observe_io_error(task, err)
 				return .Done
 			}
@@ -532,11 +531,11 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				return .Done
 			}
 			n, err := transport_read(task, task.header, task.deadline)
-			if err.kind == .Pending {
+			if err == .Pending {
 				return .Waiting
 			}
 			// The client closed, or the wait is over.
-			if err.kind != .None || n == 0 {
+			if err != nil || n == 0 {
 				return .Done
 			}
 			task.transfer_bytes += i64(n)
@@ -577,15 +576,15 @@ continue_write :: proc(task: ^Connection_Task) -> (waiting, failed: bool) {
 
 	for task.continue_sent < len(interim) {
 		if deadline_expired(task.connection.read_deadline) {
-			observe_io_error(task, {kind = .Timeout})
+			observe_io_error(task, .Deadline_Exceeded)
 			return false, true
 		}
 
 		n, error := transport_write(task, transmute([]u8)interim[task.continue_sent:], task.deadline)
-		if error.kind == .Pending {
+		if error == .Pending {
 			return true, false
 		}
-		if error.kind != .None || n == 0 {
+		if error != nil || n == 0 {
 			observe_io_error(task, error)
 			return false, true
 		}
@@ -680,7 +679,8 @@ prepare_request :: proc(task: ^Connection_Task) -> bool {
 			return false
 		}
 
-		if http1.chunk_decoder_init(&state.decoder, u64(body_capacity)).kind != .None {
+		// Trailers use the same byte and field bounds as the request head.
+		if http1.chunk_decoder_init(&state.decoder, u64(body_capacity), REQUEST_HEADER_LIMIT, REQUEST_HEADER_COUNT_LIMIT) != nil {
 			return false
 		}
 		task.chunked = state
@@ -692,7 +692,7 @@ prepare_request :: proc(task: ^Connection_Task) -> bool {
 
 task_read :: proc(task: ^Connection_Task, destination: []u8) -> (int, async.Error) {
 	if deadline_expired(task.connection.read_deadline) {
-		return 0, {kind = .Timeout}
+		return 0, .Deadline_Exceeded
 	}
 	buffered := task.connection.read_buffer
 
@@ -810,7 +810,7 @@ request_body_reserve :: proc(task: ^Connection_Task, need, used, target: int) ->
 		cost := budget.Cost {
 			bytes = u64(capacity),
 		}
-		admission: budget.Error
+		admission: budget.Scope_Error
 		if held == 0 {
 			store.lease, admission = budget.reserve(task.resource_operation, cost)
 		} else {
@@ -1525,15 +1525,15 @@ server_capacity_grow_locked :: proc(runtime: ^Server_Runtime, active: int) -> Ca
 		workers = default_workers()
 	}
 	err := async.reserve(&runtime.executor, {target + workers + 1, target + 1})
-	if err.kind == .Stopping {
+	if err == .Stopping {
 		return {}
 	}
 
-	if err.kind != .None {
+	if err != nil {
 		state.growth_failures += 1
 		runtime.capacity_retry_pending = true
 		runtime.capacity_retry_at = time.tick_add(now, CAPACITY_GROWTH_RETRY_INTERVAL)
-		return server_capacity_warn_locked(runtime, "storage expansion failed", active, err)
+		return server_capacity_warn_locked(runtime, "storage expansion failed", active, async.error_from_runtime(err))
 	}
 
 	previous := state.current
@@ -1665,7 +1665,7 @@ initialize_resources :: proc(runtime: ^Server_Runtime) -> bool {
 	if value, ok := config.global_limits.?; ok {
 		limits = value
 	}
-	error: budget.Error
+	error: budget.Scope_Error
 
 	if scope_managed(config.parent) {
 		runtime.resources, error = budget.create_child(config.parent, limits)
@@ -1713,7 +1713,7 @@ start_operation_resources :: proc(task: ^Connection_Task) -> bool {
 	}
 	binding, binding_error := budget.create(owner)
 
-	if binding_error.kind != .None {
+	if binding_error != nil {
 		budget.release_scope(&owner)
 		return false
 	}
@@ -1904,7 +1904,7 @@ connection_storage_allocator :: proc(task: ^Connection_Task) -> mem.Allocator {
 
 	if allocator.procedure == nil {
 		binding, error := budget.create(task.resource_connection)
-		if error.kind != .None {
+		if error != nil {
 			return {}
 		}
 		task.resource_transport = binding
@@ -2006,16 +2006,15 @@ observe_start :: proc(task: ^Connection_Task) {
 observe_io_error :: proc(task: ^Connection_Task, error: async.Error) {
 	status: Request_Status
 	outcome: Request_Outcome
-	#partial switch error.kind {
-	case .None, .Pending:
+	if error == nil || error == .Pending {
 		return
-	case .Timeout:
+	} else if async.is_timeout(error) {
 		status, outcome = .Deadline, .Timeout
-	case .Cancelled, .Stopping:
+	} else if error == .Host_Cancelled || error == .Stopping {
 		status, outcome = .Shutdown, .Cancelled
-	case .Peer_Closed:
+	} else if error == .EOF || error == net.Connection_Error.Peer_Closed {
 		status, outcome = .Peer_Closed, .Peer_Closed
-	case:
+	} else {
 		status, outcome = .Failed, .IO_Error
 	}
 
@@ -2341,7 +2340,7 @@ Deferred_IO :: struct {
 	backing_allocator: mem.Allocator,
 	allocator:         mem.Allocator,
 	cancellation:      Request_Context,
-	wake:              signal.Signal,
+	wake:              async.Signal,
 }
 
 deferred_present :: proc(value: Deferred_Response) -> bool {
@@ -2351,8 +2350,8 @@ deferred_present :: proc(value: Deferred_Response) -> bool {
 drop_deferred :: proc(task: ^Connection_Task) {
 	old := task.deferred
 	task.deferred = {}
-	signal.detach(task.deferred_signal)
-	signal.release(&task.deferred_signal)
+	async.signal_detach(task.deferred_signal)
+	async.signal_release(&task.deferred_signal)
 	if old.drop != nil {
 		context.allocator = request_default_allocator(task)
 		old.drop(old.data)
@@ -2399,7 +2398,7 @@ start_deferred :: proc(task: ^Connection_Task, response: Response, owner: ^async
 
 	remaining := time.tick_diff(time.tick_now(), task.deferred_expires)
 	task.deferred_deadline = async.deadline_after(&task.runtime.executor, remaining)
-	s, ok := signal.create(&task.runtime.executor, owner)
+	s, ok := async.signal_create(&task.runtime.executor, owner)
 
 	if !ok {
 		observe_failure(task, .Allocation_Error)
@@ -2564,11 +2563,11 @@ await_peer_or_result :: proc(task: ^Connection_Task) -> async.Resume_Result {
 	}
 
 	n, error := transport_read(task, task.deferred_buffer[task.deferred_used:], task.deferred_deadline)
-	if error.kind == .Pending {
+	if error == .Pending {
 		return .Waiting
 	}
 
-	if error.kind == .Timeout {
+	if async.is_timeout(error) {
 		cancel_request_context(task.request.cancellation, .Deadline)
 		return .Yield
 	}
@@ -2577,7 +2576,7 @@ await_peer_or_result :: proc(task: ^Connection_Task) -> async.Resume_Result {
 	// both cancel the pending work. A client that half-closes its sending side
 	// therefore loses a deferred response; tests/upstream relies on a closed peer
 	// releasing its slot at once.
-	if error.kind != .None || n == 0 {
+	if error != nil || n == 0 {
 		cancel_request_context(task.request.cancellation, .Peer_Closed)
 		observe_failure(task, .Cancelled)
 		return .Done
@@ -2715,7 +2714,7 @@ drain_connections :: proc(runtime: ^Server_Runtime) -> async.Resume_Result {
 	}
 
 	err := async.sleep_until(&runtime.executor, deadline)
-	if err.kind == .Pending {
+	if err == .Pending {
 		return .Waiting
 	}
 	// Deadline expiry or runtime failure cancels residual readers/writers/WS.

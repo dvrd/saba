@@ -4,7 +4,6 @@ import http "shared:async/http"
 import http1 "shared:async/http/v1"
 import "core:log"
 import "core:time"
-import exchange "shared:async/http/exchange"
 import rt "base:runtime"
 import "core:mem"
 import budget "shared:async/budget"
@@ -14,21 +13,12 @@ import async "shared:async"
 
 RESPONSE_HEADER_LIMIT :: 8192
 
-// A response trailer field a handler may not send, by its lowercase name: a
-// pseudo-header, a connection-specific field, or one RFC 9110 section 6.5.1
-// keeps out of trailers because a recipient must act on it before the body
-// (framing, routing, authentication, content and cache metadata, cookies).
-// HTTP/2 and HTTP/3 drop these and send the rest, so a handler sees the same
-// result on both.
+// A response trailer field a handler may not send. The shared lists cover the
+// fields RFC 9110 section 6.5.1 keeps out of trailers and the connection-specific
+// fields HTTP/2 and HTTP/3 never send, including a pseudo-header. Both protocols
+// drop these and send the rest, so a handler sees the same result on either.
 trailer_field_forbidden :: proc(lower: string) -> bool {
-	switch lower {
-	case "connection", "proxy-connection", "keep-alive", "upgrade", "te", "transfer-encoding",
-	     "content-length", "content-type", "content-encoding", "content-range", "trailer", "host",
-	     "authorization", "proxy-authorization", "www-authenticate", "proxy-authenticate",
-	     "cache-control", "max-forwards", "set-cookie":
-		return true
-	}
-	return len(lower) > 0 && lower[0] == ':'
+	return http.trailer_field_forbidden(lower) || http.response_header_forbidden_h2_h3(lower)
 }
 
 // Header values and body must survive until the server finishes sending.
@@ -111,21 +101,25 @@ response_headers :: proc(response: Response, buffer: []u8, keep_alive: bool = fa
 	}
 
 	// The server writes the framing fields itself. The encoder accepts a
-	// handler's own Content-Length only when it states the body's real length.
+	// handler's own Content-Length only when it states the body's real length,
+	// and writes Date on a final response that does not carry one.
 	fields := response.headers
+	date_text: [http.DATE_LENGTH]u8
+	date_value := http.date_format(date_text[:], time.now())
 
 	written, error := http1.response_head_encode_profile(
 		buffer,
 		{status = int(status), headers = fields, content_length = i64(len(response.body))},
 		profile,
 		max_bytes = RESPONSE_HEADER_LIMIT,
+		date = date_value,
 	)
 
-	if error.kind != .None {
+	if error != nil {
 		if name, reason := response_header_fault(fields, profile, i64(len(response.body))); name != "" {
 			log.errorf("Invalid HTTP response header %q: %s", name, reason)
 		} else {
-			log.error("Invalid HTTP response headers:", error.kind)
+			log.error("Invalid HTTP response headers:", error)
 		}
 		return
 	}
@@ -256,23 +250,23 @@ Stream_IO :: struct {
 	runtime:              ^async.Runtime,
 	cancellation:         Request_Context,
 	max_chunk_bytes:      int,
-	_exchange:            ^exchange.Exchange,
+	_exchange:            ^async.Exchange_Body,
 	_deadline:            async.Deadline,
 	_submitted, _waiting: bool,
 }
 
-Stream_Backing :: exchange.Backing
+Stream_Backing :: async.Exchange_Backing
 
 // The one entry point for handing a chunk to the response stream; a zero
 // Backing keeps the caller's chunk storage semantics.
-stream_submit :: proc(io: ^Stream_IO, chunk: ^owned.Chunk, backing: Stream_Backing = {}) -> exchange.Submit_Result {
+stream_submit :: proc(io: ^Stream_IO, chunk: ^owned.Chunk, backing: Stream_Backing = {}) -> async.Exchange_Submit_Result {
 	if io == nil || io._exchange == nil || chunk == nil || len(chunk.data) == 0 {
 		return .Invalid
 	}
 	if io._submitted || io._waiting {
 		return .Backpressure
 	}
-	result := exchange.submit_backing(io._exchange, chunk, backing)
+	result := async.exchange_submit_backing(io._exchange, chunk, backing)
 	if result == .Accepted {
 		io._submitted = true
 	}
@@ -281,18 +275,18 @@ stream_submit :: proc(io: ^Stream_IO, chunk: ^owned.Chunk, backing: Stream_Backi
 
 stream_wait :: proc(io: ^Stream_IO, deadline: async.Deadline) -> async.Error {
 	if io == nil || io.runtime == nil || io._submitted || io._waiting || deadline.epoch != io._deadline.epoch {
-		return {kind = .Invalid_Config}
+		return async.General_Error.Invalid_Config
 	}
 	bounded := deadline
 	bounded.at = min(bounded.at, io._deadline.at)
 	// One task serves every stream of an HTTP/2 or HTTP/3 connection, so a
 	// producer must not replace the earlier timer another one armed this turn.
 	error := async.sleep_until_earlier(io.runtime, bounded)
-	if error.kind == .Pending {
+	if error == .Pending {
 		io._waiting = true
 	}
 
-	return error
+	return async.error_from_runtime(error)
 }
 
 stream_present :: proc(producer: Response_Stream) -> bool {
@@ -310,7 +304,7 @@ stream_present :: proc(producer: Response_Stream) -> bool {
 Response_Stream_State :: struct {
 	allocator:                  mem.Allocator,
 	producer:                   Response_Stream,
-	exchange:                   exchange.Exchange,
+	exchange:                   async.Exchange_Body,
 	expires:                    time.Tick,
 	deadline:                   async.Deadline,
 	// Set when the stream inherited the response timeout: write progress moves
@@ -330,7 +324,7 @@ drop_response_stream :: proc(task: ^Connection_Task) {
 	if old == nil {
 		return
 	}
-	exchange.destroy(&old.exchange)
+	async.exchange_destroy(&old.exchange)
 	producer := old.producer
 	old.producer = {}
 	if producer.drop != nil {
@@ -431,7 +425,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 	if task.request.method == "HEAD" {
 		method = .HEAD
 	}
-	if initialized := exchange.init(
+	if initialized := async.exchange_init(
 		&state.exchange,
 		method,
 		{
@@ -441,8 +435,9 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 			scope = task.resource_operation,
 		},
 		allocator,
-	); initialized.kind != .None {
-		if initialized.kind == .Budget_Rejected || resource_pressure(task) {
+	); initialized != nil {
+		_, rejected := initialized.(budget.Scope_Error)
+		if rejected || resource_pressure(task) {
 			drop_response_stream(task)
 			return resource_reject(task)
 		}
@@ -461,7 +456,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 		content_length = producer.content_length,
 	}
 
-	if exchange.respond(&state.exchange, head).kind != .None {
+	if async.exchange_respond(&state.exchange, head) != nil {
 		if resource_pressure(task) {
 			drop_response_stream(task)
 			return resource_reject(task)
@@ -471,7 +466,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 		return false
 	}
 
-	stored, _ := exchange.head(&state.exchange)
+	stored, _ := async.exchange_head(&state.exchange)
 	buffer, ae := make([]u8, RESPONSE_HEADER_LIMIT, mem.dynamic_arena_allocator(&task.arena))
 
 	if ae != nil {
@@ -494,14 +489,16 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 	legacy := task.request.version == HTTP_VERSION_1_0 && producer.content_length < 0
 	n: int
 	e: http.Error
+	date_text: [http.DATE_LENGTH]u8
+	date_value := http.date_format(date_text[:], time.now())
 
 	if legacy {
-		n, e = http1.response_head_encode_profile(buffer, stored, .Close, method, max_bytes = RESPONSE_HEADER_LIMIT)
+		n, e = http1.response_head_encode_profile(buffer, stored, .Close, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
 	} else {
-		n, e = http1.response_stream_head_encode(buffer, stored, profile, method, max_bytes = RESPONSE_HEADER_LIMIT)
+		n, e = http1.response_stream_head_encode(buffer, stored, profile, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
 	}
 
-	if e.kind != .None {
+	if e != nil {
 		stream_head_fault(task, stored.headers, profile, stored.content_length)
 		return false
 	}
@@ -509,7 +506,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 	state.chunked = producer.content_length < 0 && !legacy
 
 	if !http.response_body_allowed(int(status), task.request.method) {
-		if exchange.finish(&state.exchange).kind != .None {
+		if async.exchange_finish(&state.exchange) != nil {
 			return false
 		}
 		state.terminal = true
@@ -632,7 +629,7 @@ produce_stream :: proc(task: ^Connection_Task) -> async.Resume_Result {
 			return .Done
 		}
 
-		payload, ok := exchange.body(&state.exchange)
+		payload, ok := async.exchange_body(&state.exchange)
 
 		if !ok {
 			observe_failure(task, .Protocol_Error)
@@ -656,7 +653,7 @@ produce_stream :: proc(task: ^Connection_Task) -> async.Resume_Result {
 
 		return .Yield
 	case .Done:
-		if io._submitted || io._waiting || exchange.finish(&state.exchange).kind != .None {
+		if io._submitted || io._waiting || async.exchange_finish(&state.exchange) != nil {
 			observe_failure(task, .Protocol_Error)
 			return .Done
 		}
@@ -687,7 +684,7 @@ stream_write_complete :: proc(task: ^Connection_Task) -> (produce, ok: bool) {
 	if state.pending {
 		state.pending = false
 
-		if !exchange.release_body(&state.exchange) {
+		if !async.exchange_release_body(&state.exchange) {
 			observe_failure(task, .Protocol_Error)
 			return false, false
 		}
@@ -697,7 +694,7 @@ stream_write_complete :: proc(task: ^Connection_Task) -> (produce, ok: bool) {
 		return true, true
 	}
 
-	if exchange.complete(&state.exchange).kind != .None {
+	if async.exchange_complete(&state.exchange) != nil {
 		observe_failure(task, .Protocol_Error)
 		return false, false
 	}
@@ -739,7 +736,7 @@ upgrade_read :: proc(io: ^Upgrade_IO, dst: []u8, deadline: async.Deadline) -> (i
 	}
 
 	if deadline_expired(io.connection.read_deadline) {
-		return 0, {kind = .Timeout}
+		return 0, .Deadline_Exceeded
 	}
 
 	if len(io.connection.read_buffer) > 0 {
@@ -750,9 +747,10 @@ upgrade_read :: proc(io: ^Upgrade_IO, dst: []u8, deadline: async.Deadline) -> (i
 
 	if io.connection._task == nil {
 		if io.connection._secure {
-			return 0, {kind = .Unsupported}
+			return 0, .Unsupported_Operation
 		}
-		return async.read(io.socket, dst, deadline)
+		n, err := async.read(io.socket, dst, deadline)
+		return n, async.error_from_runtime(err)
 	}
 
 	return transport_read(io.connection._task, dst, deadline)
@@ -806,9 +804,10 @@ upgrade_write :: proc(io: ^Upgrade_IO, src: []u8, deadline: async.Deadline) -> (
 
 	if io.connection._task == nil {
 		if io.connection._secure {
-			return 0, {kind = .Unsupported}
+			return 0, .Unsupported_Operation
 		}
-		return async.write(io.socket, src, deadline)
+		n, err := async.write(io.socket, src, deadline)
+		return n, async.error_from_runtime(err)
 	}
 
 	return transport_write(io.connection._task, src, deadline)

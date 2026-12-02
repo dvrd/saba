@@ -36,10 +36,10 @@ resume :: proc(data: rawptr, io: ^core.Upgrade_IO) -> async.Resume_Result {
 
 	if !session.writing {
 		n, error := core.upgrade_read(io, session.buffer[session.used:], session.deadline)
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
-		if error.kind != .None {
+		if error != nil {
 			return .Done
 		}
 		session.used += n
@@ -53,10 +53,10 @@ resume :: proc(data: rawptr, io: ^core.Upgrade_IO) -> async.Resume_Result {
 		return .Done
 	}
 	n, error := async.write(io.socket, session.buffer[session.sent:], session.deadline)
-	if error.kind == .Pending {
+	if error == .Pending {
 		return .Waiting
 	}
-	if error.kind != .None {
+	if error != nil {
 		return .Done
 	}
 	session.sent += n

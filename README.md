@@ -95,7 +95,8 @@ dependencies, not sibling working copies. `--shared PATH` (or
 - **Response bodies.** A body allocated with the request's heap or arena, and
   the request's own body handed back, are sent from where they are. Any other
   body is copied into the request first. All of it counts against the
-  request's budget until the request ends: stream what is larger.
+  request's budget until the request ends: stream what is larger. A final
+  response carries `Date` unless the handler set one.
 - **Deprecated blocking helpers.** The facade's `read_connection`,
   `write_connection` and `send_response` block the calling worker on the raw
   socket and fail on TLS connections. Return a `Response` instead.
@@ -108,10 +109,10 @@ dependencies, not sibling working copies. `--shared PATH` (or
   connections; `resources.global_limits` (256 MiB unless set) bounds what
   they and their requests hold together, and a connection it has no room for
   is refused. An idle connection holds nothing of that budget on plain
-  HTTP/1.1, about 74 KiB over TLS and about 196 KiB on HTTP/2, plus 4 KiB
-  for each stream an HTTP/2 connection has had open at once beyond two. The
-  default budget therefore has room for about 3500 idle TLS connections or
-  1300 idle HTTP/2 connections: raise `global_limits` for more.
+  HTTP/1.1, about 25 KiB over TLS and about 128 KiB on HTTP/2, plus under
+  1 KiB for each further stream an HTTP/2 connection has had open at once.
+  The default budget therefore has room for about 10500 idle TLS connections
+  or 2000 idle HTTP/2 connections: raise `global_limits` for more.
 - **`backlog`** sets the listen queue length. Zero keeps 128; the kernel may
   clamp larger values.
 - **`dedicated_poller`** (off by default) runs the reactor on its own thread,
@@ -132,10 +133,19 @@ dependencies, not sibling working copies. `--shared PATH` (or
   48 KiB) bound one request's field section; a request over either answers
   431. `max_connections_per_address` (default 8) caps the connections one
   client address holds in the table (`max_connections`, default 32); a value
-  of `max_connections` or more lifts it. With `retry` tokens configured, new
-  connections skip the Retry round trip while fewer than `retry_above` are
-  held (default half the table) and are challenged after that;
-  `retry_every_connection` challenges every new connection instead.
+  of `max_connections` or more lifts it. Without `retry` tokens the listener
+  keeps its own Retry key and challenges a new connection when the table is
+  under pressure; `retry_above` of -1 turns that off. With tokens, a new
+  connection skips the Retry round trip while fewer than `retry_above` are
+  held (default half the table); `retry_every_connection` challenges every
+  new connection. A connection with no open request is closed after the idle
+  timeout even while PINGs continue (`request_idle_timeout` of 0; a negative
+  value turns that off). A response the peer accepts slower than 500 bytes a
+  second, after 20 seconds, is cancelled (`response_min_rate`; a negative
+  value turns that off). A burst of resets and refused requests closes the
+  connection after 200 of them, refilled at 50 a second (`unproductive_frames`;
+  a negative value turns that off). One connection may carry 100 request
+  streams at once (`max_request_streams`; at most 128).
 - **HTTP/3 receive buffer.** The listener asks the system for a 4 MiB UDP
   receive buffer (`Http3_Config.receive_buffer_bytes`; -1 keeps the system's
   default): handshakes that arrive in a burst wait there while the listener

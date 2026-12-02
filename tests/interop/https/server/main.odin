@@ -1,11 +1,10 @@
 package main
 
+import async "shared:async"
 import server "shared:saba/core"
 import application "shared:saba/application"
 import facade "shared:saba"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
-import signal "shared:async/signal"
+import tls "shared:async/tls"
 import owned "shared:async/owned"
 import rt "base:runtime"
 import "core:fmt"
@@ -22,11 +21,12 @@ State :: struct {
 	control:                                                      server.Server_Control,
 	config:                                                       server.Server,
 	tls_config:                                                   server.TLS_Config,
-	credentials:                                                  ^store.Store,
+	certificate:                                                  ^tls.Certificate,
+	slot:                                                         [1]^tls.Certificate,
 	mode:                                                         string,
 	result:                                                       bool,
 	deferred_mutex:                                               sync.Mutex,
-	deferred_wake:                                                signal.Signal,
+	deferred_wake:                                                async.Signal,
 	deferred_registered, deferred_ready:                          bool,
 	handled, handshakes, successes, closed, live, waits, partial: u64,
 }
@@ -90,7 +90,7 @@ stream_next :: proc(data: rawptr, io: ^server.Stream_IO) -> server.Stream_Step {
 	text := "one" if producer.sequence == 0 else "two"
 	copy(storage, transmute([]u8)text)
 	chunk, ownership := owned.take_slice(&storage, rt.heap_allocator())
-	assert(ownership.kind == .None)
+	assert(ownership == nil)
 	assert(server.stream_submit(io, &chunk) == .Accepted)
 	producer.sequence += 1
 
@@ -110,7 +110,7 @@ deferred_poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response
 	}
 
 	if !state.deferred_registered {
-		retained, valid := signal.retain(io.wake)
+		retained, valid := async.signal_retain(io.wake)
 		assert(valid)
 		state.deferred_wake = retained
 		state.deferred_registered = true
@@ -124,7 +124,7 @@ deferred_drop :: proc(data: rawptr) {
 	state := cast(^State)data
 	sync.lock(&state.deferred_mutex)
 	defer sync.unlock(&state.deferred_mutex)
-	signal.release(&state.deferred_wake)
+	async.signal_release(&state.deferred_wake)
 	state.deferred_registered = false
 }
 
@@ -203,18 +203,16 @@ load_credentials :: proc(state: ^State) {
 	key, ke := os.read_entire_file(os.args[3], context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	credential, error := credentials.create(cert, key, {}, context.allocator)
-	assert(error == .None)
-	credentials_store, store_error := store.create({}, context.allocator)
-	assert(store_error.kind == .None)
-	state.credentials = credentials_store
-	assert(store.replace(state.credentials, &credential).kind == .None)
+	certificate, error := tls.certificate_from_pem(cert, key, context.allocator)
+	assert(error == nil)
+	state.certificate = certificate
+	state.slot[0] = certificate
 }
 
 metrics :: proc(state: ^State) {
 	capacity, valid := server.server_capacity(&state.control)
 	requests, _ := server.server_metrics(&state.control)
-	stats, _ := store.stats(state.credentials)
+	stats, _ := tls.certificate_stats(state.certificate)
 	// Variadic formatting borrows its arguments; snapshot atomics into private
 	// storage so it cannot retain a view of concurrently updated counters.
 	handled: u64 = sync.atomic_load(&state.handled)
@@ -252,9 +250,9 @@ main :: proc() {
 		value = u8(index % 251)
 	}
 	load_credentials(&state)
-	defer store.destroy(&state.credentials)
+	defer tls.certificate_destroy(state.certificate)
 	state.tls_config = {
-		store             = state.credentials,
+		certificates      = state.slot[:],
 		handshake_timeout = handshake_timeout(),
 		close_timeout     = 200 * time.Millisecond,
 		on_event          = tls_event,
@@ -308,7 +306,7 @@ main :: proc() {
 		case 'r':
 			sync.lock(&state.deferred_mutex)
 			state.deferred_ready = true
-			assert(signal.wake(state.deferred_wake))
+			assert(async.signal_wake(state.deferred_wake))
 			sync.unlock(&state.deferred_mutex)
 			fmt.println("RELEASED")
 			os.flush(os.stdout)
@@ -322,11 +320,11 @@ main :: proc() {
 			thread.join(worker)
 			joined = true
 			assert(state.result)
-			stats, _ := store.stats(state.credentials)
-			assert(stats.active_leases == 0)
-			assert(store.close(state.credentials).kind == .None)
-			stats, _ = store.stats(state.credentials)
-			assert(stats.generations == 0)
+			stats, viewed := tls.certificate_stats(state.certificate)
+			assert(viewed == nil && stats.active_leases == 0)
+			assert(tls.certificate_close(state.certificate) == nil)
+			stats, viewed = tls.certificate_stats(state.certificate)
+			assert(viewed == nil && stats.generations == 0)
 			fmt.printf(
 				"JOINED %v %d %d %d %d %d %d %d %d\n",
 				state.result,

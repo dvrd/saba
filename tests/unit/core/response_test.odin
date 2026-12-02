@@ -1,5 +1,6 @@
 package saba_core
 
+import "core:strings"
 import "core:testing"
 import "core:log"
 
@@ -9,7 +10,9 @@ response_adapter_retains_defaults_body_policy_and_server_limit :: proc(t: ^testi
 	buffer: [RESPONSE_HEADER_LIMIT + 1]u8
 	wire, ok := response_headers({}, buffer[:])
 	testing.expect(t, ok)
-	testing.expect_value(t, string(wire), "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	text := string(wire)
+	testing.expect(t, strings.has_prefix(text, "HTTP/1.1 200 OK\r\nDate: "))
+	testing.expect(t, strings.contains(text, "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
 
 	for status in ([]HTTP_Status{.No_Content, .Not_Modified, .Switching_Protocols}) {
 		_, ok = response_headers({status = status, body = []u8{42}}, buffer[:])

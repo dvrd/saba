@@ -1,9 +1,8 @@
 package saba_core
 
-import exchange "shared:async/http/exchange"
+import async "shared:async"
+import compress "shared:async/compress"
 import rt "base:runtime"
-import "shared:async/compress/brotli"
-import incremental "shared:async/compress/step"
 import "core:compress/deflate"
 import "core:mem"
 import owned "shared:async/owned"
@@ -16,9 +15,9 @@ import "core:strings"
 GZIP_MIN_BYTES :: 1024
 GZIP_MAX_INPUT :: 1 << 20
 GZIP_MAX_OUTPUT :: (1 << 20) + (1 << 18)
-// Dynamic responses trade ratio for speed; prepared assets use brotli.Level(11).
-BROTLI_DYNAMIC_LEVEL :: brotli.Level(4)
-BROTLI_PREPARED_LEVEL :: brotli.Level(11)
+// Dynamic responses trade ratio for speed; prepared assets use Brotli level 11.
+BROTLI_DYNAMIC_LEVEL :: compress.Brotli_Level(4)
+BROTLI_PREPARED_LEVEL :: compress.Brotli_Level(11)
 // Gzip follows the same split: bodies and streams compressed per request against
 // assets compressed once.
 GZIP_DYNAMIC_LEVEL :: deflate.Deflate_Level.Level_4
@@ -44,7 +43,7 @@ content_coding_token :: proc(coding: Content_Coding) -> string {
 
 // Encodes `src` once, smaller than the input or not at all; nil otherwise. The
 // result lives in `allocator`; scratch space is heap-owned and released.
-encode_smaller :: proc(coding: Content_Coding, src: []u8, level: brotli.Level, allocator: mem.Allocator) -> []u8 {
+encode_smaller :: proc(coding: Content_Coding, src: []u8, level: compress.Brotli_Level, allocator: mem.Allocator) -> []u8 {
 	if allocator.procedure == nil || len(src) == 0 || len(src) > GZIP_MAX_INPUT {
 		return nil
 	}
@@ -56,7 +55,7 @@ encode_smaller :: proc(coding: Content_Coding, src: []u8, level: brotli.Level, a
 	switch coding {
 	case .Brotli:
 		packed: [dynamic]u8
-		brotli_error := brotli.compress(&packed, src, level, scratch)
+		brotli_error := compress.brotli_compress(&packed, src, level, scratch)
 		encoded, error = packed[:], brotli_error != nil
 	case .Gzip:
 		packed: [dynamic]u8
@@ -530,11 +529,11 @@ append_response_headers :: proc(request: ^Request, response: ^Response, extra: [
 Coding_Stream :: struct {
 	allocator:                      mem.Allocator,
 	inner:                          Response_Stream,
-	side:                           exchange.Exchange,
+	side:                           async.Exchange_Body,
 	coding:                         Content_Coding,
 	encoder:                        struct #raw_union {
-		gzip:   incremental.Deflate_Encoder,
-		brotli: brotli.Stream_Encoder,
+		gzip:   compress.Deflate_Encoder,
+		brotli: compress.Brotli_Stream_Encoder,
 	},
 	held:                           []u8,
 	wire:                           []u8,
@@ -546,10 +545,10 @@ coding_stream_free :: proc(state: ^Coding_Stream) {
 	if state == nil {
 		return
 	}
-	exchange.destroy(&state.side)
+	async.exchange_destroy(&state.side)
 	delete(state.wire, state.allocator)
 	if state.coding == .Gzip {
-		incremental.deflate_encoder_destroy(&state.encoder.gzip)
+		compress.deflate_encoder_destroy(&state.encoder.gzip)
 	}
 	free(state, state.allocator)
 }
@@ -571,26 +570,26 @@ coding_drop :: proc(data: rawptr) {
 // finish. These adapters keep the polling loop independent of the coding.
 coding_encoder_pull :: proc(state: ^Coding_Stream, dst: []u8) -> int {
 	if state.coding == .Brotli {
-		return brotli.stream_pull(&state.encoder.brotli, dst)
+		return compress.brotli_stream_pull(&state.encoder.brotli, dst)
 	}
 
-	return incremental.deflate_encoder_pull(&state.encoder.gzip, dst)
+	return compress.deflate_encoder_pull(&state.encoder.gzip, dst)
 }
 
 coding_encoder_write :: proc(state: ^Coding_Stream, src: []u8) -> int {
 	if state.coding == .Brotli {
-		return brotli.stream_write(&state.encoder.brotli, src)
+		return compress.brotli_stream_write(&state.encoder.brotli, src)
 	}
 
-	return incremental.deflate_encoder_write(&state.encoder.gzip, src)
+	return compress.deflate_encoder_write(&state.encoder.gzip, src)
 }
 
 coding_encoder_finish :: proc(state: ^Coding_Stream) {
 	if state.coding == .Brotli {
-		brotli.stream_finish(&state.encoder.brotli)
+		compress.brotli_stream_finish(&state.encoder.brotli)
 	} else {
 		// False while output waits to be pulled: the polling loop pulls and asks again.
-		_ = incremental.deflate_encoder_finish(&state.encoder.gzip)
+		_ = compress.deflate_encoder_finish(&state.encoder.gzip)
 	}
 }
 
@@ -608,7 +607,7 @@ coding_encoder_overflow :: proc(state: ^Coding_Stream) -> bool {
 	}
 
 	// An encoder that failed for another reason can make no more progress either.
-	return state.encoder.gzip.overflow || incremental.deflate_encoder_error(&state.encoder.gzip) != nil
+	return state.encoder.gzip.overflow || compress.deflate_encoder_error(&state.encoder.gzip) != nil
 }
 
 // A write that took nothing is a stall only when pulling cannot help: the output
@@ -622,7 +621,7 @@ coding_encoder_stalled :: proc(state: ^Coding_Stream) -> bool {
 		return state.encoder.brotli.out_len == state.encoder.brotli.out_off
 	}
 
-	return incremental.deflate_encoder_pending(&state.encoder.gzip) == 0
+	return compress.deflate_encoder_pending(&state.encoder.gzip) == 0
 }
 
 coding_fail :: proc(state: ^Coding_Stream) -> Stream_Step {
@@ -681,7 +680,7 @@ coding_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 		}
 
 		if state.have {
-			if !exchange.release_body(&state.side) {
+			if !async.exchange_release_body(&state.side) {
 				return coding_fail(state)
 			}
 			state.have, state.held, state.held_off = false, nil, 0
@@ -724,14 +723,14 @@ coding_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 				return coding_fail(state)
 			}
 			state.inner_done = true
-			if exchange.finish(&state.side).kind != .None {
+			if async.exchange_finish(&state.side) != nil {
 				return coding_fail(state)
 			}
 		case .Chunk:
 			if !capture._submitted || capture._waiting {
 				return coding_fail(state)
 			}
-			payload, ok := exchange.body(&state.side)
+			payload, ok := async.exchange_body(&state.side)
 			if !ok || len(payload) == 0 {
 				return coding_fail(state)
 			}
@@ -771,8 +770,8 @@ coding_stream_attach :: proc(request: ^Request, response: ^Response, coding: Con
 	state.coding = coding
 
 	if coding == .Brotli {
-		brotli.stream_reset(&state.encoder.brotli, GZIP_MAX_OUTPUT)
-	} else if incremental.deflate_encoder_init(&state.encoder.gzip, .Gzip, GZIP_DYNAMIC_LEVEL, GZIP_MAX_OUTPUT, allocator) != nil {
+		compress.brotli_stream_reset(&state.encoder.brotli, GZIP_MAX_OUTPUT)
+	} else if compress.deflate_encoder_init(&state.encoder.gzip, .Gzip, GZIP_DYNAMIC_LEVEL, GZIP_MAX_OUTPUT, allocator) != nil {
 		free(state, allocator)
 		return false
 	}
@@ -781,20 +780,20 @@ coding_stream_attach :: proc(request: ^Request, response: ^Response, coding: Con
 
 	if wire_error != nil {
 		if coding == .Gzip {
-			incremental.deflate_encoder_destroy(&state.encoder.gzip)
+			compress.deflate_encoder_destroy(&state.encoder.gzip)
 		}
 		free(state, allocator)
 		return false
 	}
 
 	state.wire = wire
-	if exchange.init(&state.side, .GET, {chunk_capacity = 1, max_retained_bytes = chunk_cap, max_body_bytes = plain}, allocator).kind !=
-	   .None {
+	if async.exchange_init(&state.side, .GET, {chunk_capacity = 1, max_retained_bytes = chunk_cap, max_body_bytes = plain}, allocator) !=
+	   nil {
 		coding_stream_free(state)
 		return false
 	}
 
-	if exchange.respond(&state.side, {status = 200, content_length = plain}).kind != .None {
+	if async.exchange_respond(&state.side, {status = 200, content_length = plain}) != nil {
 		coding_stream_free(state)
 		return false
 	}

@@ -12,7 +12,6 @@ import "core:net"
 import "core:sync"
 import "core:time"
 import async "shared:async"
-import store "shared:async/tls/credentials/store"
 
 H2_CONNS :: 2
 H2_SOCKETS :: 2
@@ -77,8 +76,8 @@ Driver :: struct {
 	r:        ^async.Runtime,
 	task:     async.Task,
 	port:     int,
-	roots:    ^async.Root_Pool,
-	identity: ^store.Store,
+	roots:         ^async.Cert_Pool,
+	certificates:  []^async.Certificate,
 	alpn:     [1]string,
 	conns:    [H2_CONNS]Conn,
 	sockets:  [H2_SOCKETS]Socket,
@@ -106,11 +105,11 @@ count_dial :: proc(host: string, addresses: []net.Endpoint, user: rawptr) -> boo
 	return true
 }
 
-driver_start :: proc(d: ^Driver, port: int, roots: ^async.Root_Pool, identity: ^store.Store) {
+driver_start :: proc(d: ^Driver, port: int, roots: ^async.Cert_Pool, certificates: []^async.Certificate) {
 	d.r = new(async.Runtime, runtime.heap_allocator())
-	assert(async.init(d.r, {workers = 2, task_capacity = 16, io_capacity = 32}).kind == .None)
-	assert(async.start(d.r).kind == .None)
-	d.port, d.roots, d.identity = port, roots, identity
+	assert(async.init(d.r, {workers = 2, task_capacity = 16, io_capacity = 32}) == nil)
+	assert(async.start(d.r) == nil)
+	d.port, d.roots, d.certificates = port, roots, certificates
 	d.alpn = {"h2"}
 	d.task = {
 		data      = d,
@@ -129,12 +128,12 @@ driver_start :: proc(d: ^Driver, port: int, roots: ^async.Root_Pool, identity: ^
 			sync.post(&d.finished)
 		},
 	}
-	assert(async.register(d.r, &d.task).kind == .None)
+	assert(async.register(d.r, &d.task) == nil)
 }
 
 // Ends the task and the runtime. Every connection was shut down first.
 driver_stop :: proc(d: ^Driver) {
-	assert(call(d, .Quit).kind == .None)
+	assert(call(d, .Quit) == nil)
 	assert(sync.sema_wait_with_timeout(&d.finished, H2_COMMAND_TIMEOUT))
 	for &s in d.sockets {
 		for message in s.inbox {
@@ -143,10 +142,10 @@ driver_stop :: proc(d: ^Driver) {
 		delete(s.inbox)
 	}
 	delete(d.get.body)
-	assert(async.wait_idle(d.r).kind == .None)
+	assert(async.wait_idle(d.r) == nil)
 	async.shutdown(d.r)
-	assert(async.join(d.r).kind == .None)
-	assert(async.destroy(d.r).kind == .None)
+	assert(async.join(d.r) == nil)
+	assert(async.destroy(d.r) == nil)
 	free(d.r, runtime.heap_allocator())
 }
 
@@ -236,13 +235,13 @@ conn_step :: proc(d: ^Driver, c: ^Conn, index: int) -> async.Resume_Result {
 	if !c.serving {
 		_ = async.stream_drive(&c.stream)
 		error := async.dial_finish(&c.stream)
-		if error.kind == .Pending {
-			return .Waiting if async.stream_wait(&c.stream, false, false, {}).kind == .Pending else .Yield
+		if error == .Pending {
+			return .Waiting if async.stream_wait(&c.stream, false, false, {}) == .Pending else .Yield
 		}
-		if error.kind == .None {
+		if error == nil {
 			error = async.h2_client_begin(&c.client, &d.task, &c.stream, {})
 		}
-		if error.kind != .None {
+		if error != nil {
 			c.error = error
 			c.failed = true
 			async.stream_abort(&c.stream)
@@ -270,7 +269,7 @@ conn_step :: proc(d: ^Driver, c: ^Conn, index: int) -> async.Resume_Result {
 	// exchanges and the connection when no session is open.
 	switch async.h2_client_resume(&c.client) {
 	case .Done:
-		c.error = async.h2_client_failure(&c.client).error
+		c.error = async.h2_client_failure(&c.client)
 		c.retired = true
 		result = .Yield
 	case .Yield:
@@ -289,7 +288,7 @@ stream_settle :: proc(s: ^async.Stream) -> async.Resume_Result {
 		return .Done
 	}
 
-	return .Waiting if async.stream_wait(s, false, false, {}).kind == .Pending else .Yield
+	return .Waiting if async.stream_wait(s, false, false, {}) == .Pending else .Yield
 }
 
 socket_end :: proc(s: ^Socket) {
@@ -335,14 +334,14 @@ command_step :: proc(d: ^Driver, command: Command, act: bool) -> bool {
 				address_policy = count_dial,
 				policy_user    = d,
 				tls            = async.Dial_TLS {
-					server_name        = "localhost",
-					roots              = d.roots,
-					alpn               = d.alpn[:],
-					client_credentials = d.identity,
+					server_name  = "localhost",
+					root_cas     = d.roots,
+					next_protos  = d.alpn[:],
+					certificates = d.certificates,
 				},
 			}
 			c.dialing = true
-			if error := async.dial_begin(&c.stream, &d.task, config); error.kind != .None {
+			if error := async.dial_begin(&c.stream, &d.task, config); error != nil {
 				c.failed, c.error = true, error
 			}
 		}
@@ -362,22 +361,22 @@ command_step :: proc(d: ^Driver, command: Command, act: bool) -> bool {
 				origin       = "https://allowed.invalid",
 				subprotocols = {"chat.v2"},
 			}
-			config := async.WS_Config {
+			config := async.WS_Session_Config {
 				max_frame_bytes = 256 * 1024,
 				events          = socket_events(s),
 			}
 			error := async.ws_connect_h2(&c.client, &s.x, options, &s.session, config)
-			if error.kind == .None {
+			if error == nil {
 				s.bound = true
-			} else if error.kind != .Pending {
+			} else if error != .Pending {
 				s.error = error
 				s.ended = true
 			}
 		}
 		if s.ended {
-			d.result = s.error if s.error.kind != .None else s.close.error
-			if d.result.kind == .None {
-				d.result = {kind = .Closed}
+			d.result = s.error if s.error != nil else s.close.error
+			if d.result == nil {
+				d.result = .Handle_Closed
 			}
 			return true
 		}
@@ -394,15 +393,15 @@ command_step :: proc(d: ^Driver, command: Command, act: bool) -> bool {
 		if !g.begun {
 			clear(&g.body)
 			g.status, g.identity_n, g.headed, g.error = 0, 0, false, {}
-			request := async.Http_Request {
+			request := async.HTTP_Request {
 				method = .GET,
 				url    = d.path,
 			}
 			error := async.h2_exchange_begin(&c.client, &g.x, &request)
-			if error.kind == .Pending {
+			if error == .Pending {
 				return false
 			}
-			if error.kind != .None {
+			if error != nil {
 				d.result = error
 				return true
 			}
@@ -410,10 +409,10 @@ command_step :: proc(d: ^Driver, command: Command, act: bool) -> bool {
 		}
 		if !g.headed {
 			head, error := async.h2_exchange_head(&g.x)
-			if error.kind == .Pending {
+			if error == .Pending {
 				return false
 			}
-			if error.kind != .None {
+			if error != nil {
 				return get_end(d, error)
 			}
 			g.headed = true
@@ -431,10 +430,10 @@ command_step :: proc(d: ^Driver, command: Command, act: bool) -> bool {
 				append(&g.body, ..buffer[:n])
 				continue
 			}
-			if error.kind == .Peer_Closed {
+			if error == .EOF {
 				return get_end(d, {})
 			}
-			if error.kind == .Pending || error.kind == .None {
+			if error == .Pending || error == nil {
 				return false
 			}
 			return get_end(d, error)
@@ -442,8 +441,8 @@ command_step :: proc(d: ^Driver, command: Command, act: bool) -> bool {
 	case .Send:
 		s := &d.sockets[d.target]
 		if act && !d.sent {
-			error := async.ws_message_send(&s.session, d.kind, d.payload)
-			if error.kind == .Pending {
+			error := async.ws_session_message_send(&s.session, d.kind, d.payload)
+			if error == .Pending {
 				return false
 			}
 			d.sent = true
@@ -457,14 +456,14 @@ command_step :: proc(d: ^Driver, command: Command, act: bool) -> bool {
 			return true
 		}
 		if s.ended {
-			d.result = s.close.error if s.close.error.kind != .None else async.Error{kind = .Closed}
+			d.result = s.close.error if s.close.error != nil else .Handle_Closed
 			return true
 		}
 	case .Close:
 		s := &d.sockets[d.target]
 		if act && !s.closing && !s.ended {
 			s.closing = true
-			d.result = async.ws_close(&s.session, 1000, "")
+			d.result = async.ws_session_close(&s.session, 1000, "")
 		}
 		if s.ended {
 			return true

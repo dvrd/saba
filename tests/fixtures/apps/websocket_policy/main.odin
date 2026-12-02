@@ -3,8 +3,7 @@ package main
 import core "shared:saba/core"
 import wsapp "shared:saba/websocket"
 import codec "shared:async/websocket"
-import credentials "shared:async/tls/credentials"
-import store "shared:async/tls/credentials/store"
+import tls "shared:async/tls"
 import budget "shared:async/budget"
 import "core:fmt"
 import "core:log"
@@ -21,7 +20,8 @@ State :: struct {
 	control:           core.Server_Control,
 	resources:         budget.Scope,
 	tracker:           mem.Tracking_Allocator,
-	credentials:       ^store.Store,
+	certificate:       ^tls.Certificate,
+	slot:              [1]^tls.Certificate,
 	tls:               core.TLS_Config,
 	secure,
 	result:            bool,
@@ -177,7 +177,7 @@ closed :: proc(data: rawptr, event: ^wsapp.Close_Event) {
 	assert(event.stats.peak_output_messages <= 2)
 	assert(event.stats.queued_bytes == 0 && event.stats.queued_messages == 0)
 
-	if event.reason == .Peer_Close && event.transport.kind == .None {
+	if event.reason == .Peer_Close && event.transport == nil {
 		assert(event.clean)
 	}
 
@@ -192,7 +192,7 @@ closed :: proc(data: rawptr, event: ^wsapp.Close_Event) {
 	}
 
 	if owner.combined {
-		assert(!event.clean && event.transport.kind == .Timeout)
+		assert(!event.clean && event.transport == .Deadline_Exceeded)
 		sync.atomic_add(&owner.state.combined_timeouts, 1)
 		sync.lock(&owner.state.probe_mutex)
 		owner.state.diagnostic_fd = -1
@@ -200,7 +200,7 @@ closed :: proc(data: rawptr, event: ^wsapp.Close_Event) {
 	}
 
 	if owner.noack {
-		assert(!event.clean && event.transport.kind == .Timeout)
+		assert(!event.clean && event.transport == .Deadline_Exceeded)
 		sync.atomic_add(&owner.state.close_timeouts, 1)
 	}
 
@@ -440,15 +440,13 @@ main :: proc() {
 	key, ke := os.read_entire_file(os.args[3], rt.heap_allocator())
 	assert(ke == nil)
 	defer delete(key, rt.heap_allocator())
-	credential, credential_error := credentials.create(cert, key, {}, rt.heap_allocator())
-	assert(credential_error == .None)
-	credentials_store, store_error := store.create({}, rt.heap_allocator())
-	assert(store_error.kind == .None)
-	state.credentials = credentials_store
-	defer store.destroy(&state.credentials)
-	assert(store.replace(state.credentials, &credential).kind == .None)
+	certificate, credential_error := tls.certificate_from_pem(cert, key, rt.heap_allocator())
+	assert(credential_error == nil)
+	state.certificate = certificate
+	state.slot[0] = certificate
+	defer tls.certificate_destroy(state.certificate)
 	state.tls = {
-		store             = state.credentials,
+		certificates      = state.slot[:],
 		handshake_timeout = 3 * time.Second,
 		close_timeout     = 200 * time.Millisecond,
 		on_event          = tls_event,
@@ -492,8 +490,8 @@ main :: proc() {
 			view, snapshot_error := budget.snapshot(state.resources)
 			assert(snapshot_error == .None)
 			assert(view.used == (budget.Usage{}) && view.scope_nodes == 1)
-			stats, _ := store.stats(state.credentials)
-			assert(stats.active_leases == 0)
+			stats, viewed := tls.certificate_stats(state.certificate)
+			assert(viewed == nil && stats.active_leases == 0)
 			assert(state.tracker.current_memory_allocated == 0 && len(state.tracker.bad_free_array) == 0)
 			fmt.printf(
 				"JOINED %d %d %d %d %d %d %d %d %d %d\n",

@@ -37,13 +37,13 @@ main :: proc() {
 health :: proc(c: ^Client, label: string = "") {
 	g := get(c, "/health")
 	defer get_destroy(g)
-	if g.error.kind != .None {
+	if g.error != nil {
 		fmt.printf("GET failed error=%v failure=%v\n", g.error, g.failure)
 	}
 	if label != "" {
-		fmt.printf("%s kind=%v status=%d body=%s\n", label, g.error.kind, g.status, string(g.body[:]))
+		fmt.printf("%s kind=%v status=%d body=%s\n", label, g.error, g.status, string(g.body[:]))
 	}
-	assert(g.error.kind == .None && g.status == 200 && string(g.body[:]) == "http-ok")
+	assert(g.error == nil && g.status == 200 && string(g.body[:]) == "http-ok")
 }
 
 lanes_inserted :: proc(pool: ^h3.Pool, user: rawptr) {
@@ -56,9 +56,10 @@ lanes_inserted :: proc(pool: ^h3.Pool, user: rawptr) {
 }
 
 websocket :: proc(port, cert_path: string) {
-	roots: tls.Root_Pool
-	assert(tls.root_pool_load_file(&roots, cert_path) == nil)
-	defer tls.root_pool_destroy(&roots)
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_load_file(&roots, cert_path)
+	assert(added && failure == nil)
+	defer tls.cert_pool_destroy(&roots)
 	number, number_ok := strconv.parse_int(port)
 	assert(number_ok)
 	// Requests name the origin localhost:8443 while the pool dials the HTTP/3
@@ -67,26 +68,26 @@ websocket :: proc(port, cert_path: string) {
 	defer free(c)
 	client_start(c, number, "localhost:8443", &roots, nil)
 	conn, error := socket_open(c)
-	fmt.printf("OPEN error=%v status=%d\n", error.kind, conn.status)
-	assert(error.kind == .None && conn.status == 200)
+	fmt.printf("OPEN error=%v status=%d\n", error, conn.status)
+	assert(error == nil && conn.status == 200)
 	assert(socket_protocol(conn) == "chat.v2")
 	conn2, error2 := socket_open(c)
-	assert(error2.kind == .None && socket_protocol(conn2) == "chat.v2")
+	assert(error2 == nil && socket_protocol(conn2) == "chat.v2")
 	// A websocket whose reads wait too long fails: nothing arrives within its
 	// idle timeout, so the read ends with .Timeout instead of blocking.
 	conn3, error3 := socket_open(c, {idle_timeout = 500 * time.Millisecond, ping_interval = async.WS_PING_OFF})
-	assert(error3.kind == .None)
+	assert(error3 == nil)
 	_, expired, expired_error := socket_receive(conn3)
-	assert(expired_error.kind != .None && expired == nil && conn3.close.reason == .Timeout)
+	assert(expired_error != nil && expired == nil && conn3.close.reason == .Timeout)
 	socket_wait(conn3)
 	socket_destroy(conn3)
 	for _ in 0 ..< 7 {
 		health(c)
 	}
-	assert(socket_send(conn, .Text, transmute([]u8)string("native-hello")).kind == .None)
+	assert(socket_send(conn, .Text, transmute([]u8)string("native-hello")) == nil)
 	kind, data, read := socket_receive(conn)
-	fmt.printf("READ kind=%v n=%d\n", read.kind, len(data))
-	assert(read.kind == .None && kind == .Text && string(data) == "native-hello")
+	fmt.printf("READ kind=%v n=%d\n", read, len(data))
+	assert(read == nil && kind == .Text && string(data) == "native-hello")
 	delete(data, rt.heap_allocator())
 	// This exceeds both the HTTP2 stream window and Saba's64KiB body queue.
 	// Incremental backpressure must complete without buffering an unbounded body.
@@ -95,18 +96,18 @@ websocket :: proc(port, cert_path: string) {
 	for &byte, i in payload {
 		byte = u8(i % 251)
 	}
-	assert(socket_send(conn, .Binary, payload).kind == .None)
+	assert(socket_send(conn, .Binary, payload) == nil)
 	kind, data, read = socket_receive(conn)
-	fmt.printf("LARGE kind=%v n=%d opcode=%v\n", read.kind, len(data), kind)
-	assert(read.kind == .None && kind == .Binary && len(data) == len(payload) && bytes.equal(payload, data))
+	fmt.printf("LARGE kind=%v n=%d opcode=%v\n", read, len(data), kind)
+	assert(read == nil && kind == .Binary && len(data) == len(payload) && bytes.equal(payload, data))
 	delete(data, rt.heap_allocator())
-	assert(socket_close(conn).kind == .None)
+	assert(socket_close(conn) == nil)
 	assert(conn.close.reason == .Local_Close && conn.close.clean)
-	assert(socket_send(conn2, .Text, transmute([]u8)string("second-stream")).kind == .None)
+	assert(socket_send(conn2, .Text, transmute([]u8)string("second-stream")) == nil)
 	kind, data, read = socket_receive(conn2)
-	assert(read.kind == .None && string(data) == "second-stream")
+	assert(read == nil && string(data) == "second-stream")
 	delete(data, rt.heap_allocator())
-	assert(socket_close(conn2).kind == .None)
+	assert(socket_close(conn2) == nil)
 	assert(conn2.close.reason == .Local_Close && conn2.close.clean)
 	health(c, "AFTER")
 	inserts: u64
@@ -115,7 +116,7 @@ websocket :: proc(port, cert_path: string) {
 	// A websocket still open when the client goes away is reset with
 	// H3_REQUEST_CANCELLED, and its tunnel gives back everything it held.
 	live, live_error := socket_open(c)
-	assert(live_error.kind == .None)
+	assert(live_error == nil)
 	socket_cancel(live)
 	assert(live.ended && live.tunnel._self == nil && live.close.reason == .Cancelled)
 	socket_destroy(live)
@@ -192,22 +193,23 @@ lane_print :: proc(pool: ^h3.Pool, user: rawptr) {
 }
 
 echo :: proc(socket: ^Socket, text: string) {
-	assert(socket_send(socket, .Text, transmute([]u8)text).kind == .None)
+	assert(socket_send(socket, .Text, transmute([]u8)text) == nil)
 	_, data, error := socket_receive(socket)
-	assert(error.kind == .None && string(data) == text)
+	assert(error == nil && string(data) == text)
 	delete(data, rt.heap_allocator())
 }
 
 expect_ok :: proc(c: ^Client, path: string) {
 	g := get(c, path)
 	defer get_destroy(g)
-	assert(g.error.kind == .None && g.status == 200 && string(g.body[:]) == "http-ok")
+	assert(g.error == nil && g.status == 200 && string(g.body[:]) == "http-ok")
 }
 
 shutdown :: proc(port, cert_path: string) {
-	roots: tls.Root_Pool
-	assert(tls.root_pool_load_file(&roots, cert_path) == nil)
-	defer tls.root_pool_destroy(&roots)
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_load_file(&roots, cert_path)
+	assert(added && failure == nil)
+	defer tls.cert_pool_destroy(&roots)
 	number, number_ok := strconv.parse_int(port)
 	assert(number_ok)
 	authority := fmt.aprintf("localhost:%s", port)
@@ -216,7 +218,7 @@ shutdown :: proc(port, cert_path: string) {
 	defer free(c)
 	client_start(c, number, authority, &roots, nil)
 	socket, error := socket_open(c)
-	assert(error.kind == .None && socket.lane != nil)
+	assert(error == nil && socket.lane != nil)
 	check := Lane_Check {
 		lane   = socket.lane,
 		socket = socket,
@@ -238,7 +240,7 @@ shutdown :: proc(port, cert_path: string) {
 	with_pool(c, lanes_used, &used)
 	with_pool(c, lane_goaway, &check)
 	assert(used >= 2 && check.same)
-	assert(socket_close(socket).kind == .None)
+	assert(socket_close(socket) == nil)
 	assert(socket.close.reason == .Local_Close && socket.close.clean)
 	check.deadline = time.time_add(time.now(), 3 * time.Second)
 
@@ -257,10 +259,10 @@ shutdown :: proc(port, cert_path: string) {
 
 	assert(check.retired)
 	second, second_error := socket_open(c)
-	assert(second_error.kind == .None)
+	assert(second_error == nil)
 	expect_ok(c, "/global-drain")
 	echo(second, "global-live")
-	assert(socket_close(second).kind == .None)
+	assert(socket_close(second) == nil)
 	assert(second.close.reason == .Local_Close && second.close.clean)
 	assert(client_drain(c))
 	socket_destroy(socket)

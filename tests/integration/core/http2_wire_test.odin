@@ -1,8 +1,6 @@
 package saba_core
 
 import "shared:async/tls"
-import tlscredentials "shared:async/tls/credentials"
-import credential_store "shared:async/tls/credentials/store"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
@@ -78,10 +76,10 @@ h2w_tunnel :: proc(data: rawptr, io: ^Upgrade_IO) -> async.Resume_Result {
 
 	for {
 		n, error := upgrade_read(io, buffer[:], {})
-		if error.kind == .Pending {
+		if error == .Pending {
 			return .Waiting
 		}
-		if error.kind != .None || n == 0 {
+		if error != nil || n == 0 {
 			return .Done
 		}
 		written, _ := upgrade_write(io, buffer[:n], {})
@@ -97,7 +95,7 @@ h2w_deaf :: proc(_: rawptr, _: ^Upgrade_IO) -> async.Resume_Result {
 // A tunnel whose application reads one octet of what its peer sent and ends.
 h2w_hasty :: proc(_: rawptr, io: ^Upgrade_IO) -> async.Resume_Result {
 	first: [1]u8
-	if _, error := upgrade_read(io, first[:], {}); error.kind == .Pending {
+	if _, error := upgrade_read(io, first[:], {}); error == .Pending {
 		return .Waiting
 	}
 	return .Done
@@ -200,22 +198,18 @@ h2w_body_limit :: proc(request: ^Request) -> int {
 h2w_run :: proc(t: ^testing.T, state: ^H2W_Server, exchange: proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer)) {
 	testing.set_fail_timeout(t, 40 * time.Second)
 	certificate := #load("../../tests/fixtures/tls/localhost.pem")
-	credential, created := tlscredentials.create(
-		certificate,
-		#load("../../tests/fixtures/tls/rsa2048.pem"),
-		{},
-		context.allocator,
-	)
-	assert(created == .None)
-	store, stored := credential_store.create({}, context.allocator)
-	assert(stored.kind == .None && credential_store.replace(store, &credential).kind == .None)
-	defer credential_store.destroy(&store)
-	roots: tls.Root_Pool
-	assert(tls.root_pool_parse(&roots, certificate) == nil)
-	defer tls.root_pool_destroy(&roots)
+	cert, created := tls.certificate_from_pem(certificate, #load("../../tests/fixtures/tls/rsa2048.pem"), context.allocator)
+	assert(created == nil)
+	defer tls.certificate_destroy(cert)
+	slot := [1]^tls.Certificate{cert}
+	roots: tls.Cert_Pool
+	added, failure := tls.cert_pool_parse(&roots, certificate)
+	assert(added && failure == nil)
+	defer tls.cert_pool_destroy(&roots)
 	state.tls = {
-		store = store,
+		certificates = slot[:],
 	}
+	defer state.tls = {}
 	state.config = {
 		address = "127.0.0.1",
 		workers = 1,
@@ -274,7 +268,7 @@ h2w_run :: proc(t: ^testing.T, state: ^H2W_Server, exchange: proc(t: ^testing.T,
 		{
 			server_name = "localhost",
 			root_cas = roots.roots[:roots.count],
-			alpn_protocols = {"h2"},
+			next_protos = {"h2"},
 			handshake_timeout = 5 * time.Second,
 		},
 	)
@@ -675,8 +669,7 @@ h2_reset_allowance_refills_and_tolerates_ordinary_cancellation :: proc(t: ^testi
 	testing.expect_value(t, limits.unproductive_frames, H2_RESET_BURST)
 	if !testing.expect(
 		t,
-		h2.connection_init(&session.engine, {role = .Server, limits = limits}, {max_stream_capacity = 16}, context.allocator).kind ==
-		.None,
+		h2.connection_init(&session.engine, {role = .Server, limits = limits}, {max_stream_capacity = 16}, context.allocator) == nil,
 	) {
 		return
 	}
@@ -697,7 +690,7 @@ h2_reset_allowance_refills_and_tolerates_ordinary_cancellation :: proc(t: ^testi
 	at := 0
 	for _ in 0 ..< 4096 {
 		fed := h2.connection_feed(&session.engine, wire[at:], 0)
-		if !testing.expect_value(t, fed.error.kind, h2.Error_Kind.None) {
+		if !testing.expect(t, fed.error == nil) {
 			return
 		}
 		at += fed.consumed
@@ -744,8 +737,7 @@ h2_failed_connection_waits_only_for_what_it_wrote :: proc(t: ^testing.T) {
 	session.limits = h2_make_limits(8)
 	if !testing.expect(
 		t,
-		h2.connection_init(&session.engine, {role = .Server, limits = session.limits}, {max_stream_capacity = 16}, context.allocator).kind ==
-		.None,
+		h2.connection_init(&session.engine, {role = .Server, limits = session.limits}, {max_stream_capacity = 16}, context.allocator) == nil,
 	) {
 		return
 	}
@@ -1148,8 +1140,7 @@ h2_tunnel_data_waits_in_its_stream_until_it_is_read :: proc(t: ^testing.T) {
 	session.limits = h2_make_limits(8)
 	if !testing.expect(
 		t,
-		h2.connection_init(&session.engine, {role = .Server, limits = session.limits}, {max_stream_capacity = 16}, context.allocator).kind ==
-		.None,
+		h2.connection_init(&session.engine, {role = .Server, limits = session.limits}, {max_stream_capacity = 16}, context.allocator) == nil,
 	) {
 		return
 	}
@@ -1170,7 +1161,7 @@ h2_tunnel_data_waits_in_its_stream_until_it_is_read :: proc(t: ^testing.T) {
 	at := 0
 	for _ in 0 ..< 64 {
 		fed := h2.connection_feed(&session.engine, wire[at:], 0)
-		if !testing.expect_value(t, fed.error.kind, h2.Error_Kind.None) {
+		if !testing.expect(t, fed.error == nil) {
 			return
 		}
 		at += fed.consumed
@@ -1217,15 +1208,15 @@ h2_tunnel_data_waits_in_its_stream_until_it_is_read :: proc(t: ^testing.T) {
 	_, queued := h2.connection_poll(&session.engine)
 	testing.expect(t, !queued, "the tunnel's DATA event was held back")
 	testing.expect_value(t, h2_upgrade_unread(&tunnel), 5)
-	testing.expect_value(t, h2_upgrade_wait(&tunnel, true, false, {}).kind, async.Error_Kind.None)
+	testing.expect(t, h2_upgrade_wait(&tunnel, true, false, {}) == nil)
 
 	buffer: [4]u8
 	n, error := h2_upgrade_read(&tunnel, buffer[:], {})
-	testing.expect(t, error.kind == .None && string(buffer[:n]) == "abcd")
+	testing.expect(t, error == nil && string(buffer[:n]) == "abcd")
 	n, error = h2_upgrade_read(&tunnel, buffer[:], {})
-	testing.expect(t, error.kind == .None && string(buffer[:n]) == "e")
+	testing.expect(t, error == nil && string(buffer[:n]) == "e")
 	n, error = h2_upgrade_read(&tunnel, buffer[:], {})
-	testing.expect(t, n == 0 && error.kind == .Pending)
+	testing.expect(t, n == 0 && error == .Pending)
 	testing.expect_value(t, h2_upgrade_unread(&tunnel), 0)
 }
 

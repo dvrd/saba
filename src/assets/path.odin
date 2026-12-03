@@ -81,6 +81,72 @@ root_directory :: proc(directory: string, allocator: mem.Allocator) -> (string, 
 	return absolute, nil
 }
 
+// Open the path module_file already checked. The open is non-blocking so a FIFO
+// planted in that window cannot stall a worker, and the fd is kept only when
+// fstat says it is a regular file whose own path is still inside root. F_GETPATH
+// (Darwin) or /proc/self/fd (Linux) supplies that path; the string passed to
+// open is not it. An in-root symlink stays open: its fd path is the target,
+// which module_file would have allowed, so the last component is followed.
+// The caller owns the returned handle. Any failure closes it.
+open_contained :: proc(root, path: string) -> (file: ^os.File, error: os.Error, allowed: bool) {
+	trimmed := strings.trim_right(root, "/")
+	if trimmed == "" {
+		return
+	}
+
+	opened, open_error := os.open(path, {.Read, .Non_Blocking})
+	if open_error != nil {
+		return nil, open_error, false
+	}
+
+	stat: posix.stat_t
+	if posix.fstat(posix.FD(os.fd(opened)), &stat) != .OK || !posix.S_ISREG(stat.st_mode) {
+		os.close(opened)
+		return nil, nil, false
+	}
+
+	if !fd_path_in_root(opened, trimmed) {
+		os.close(opened)
+		return nil, nil, false
+	}
+
+	return opened, nil, true
+}
+
+// Same prefix module_file requires: root without trailing slashes, then '/'.
+fd_path_in_root :: proc(file: ^os.File, trimmed: string) -> bool {
+	prefix := fmt.tprintf("%s/", trimmed)
+
+	when ODIN_OS == .Darwin {
+		// Not declared by core:sys/posix. Darwin <sys/fcntl.h> and
+		// core/os/file_posix_darwin.odin both use 50.
+		F_GETPATH :: 50
+		buf: [posix.PATH_MAX]byte
+		if posix.fcntl(posix.FD(os.fd(file)), posix.FCNTL_Cmd(F_GETPATH), &buf) != 0 || buf[0] == 0 {
+			return false
+		}
+		n := 0
+		for n < len(buf) && buf[n] != 0 {
+			n += 1
+		}
+		if n == 0 || n == len(buf) {
+			return false
+		}
+		return strings.has_prefix(string(buf[:n]), prefix)
+	} else when ODIN_OS == .Linux {
+		link := fmt.tprintf("/proc/self/fd/%d", int(os.fd(file)))
+		name := strings.clone_to_cstring(link, context.temp_allocator)
+		buf: [posix.PATH_MAX]byte
+		size := posix.readlink(name, raw_data(buf[:]), uint(len(buf)))
+		if size < 1 || int(size) >= len(buf) {
+			return false
+		}
+		return strings.has_prefix(string(buf[:size]), prefix)
+	} else {
+		#panic("open_contained reads an fd path on Darwin and Linux only")
+	}
+}
+
 module_relative_ok :: proc(relative: string) -> bool {
 	for c in relative {
 		if c < 32 || c == 127 || c == '\\' || c == ':' {

@@ -42,7 +42,7 @@ serve_assets :: proc(request: ^Request, caches: []Asset_Cache, development := fa
 				limit = DEFAULT_ASSET_LIMITS.max_file_bytes
 			}
 
-			body, read_error := read_limited(path, limit, request.allocator)
+			body, read_error := read_limited(path, limit, request.allocator, root = cache.mount.directory)
 
 			if read_error.kind != .None {
 				log.errorf("Could not read asset: %s", path)
@@ -406,8 +406,8 @@ serve_file_stream :: proc(request: ^Request, root, relative: string, config := F
 	if !found || !allowed {
 		return not_found(request)
 	}
-	file, open_error := os.open(path)
-	if open_error != nil {
+	file, open_error, contained := open_contained(canonical_root, path)
+	if open_error != nil || !contained {
 		return not_found(request)
 	}
 	transferred := false
@@ -1035,7 +1035,7 @@ preload_directory :: proc(
 		}
 
 		remaining := l.max_total_bytes - counts.bytes
-		body, read := read_limited(path, max(1, min(l.max_file_bytes, remaining)), allocator)
+		body, read := read_limited(path, max(1, min(l.max_file_bytes, remaining)), allocator, root = cache.mount.directory)
 
 		if read.kind != .None {
 			if read.kind == .Limit_Exceeded {

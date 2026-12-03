@@ -1,6 +1,7 @@
 #+build darwin,linux
 package saba_assets
 
+import core "../core"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -87,4 +88,56 @@ asset_symlinks_cannot_escape_a_mount :: proc(t: ^testing.T) {
 	response, matched := serve_assets(&request, caches, true)
 	testing.expect(t, matched)
 	testing.expect_value(t, response.status, .Not_Found)
+}
+
+// The fd path, not the string module_file checked, has to stay inside the root.
+// A link to another file in the root is that file. A link out of the root is not.
+@(test)
+contained_file_is_the_inode_inside_the_root :: proc(t: ^testing.T) {
+	directory := asset_test_directory()
+	defer delete(directory)
+	defer os.remove_all(directory)
+	root, root_error := root_directory(directory, context.temp_allocator)
+	testing.expect(t, root_error == nil)
+	asset_test_write(directory, "plain.txt", "plain")
+	assert(os.make_directory(fmt.tprintf("%s/sub", directory)) == nil)
+	asset_test_write(directory, "sub/target.txt", "inside")
+	assert(os.symlink("sub/target.txt", fmt.tprintf("%s/link.txt", directory)) == nil)
+	outside := asset_test_directory()
+	defer delete(outside)
+	defer os.remove_all(outside)
+	asset_test_write(outside, "secret.txt", "outside")
+	assert(os.symlink(fmt.tprintf("%s/secret.txt", outside), fmt.tprintf("%s/escape.txt", directory)) == nil)
+
+	plain, plain_error := read_limited(fmt.tprintf("%s/plain.txt", root), 64, root = root)
+	testing.expect_value(t, plain_error.kind, .None)
+	testing.expect_value(t, string(plain), "plain")
+	delete(plain)
+
+	linked, link_error := read_limited(fmt.tprintf("%s/link.txt", root), 64, root = root)
+	testing.expect_value(t, link_error.kind, .None)
+	testing.expect_value(t, string(linked), "inside")
+	delete(linked)
+
+	escaped, escape_error := read_limited(fmt.tprintf("%s/escape.txt", root), 64, root = root)
+	testing.expect_value(t, escape_error.kind, .Invalid_Input)
+	testing.expect(t, escaped == nil)
+
+	request := Request {
+		allocator = context.temp_allocator,
+		method    = "GET",
+	}
+	served := serve_file_stream(&request, root, "plain.txt")
+	testing.expect_value(t, served.status, core.HTTP_Status.OK)
+	testing.expect_value(t, served.stream.content_length, i64(len("plain")))
+	core.discard_response(&served)
+	core.discard_response(&served)
+	followed := serve_file_stream(&request, root, "link.txt")
+	testing.expect_value(t, followed.status, core.HTTP_Status.OK)
+	testing.expect_value(t, followed.stream.content_length, i64(len("inside")))
+	core.discard_response(&followed)
+	core.discard_response(&followed)
+	refused := serve_file_stream(&request, root, "escape.txt")
+	testing.expect_value(t, refused.status, core.HTTP_Status.Not_Found)
+	core.discard_response(&refused)
 }

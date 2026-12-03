@@ -647,20 +647,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		return .Failed
 	}
 	out.status = int(response.status)
-	extra := 0
-
-	if task.request.method == "HEAD" && http.response_body_allowed(int(response.status)) {
-		extra = 1
-
-		for field in response.headers {
-			if strings.equal_fold(field.name, "content-length") {
-				extra = 0
-				break
-			}
-		}
-	}
-
-	headers, he := make([]http3.Field, len(response.headers) + extra + 1, task.request.allocator)
+	headers, he := make([]http3.Field, len(response.headers) + 2, task.request.allocator)
 	if he != nil {
 		return .Failed
 	}
@@ -693,28 +680,48 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		count += 1
 	}
 
-	if representable && extra != 0 {
+	code := int(response.status)
+	length_allowed := code >= 200 && code != 204 && code != 304 &&
+		(http.response_body_allowed(code, task.request.method) || task.request.method == "HEAD")
+
+	if representable && length_allowed {
 		length := i64(len(response.body))
 		if stream_present(response.stream) {
 			length = response.stream.content_length
 		}
 
 		if length >= 0 {
-			storage, error := make([]u8, 32, task.request.allocator)
-			if error != nil {
-				return .Failed
+			date_present := false
+			for i in 0 ..< count {
+				if headers[i].name == "date" {
+					date_present = true
+					break
+				}
 			}
-			headers[count] = {
-				name  = "content-length",
-				value = strconv.write_int(storage, length, 10),
+			reserve_date := code >= 200 && !date_present
+			required := 1
+			if reserve_date {
+				required += 1
 			}
-			count += 1
+			if count + required > HTTP3_RESPONSE_FIELDS {
+				representable = false
+			} else {
+				storage, error := make([]u8, 32, task.request.allocator)
+				if error != nil {
+					return .Failed
+				}
+				headers[count] = {
+					name  = "content-length",
+					value = strconv.write_int(storage, length, 10),
+				}
+				count += 1
+			}
 		}
 	}
 
 	// A final response carries Date unless the handler set one. A section that
 	// is already full keeps the handler's fields and leaves Date off.
-	if representable && int(response.status) >= 200 && count < HTTP3_RESPONSE_FIELDS {
+	if representable && code >= 200 && count < HTTP3_RESPONSE_FIELDS {
 		dated := false
 		for i in 0 ..< count {
 			if headers[i].name == "date" {
@@ -800,7 +807,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 HTTP3_RESPONSE_FIELDS :: 63
 
 http3_skip_response_header :: proc(lower: string) -> bool {
-	return http.response_header_forbidden_h2_h3(lower)
+	return lower == "content-length" || http.response_header_forbidden_h2_h3(lower)
 }
 
 // A field the HTTP/3 wire layer will accept: a lowercase token name, and a

@@ -3,7 +3,7 @@ import {
   Fragment, getSlotRow, jsx, keyed, mount, ownSlotWindow, prepareSlotBindings,
   releaseSlotNodes, signal, watchSlotOwner,
 } from "./dom.js";
-import {isScalarRecord} from "./scalar-records.js";
+import {isScalarRecord, plainRecord} from "./scalar-records.js";
 export {scalarRecord} from "./scalar-records.js";
 
 const empty = Symbol("unbound slot");
@@ -195,6 +195,7 @@ function scalarWindow(host, renderRow) {
         const slot = plan.next[i], record = records[i];
         if (slot.record === record) continue;
         if (isScalarRecord(record) && descriptor.fields.every(field => Object.hasOwn(record, field))) continue;
+        if (plainRecord(record, descriptor.fields)) continue;
         bindings ||= new Map();
         bindings.set(slot, prepareSlotBindings(slot.element, slot.text, renderRow, record, trackedWrite));
       }

@@ -1,6 +1,7 @@
 package saba_core
 
 import "core:mem"
+import "core:strings"
 import "core:testing"
 
 // A head of `size` bytes: one padded field, ending in the blank line.
@@ -68,4 +69,63 @@ json_media_type_ignores_parameters_and_surrounding_space :: proc(t: ^testing.T) 
 			sample.status,
 		)
 	}
+}
+
+@(test)
+absolute_form_publishes_one_authority_host :: proc(t: ^testing.T) {
+	headers: [REQUEST_HEADER_COUNT_LIMIT]Header
+	request, status := parse_request(
+		"GET http://a.example/path HTTP/1.1\r\nHost: A.Example\r\nX-Test: kept\r\n\r\n",
+		headers[:],
+	)
+	testing.expect_value(t, status, HTTP_Status.None)
+	testing.expect_value(t, header_value(&request, "Host"), "a.example")
+
+	host_count := 0
+	for header in request.headers {
+		if strings.equal_fold(header.name, "Host") {
+			host_count += 1
+		}
+	}
+	testing.expect_value(t, host_count, 1)
+}
+
+@(test)
+absolute_form_rejects_a_mismatched_host :: proc(t: ^testing.T) {
+	headers: [REQUEST_HEADER_COUNT_LIMIT]Header
+	_, status := parse_request(
+		"GET http://a.example/path HTTP/1.1\r\nhOsT: b.example\r\n\r\n",
+		headers[:],
+	)
+	testing.expect_value(t, status, HTTP_Status.Bad_Request)
+}
+
+@(test)
+origin_form_preserves_its_host_header :: proc(t: ^testing.T) {
+	headers: [REQUEST_HEADER_COUNT_LIMIT]Header
+	request, status := parse_request(
+		"GET /path HTTP/1.1\r\nHost: a.example\r\nX-Test: kept\r\n\r\n",
+		headers[:],
+	)
+	testing.expect_value(t, status, HTTP_Status.None)
+	testing.expect_value(t, request.path, "/path")
+	testing.expect_value(t, len(request.headers), 2)
+	testing.expect_value(t, request.headers[0].name, "Host")
+	testing.expect_value(t, request.headers[0].value, "a.example")
+	testing.expect_value(t, request.headers[1].name, "X-Test")
+	testing.expect_value(t, request.headers[1].value, "kept")
+}
+
+@(test)
+absolute_form_without_host_publishes_its_authority :: proc(t: ^testing.T) {
+	headers: [REQUEST_HEADER_COUNT_LIMIT]Header
+	request, status := parse_request(
+		"GET http://a.example/path HTTP/1.0\r\nX-Test: kept\r\n\r\n",
+		headers[:],
+	)
+	testing.expect_value(t, status, HTTP_Status.None)
+	testing.expect_value(t, header_value(&request, "Host"), "a.example")
+	testing.expect_value(t, len(request.headers), 2)
+	testing.expect_value(t, request.headers[1].name, "Host")
+	testing.expect_value(t, request.headers[1].value, "a.example")
 }

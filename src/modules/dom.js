@@ -929,20 +929,36 @@ export function trusted(value) {
 
 // The URL parser removes tabs and newlines and ignores leading control
 // characters and spaces before it reads the scheme.
+function normalizedURL(text) {
+  return text.replace(/[\t\n\r]/g, "").replace(/^[\u0000- ]+/, "");
+}
+
 function scriptURL(text) {
-  return /^javascript:/i.test(text.replace(/[\t\n\r]/g, "").replace(/^[\u0000- ]+/, ""));
+  return /^javascript:/i.test(normalizedURL(text));
 }
 
 // Exported for compiled code that writes attributes without the runtime.
-export function checkedAttribute(name, value) {
+export function checkedAttribute(name, value, tag = "") {
   if (value?.type === trustedType) return value.value;
   const key = name.toLowerCase();
   // Anything but an absent or boolean value is written as its string.
   if (key === "srcdoc" && value != null && typeof value !== "boolean") {
     throw new TypeError("srcdoc is markup. Pass trusted(markup) if its source is trusted.");
   }
-  if (urlAttributes.has(key) && value != null && typeof value !== "boolean" && scriptURL(String(value))) {
-    throw new TypeError(`Refusing a javascript: URL in ${name}. Use an event handler, or trusted(url).`);
+  if (urlAttributes.has(key) && value != null && typeof value !== "boolean") {
+    const text = String(value);
+    if (scriptURL(text)) {
+      throw new TypeError(`Refusing a javascript: URL in ${name}. Use an event handler, or trusted(url).`);
+    }
+    const normalized = normalizedURL(text);
+    if (/^vbscript:/i.test(normalized)) {
+      throw new TypeError(`Refusing a vbscript: URL in ${name}. Use trusted(url) if its source is trusted.`);
+    }
+    const documentSource = key === "href" || key === "action" || key === "formaction" ||
+      key === "xlink:href" || (key === "src" && ["iframe", "embed", "object"].includes(tag.toLowerCase()));
+    if (documentSource && /^data:/i.test(normalized)) {
+      throw new TypeError(`Refusing a data: URL in ${name}. Use trusted(url) if its source is trusted.`);
+    }
   }
   return value;
 }
@@ -954,7 +970,7 @@ function writeAttribute(node, name, value, previous) {
   }
   if (name === "className") name = "class";
   if (name === "htmlFor") name = "for";
-  value = checkedAttribute(name, value);
+  value = checkedAttribute(name, value, node.localName);
   if (node.namespaceURI === html && liveProperties.has(name) && name in node) {
     const desired = name === "value" ? String(value ?? "") : Boolean(value);
     if (node[name] !== desired) node[name] = desired;

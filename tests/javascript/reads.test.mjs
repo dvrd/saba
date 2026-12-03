@@ -89,6 +89,83 @@ test('remembered revisions are bounded and watched keys are never forgotten', as
   partition.dispose();
 });
 
+test('confirm keeps its published key and refreshes other live family members', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader, {
+    familyFor: () => 'items',
+    revisionOf: (_, value) => value.revision,
+  });
+  const owner = new AbortController();
+  const first = partition.read(['item', 'first'], owner.signal);
+  const second = partition.read(['item', 'second'], owner.signal);
+  await tick();
+  requests[0].resolve({ revision: 1, label: 'first' });
+  requests[1].resolve({ revision: 3, label: 'second' });
+  await tick();
+
+  const confirmed = { revision: 2, label: 'confirmed' };
+  const confirmation = partition.confirm(['item', 'first'], confirmed);
+  await tick();
+  assert.equal(first.state().status, 'ready');
+  assert.deepEqual(first.state().value, confirmed);
+  assert.equal(requests.filter(request => request.key[1] === 'first').length, 1,
+    'the published key was not loaded again');
+  assert.equal(requests.filter(request => request.key[1] === 'second').length, 2,
+    'the other live family member was loaded again');
+  assert.equal(second.state().status, 'refreshing');
+
+  requests[2].resolve({ revision: 4, label: 'refreshed second' });
+  await confirmation;
+  await tick();
+  assert.deepEqual(first.state().value, confirmed);
+  assert.deepEqual(second.state().value, { revision: 4, label: 'refreshed second' });
+  partition.dispose();
+});
+
+test('confirm does not reload its only live key', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader, { revisionOf: (_, value) => value.revision });
+  const owner = new AbortController();
+  const handle = partition.read(['item', 'only'], owner.signal);
+  await tick();
+  requests[0].resolve({ revision: 1, label: 'initial' });
+  await tick();
+
+  const confirmed = { revision: 2, label: 'confirmed' };
+  const confirmation = partition.confirm(['item', 'only'], confirmed);
+  await tick();
+  await confirmation;
+  assert.equal(handle.state().status, 'ready');
+  assert.deepEqual(handle.state().value, confirmed);
+  assert.equal(requests.length, 1, 'confirm did not load the published key again');
+  partition.dispose();
+});
+
+test('a rejected confirm revision still reloads its key', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader, { revisionOf: (_, value) => value.revision });
+  const owner = new AbortController();
+  const handle = partition.read(['item', 'versioned'], owner.signal);
+  await tick();
+  requests[0].resolve({ revision: 5, label: 'current' });
+  await tick();
+
+  const confirmation = partition.confirm(['item', 'versioned'], { revision: 4, label: 'stale' });
+  await tick();
+  assert.equal(handle.state().status, 'refreshing');
+  assert.deepEqual(handle.state().value, { revision: 5, label: 'current' },
+    'the rejected value was not published');
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1].key, ['item', 'versioned']);
+
+  requests[1].resolve({ revision: 6, label: 'fresh' });
+  await confirmation;
+  await tick();
+  assert.equal(handle.state().status, 'ready');
+  assert.deepEqual(handle.state().value, { revision: 6, label: 'fresh' });
+  partition.dispose();
+});
+
 test('a restored document shows nothing until its identity is verified', async () => {
   const { requests, loader } = heldLoader();
   let who = { session: 'alice', tenant: 'acme' }, checks = 0, changed = null;

@@ -1022,7 +1022,11 @@ queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 
 	prepared := response
 	// Negotiates gzip after handlers, including deferred responses, return.
+	plain := prepared.body
 	content_coding_prepare(&task.request, &prepared)
+	if !charge_replaced_body(task, plain, prepared.body) {
+		return resource_reject(task, resource_failure_status(prepared.status))
+	}
 	task.upgrade = prepared.upgrade
 	if stream_present(prepared.stream) {
 		task.response_rejected = false
@@ -1726,6 +1730,7 @@ finish_operation_resources :: proc(task: ^Connection_Task) {
 	// The lease of a body sent from the request's heap ends with the operation.
 	if heap := task.heap; heap != nil {
 		budget.release(&heap.body_lease)
+		budget.release(&heap.plain_lease)
 	}
 	_ = budget.close(task.resource_operation)
 	budget.binding_release(&task.resource_binding)
@@ -1829,6 +1834,21 @@ request_keeps_body :: proc(task: ^Connection_Task, body: []u8) -> bool {
 	budget.release(&task.heap.body_lease)
 	task.heap.body_lease = lease
 
+	return true
+}
+
+// Keep the heap body charged while content coding sends its arena replacement.
+charge_replaced_body :: proc(task: ^Connection_Task, plain, current: []u8) -> bool {
+	if raw_data(plain) == raw_data(current) || len(plain) == 0 || !request_heap_owns(task, plain) {
+		return true
+	}
+
+	lease, refused := budget.reserve(task.resource_operation, {bytes = u64(len(plain))})
+	if refused != .None {
+		return false
+	}
+	budget.release(&task.heap.plain_lease)
+	task.heap.plain_lease = lease
 	return true
 }
 

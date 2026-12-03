@@ -13,6 +13,10 @@ H3_Fields_Server :: struct {
 	ok:      bool,
 }
 
+h3_fields_empty_stream_next :: proc(_: rawptr, _: ^Stream_IO) -> Stream_Step {
+	return .Done
+}
+
 h3_fields_handler :: proc(_: rawptr, _: ^Connection, request: ^Request) -> Response {
 	switch request.path {
 	case "/hop":
@@ -33,6 +37,12 @@ h3_fields_handler :: proc(_: rawptr, _: ^Connection, request: ^Request) -> Respo
 		headers := make([]Header, 1, request.allocator)
 		headers[0] = {"x-note", "one\r\ntwo"}
 		return {status = .OK, headers = headers, body = transmute([]u8)string("split")}
+	case "/length":
+		headers := make([]Header, 1, request.allocator)
+		headers[0] = {"Content-Length", "1"}
+		return {status = .OK, headers = headers, body = transmute([]u8)string("plain")}
+	case "/unknown-length":
+		return {status = .OK, stream = {next = h3_fields_empty_stream_next, content_length = -1}}
 	}
 	return {status = .OK, body = transmute([]u8)string("plain")}
 }
@@ -46,7 +56,7 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 	testing.expect(t, http3_skip_response_header("connection"))
 	testing.expect(t, http3_skip_response_header("transfer-encoding"))
 	testing.expect(t, http3_skip_response_header(":status"))
-	testing.expect(t, !http3_skip_response_header("content-length"))
+	testing.expect(t, http3_skip_response_header("content-length"))
 	testing.expect(t, http3_field_valid("x-ok", "fine value"))
 	testing.expect(t, !http3_field_valid("x bad", "v"))
 	testing.expect(t, !http3_field_valid("x-ok", "a\nb"))
@@ -104,6 +114,32 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 	testing.expect_value(t, h3_test_body(&hop), "hop-filtered")
 	// Only x-kept survives beside whatever the transport adds itself.
 	testing.expect(t, hop.header_count >= 1 && hop.header_count <= 3)
+
+	length := exchange(endpoint, &roots, "/length")
+	testing.expect(t, length.error == .None, h3_test_error(&length))
+	testing.expect_value(t, h3_test_body(&length), "plain")
+	found_length := false
+	for i in 0 ..< length.header_count {
+		field, valid := http3.client_result_header(&length, i)
+		if !valid {
+			continue
+		}
+		if field.name == "content-length" {
+			found_length = true
+			testing.expect_value(t, field.value, "5")
+		}
+	}
+	testing.expect(t, found_length)
+
+	unknown_length := exchange(endpoint, &roots, "/unknown-length")
+	testing.expect(t, unknown_length.error == .None, h3_test_error(&unknown_length))
+	for i in 0 ..< unknown_length.header_count {
+		field, valid := http3.client_result_header(&unknown_length, i)
+		if !valid {
+			continue
+		}
+		testing.expect(t, field.name != "content-length")
+	}
 
 	flood := exchange(endpoint, &roots, "/flood")
 	testing.expect(t, flood.error == .None, h3_test_error(&flood))

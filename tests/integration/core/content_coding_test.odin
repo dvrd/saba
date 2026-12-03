@@ -12,6 +12,7 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import async "shared:async"
+import budget "shared:async/budget"
 
 coding_repeat :: proc(count: int, allocator: mem.Allocator) -> []u8 {
 	text := "Saba keeps identity available and gzips textual responses. "
@@ -233,6 +234,62 @@ content_coding_negotiates_encodings_thresholds_and_sensitive_bodies :: proc(t: ^
 	testing.expect(t, len(not_modified.headers) == 2)
 	_, encoded = coding_field(not_modified.headers, "Content-Encoding")
 	testing.expect(t, !encoded)
+}
+
+@(test)
+charge_replaced_body_holds_plain_until_request_heap_release :: proc(t: ^testing.T) {
+	plain_size := GZIP_MIN_BYTES + 512
+	fixture: Resource_Test
+	resource_test_init(&fixture, {operation_limits = budget.Limits{u64(plain_size), 1, 1}})
+	defer resource_test_finish(&fixture)
+
+	plain, plain_error := make([]u8, plain_size, request_heap_allocator(&fixture.task))
+	assert(plain_error == nil)
+	// The operation budget is exactly the plain body. The replacement is only a
+	// different block, so it stays off the arena that would reserve 16 KiB.
+	replacement, replacement_error := make([]u8, plain_size / 2)
+	assert(replacement_error == nil)
+	defer delete(replacement)
+
+	// An unchanged body and a block the request heap does not own reserve nothing.
+	testing.expect(t, charge_replaced_body(&fixture.task, plain, plain))
+	unchanged_budget, unchanged_error := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	testing.expect_value(t, unchanged_error, .None)
+	budget.release(&unchanged_budget)
+
+	outside, foreign_error := make([]u8, plain_size, context.allocator)
+	assert(foreign_error == nil)
+	defer delete(outside)
+	testing.expect(t, charge_replaced_body(&fixture.task, outside, replacement))
+	outside_budget, foreign_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	testing.expect_value(t, foreign_result, .None)
+	budget.release(&outside_budget)
+
+	// Coding replaced this heap body. Its lease consumes the remaining operation budget.
+	testing.expect(t, charge_replaced_body(&fixture.task, plain, replacement))
+	_, held_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	testing.expect_value(t, held_result, .Limit_Exceeded)
+	request_heap_release(&fixture.task)
+	released_budget, released_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	testing.expect_value(t, released_result, .None)
+	budget.release(&released_budget)
+}
+
+@(test)
+charge_replaced_body_refuses_over_budget_without_freeing_plain :: proc(t: ^testing.T) {
+	plain_size := GZIP_MIN_BYTES + 512
+	fixture: Resource_Test
+	resource_test_init(&fixture, {operation_limits = budget.Limits{u64(plain_size - 1), 1, 1}})
+	defer resource_test_finish(&fixture)
+
+	plain, plain_error := make([]u8, plain_size, request_heap_allocator(&fixture.task))
+	assert(plain_error == nil)
+	replacement, replacement_error := make([]u8, plain_size / 2)
+	assert(replacement_error == nil)
+	defer delete(replacement)
+
+	testing.expect(t, !charge_replaced_body(&fixture.task, plain, replacement))
+	testing.expect(t, request_heap_owns(&fixture.task, plain))
 }
 
 Coding_Probe :: struct {

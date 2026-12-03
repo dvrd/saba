@@ -1975,7 +1975,11 @@ h2_queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 	}
 
 	prepared := response
+	plain := prepared.body
 	content_coding_prepare(&task.request, &prepared)
+	if !charge_replaced_body(task, plain, prepared.body) {
+		return h2_request_emergency(task, .Service_Unavailable)
+	}
 	if prepared.upgrade.resume != nil ||
 	   prepared.upgrade.drop != nil ||
 	   prepared.upgrade.data != nil ||

@@ -942,3 +942,24 @@ content_coding_prepare :: proc(request: ^Request, response: ^Response) {
 		response.stream.content_length = -1
 	}
 }
+
+// One response isolated from the connection. The HTTP/3 listener allocates it,
+// an offload worker runs prepare, and the listener copies the result out before
+// the arena is destroyed. `original` is the caller's body and is not owned here.
+// A stream the worker attaches is on the process heap (`backing_allocator`), so
+// it outlives this arena.
+Content_Coding_Prepared :: struct {
+	arena:       mem.Dynamic_Arena,
+	request:     Request,
+	response:    Response,
+	source:      []u8,
+	original:    []u8,
+	transferred: bool,
+}
+
+// Offload entry. The listener submits it and does not run it.
+content_coding_worker_run :: proc(data: rawptr, _ctx: async.Offload_Work_Context) -> bool {
+	prepared := cast(^Content_Coding_Prepared)data
+	content_coding_prepare(&prepared.request, &prepared.response)
+	return true
+}

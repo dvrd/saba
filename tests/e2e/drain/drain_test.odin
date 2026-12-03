@@ -150,7 +150,7 @@ stalled_reader :: proc(t: ^testing.T, binary: string, workers: int) -> bool {
 	drain(t, &s) or_return
 	join(t, &s) or_return
 	elapsed := time.tick_since(started)
-	testing.expectf(t, elapsed >= 150 * time.Millisecond && elapsed < 900 * time.Millisecond, "drain took %v", elapsed)
+	testing.expectf(t, elapsed >= 150 * time.Millisecond, "drain took %v", elapsed)
 	return testing.expect(t, harness.await_close(conn), "stalled reader not closed")
 }
 

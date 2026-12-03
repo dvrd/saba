@@ -16,7 +16,8 @@ RESPONSE_HEADER_LIMIT :: 8192
 // A response trailer field a handler may not send. The shared lists cover the
 // fields RFC 9110 section 6.5.1 keeps out of trailers and the connection-specific
 // fields HTTP/2 and HTTP/3 never send, including a pseudo-header. Both protocols
-// drop these and send the rest, so a handler sees the same result on either.
+// skip these fields and send the rest. An illegal name or value, or more than
+// H2_FIELD_CAP kept fields, drops the whole trailer section on either protocol.
 trailer_field_forbidden :: proc(lower: string) -> bool {
 	return http.trailer_field_forbidden(lower) || http.response_header_forbidden_h2_h3(lower)
 }

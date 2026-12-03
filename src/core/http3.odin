@@ -789,8 +789,18 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 			return .Failed
 		}
 		value := http.header_value_trim(field.value)
-		if trailer_field_forbidden(name) || !http.header_name_valid(name) || !http.header_value_valid(value) {
+		if trailer_field_forbidden(name) {
 			continue
+		}
+
+		if !http.header_name_valid(name) || !http.header_value_valid(value) {
+			kept = 0
+			break
+		}
+
+		if kept == H2_FIELD_CAP {
+			kept = 0
+			break
 		}
 
 		trailers[kept] = {

@@ -8,6 +8,7 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
+import compress "shared:async/compress"
 import assets "shared:saba/assets"
 import core "shared:saba/core"
 import modules "shared:saba/modules"
@@ -91,25 +92,40 @@ delivery_prepare :: proc(
 	return pages.prepare_pages(fixture.mount, false, allocator, mods)
 }
 
-delivery_get :: proc(cache: pages.Page_Cache, path: string, allocator: mem.Allocator) -> core.Response {
+delivery_get :: proc(
+	cache: pages.Page_Cache,
+	path: string,
+	allocator: mem.Allocator,
+	headers: []core.Header = nil,
+) -> core.Response {
 	request := core.Request {
 		method    = "GET",
 		path      = path,
 		allocator = allocator,
+		headers   = headers,
 	}
 	response, _ := pages.serve_build_asset(&request, cache)
 	return response
 }
 
-delivery_archive :: proc(fixture: Delivery_Fixture, id: string, retired_at: i64, body: string) {
-	files := make(map[string]string, context.temp_allocator)
-	files["/ui/old.js"] = body
+delivery_archive_files :: proc(
+	fixture: Delivery_Fixture,
+	id: string,
+	retired_at: i64,
+	files: map[string]string,
+) {
 	data, err := json.marshal(
 		pages.Retained_Build{id = id, files = files, retired_at = retired_at},
 		allocator = context.temp_allocator,
 	)
 	assert(err == nil)
 	assert(os.write_entire_file(fmt.tprintf("%s/%s.saba-build.json", fixture.archive, id), data) == nil)
+}
+
+delivery_archive :: proc(fixture: Delivery_Fixture, id: string, retired_at: i64, body: string) {
+	files := make(map[string]string, context.temp_allocator)
+	files["/ui/old.js"] = body
+	delivery_archive_files(fixture, id, retired_at, files)
 }
 
 delivery_archived :: proc(fixture: Delivery_Fixture, id: string) -> (pages.Retained_Build, bool) {
@@ -492,6 +508,63 @@ build_responses_declare_type_and_cache_policy :: proc(t: ^testing.T) {
 		testing.expect_value(t, linker.output["/ui/copy.json"], `{"title": "Welcome"}`)
 		testing.expect(t, strings.contains(linker.output["/ui/a.js"], `"/__saba/build/g1/ui/copy.json" with {type: 'json'}`))
 	}
+}
+
+@(test)
+late_archive_encodes_only_the_requested_file :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	cache, ok := delivery_prepare(fixture, allocator)
+	if !testing.expect(t, ok, "preparing build failed") {
+		return
+	}
+
+	first_body := strings.repeat("export const first = 'archive text';\n", 1024, context.temp_allocator)
+	second_body := strings.repeat("export const second = 'archive text';\n", 1024, context.temp_allocator)
+	files := make(map[string]string, context.temp_allocator)
+	files["/ui/first.js"] = first_body
+	files["/ui/second.js"] = second_body
+	now := time.to_unix_seconds(time.now())
+	delivery_archive_files(fixture, "late-generation", now - 60, files)
+
+	first_url := "/__saba/build/late-generation/ui/first.js"
+	first := delivery_get(cache, first_url, allocator, {{"Accept-Encoding", "br"}})
+	testing.expect_value(t, first.status, core.HTTP_Status.OK)
+	testing.expect_value(t, field(first, "Content-Encoding"), "br")
+	first_decoded: [dynamic]u8
+	defer delete(first_decoded)
+	testing.expect_value(
+		t,
+		compress.brotli_decompress(&first_decoded, first.body, expected_output_size = len(first_body)),
+		nil,
+	)
+	testing.expect_value(t, string(first_decoded[:]), first_body)
+
+	second := delivery_get(
+		cache,
+		"/__saba/build/late-generation/ui/second.js",
+		allocator,
+		{{"Accept-Encoding", "br"}},
+	)
+	testing.expect_value(t, second.status, core.HTTP_Status.OK)
+	testing.expect_value(t, field(second, "Content-Encoding"), "br")
+	second_decoded: [dynamic]u8
+	defer delete(second_decoded)
+	testing.expect_value(
+		t,
+		compress.brotli_decompress(&second_decoded, second.body, expected_output_size = len(second_body)),
+		nil,
+	)
+	testing.expect_value(t, string(second_decoded[:]), second_body)
+
+	identity := delivery_get(cache, first_url, allocator)
+	testing.expect_value(t, identity.status, core.HTTP_Status.OK)
+	testing.expect_value(t, field(identity, "Content-Encoding"), "")
+	testing.expect_value(t, string(identity.body), first_body)
 }
 
 // Finding 6: every refusal says why.

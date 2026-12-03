@@ -245,35 +245,34 @@ charge_replaced_body_holds_plain_until_request_heap_release :: proc(t: ^testing.
 
 	plain, plain_error := make([]u8, plain_size, request_heap_allocator(&fixture.task))
 	assert(plain_error == nil)
-	replacement, replacement_error := make(
-		[]u8,
-		plain_size / 2,
-		mem.dynamic_arena_allocator(&fixture.task.arena),
-	)
+	// The operation budget is exactly the plain body. The replacement is only a
+	// different block, so it stays off the arena that would reserve 16 KiB.
+	replacement, replacement_error := make([]u8, plain_size / 2)
 	assert(replacement_error == nil)
+	defer delete(replacement)
 
 	// An unchanged body and a block the request heap does not own reserve nothing.
 	testing.expect(t, charge_replaced_body(&fixture.task, plain, plain))
-	whole_budget, unchanged_error := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	unchanged_budget, unchanged_error := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
 	testing.expect_value(t, unchanged_error, .None)
-	budget.release(&whole_budget)
+	budget.release(&unchanged_budget)
 
-	foreign, foreign_error := make([]u8, plain_size, context.allocator)
+	outside, foreign_error := make([]u8, plain_size, context.allocator)
 	assert(foreign_error == nil)
-	defer delete(foreign)
-	testing.expect(t, charge_replaced_body(&fixture.task, foreign, replacement))
-	whole_budget, foreign_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	defer delete(outside)
+	testing.expect(t, charge_replaced_body(&fixture.task, outside, replacement))
+	outside_budget, foreign_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
 	testing.expect_value(t, foreign_result, .None)
-	budget.release(&whole_budget)
+	budget.release(&outside_budget)
 
 	// Coding replaced this heap body. Its lease consumes the remaining operation budget.
 	testing.expect(t, charge_replaced_body(&fixture.task, plain, replacement))
 	_, held_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
 	testing.expect_value(t, held_result, .Limit_Exceeded)
 	request_heap_release(&fixture.task)
-	whole_budget, released_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	released_budget, released_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
 	testing.expect_value(t, released_result, .None)
-	budget.release(&whole_budget)
+	budget.release(&released_budget)
 }
 
 @(test)
@@ -285,12 +284,9 @@ charge_replaced_body_refuses_over_budget_without_freeing_plain :: proc(t: ^testi
 
 	plain, plain_error := make([]u8, plain_size, request_heap_allocator(&fixture.task))
 	assert(plain_error == nil)
-	replacement, replacement_error := make(
-		[]u8,
-		plain_size / 2,
-		mem.dynamic_arena_allocator(&fixture.task.arena),
-	)
+	replacement, replacement_error := make([]u8, plain_size / 2)
 	assert(replacement_error == nil)
+	defer delete(replacement)
 
 	testing.expect(t, !charge_replaced_body(&fixture.task, plain, replacement))
 	testing.expect(t, request_heap_owns(&fixture.task, plain))

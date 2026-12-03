@@ -185,6 +185,27 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				return .Done
 			}
 			n, err := transport_read(task, task.header, task.deadline)
+			if n > 0 {
+				if !keep_alive_begin_request(task, n) {
+					return .Done
+				}
+				if err == .Pending {
+					return .Waiting
+				}
+				// A finished head is a request even when this read also ended the connection.
+				if err == nil || http1.request_head_length(string(task.header[:task.header_used])) >= 0 {
+					continue
+				}
+				if async.is_timeout(err) {
+					observe_io_error(task, err)
+					if !queue_response(task, {status = .Request_Timeout}) {
+						return .Done
+					}
+					continue
+				}
+				observe_io_error(task, err)
+				return .Done
+			}
 			if err == .Pending {
 				return .Waiting
 			}
@@ -192,10 +213,6 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			if err != nil || n == 0 {
 				return .Done
 			}
-			if !keep_alive_begin_request(task, n) {
-				return .Done
-			}
-			continue
 		case .Headers:
 			if deadline_expired(conn.read_deadline) {
 				if task.observed {
@@ -244,6 +261,25 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			}
 
 			n, err := transport_read(task, task.header[task.header_used:], task.deadline)
+			if n > 0 {
+				if task.header_used == 0 {
+					// A connection that never sends a byte is not a request.
+					if !task.observed {
+						observe_start(task)
+					}
+					task.deadline = task.header_deadline
+					conn.read_deadline = task.header_read_deadline
+				}
+
+				if task.observed {
+					task.event.bytes_received += u64(n)
+				}
+			}
+			task.header_used += n
+
+			if http1.request_head_length(string(task.header[:task.header_used])) >= 0 {
+				continue
+			}
 			if err == .Pending {
 				return .Waiting
 			}
@@ -260,23 +296,6 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				observe_io_error(task, err)
 				return .Done
 			}
-
-			if n > 0 {
-				if task.header_used == 0 {
-					// A connection that never sends a byte is not a request.
-					if !task.observed {
-						observe_start(task)
-					}
-					task.deadline = task.header_deadline
-					conn.read_deadline = task.header_read_deadline
-				}
-
-				if task.observed {
-					task.event.bytes_received += u64(n)
-				}
-			}
-
-			task.header_used += n
 		case .Body:
 			if task.continue_pending {
 				if waiting, failed := continue_write(task); failed {
@@ -315,6 +334,15 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 			}
 
 			n, err := task_read(task, task.request.body[task.body_used:])
+			task.body_used += n
+			if n > 0 {
+				transfer_progress(task, false, n)
+			}
+
+			// A full buffer is not a finished body: storage grows up to body_target.
+			if task.body_used >= task.body_target {
+				continue
+			}
 			if err == .Pending {
 				return .Waiting
 			}
@@ -340,11 +368,6 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				return .Done
 			}
 
-			task.body_used += n
-			if n > 0 {
-				transfer_progress(task, false, n)
-			}
-
 		case .Chunked_Body:
 			if task.continue_pending {
 				if waiting, failed := continue_write(task); failed {
@@ -361,41 +384,20 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				continue
 			}
 
+			read_error: async.Error
+			read_count := 0
+			read_attempted := false
 			if len(conn.read_buffer) == 0 {
+				read_attempted = true
 				n, error := transport_read(task, task.chunked.input[:], task.deadline)
-				if error == .Pending {
-					return .Waiting
+				read_count, read_error = n, error
+				if n > 0 {
+					conn.read_buffer = task.chunked.input[:n]
+					transfer_progress(task, false, n)
 				}
-
-				if error != nil {
-					observe_io_error(task, error)
-
-					if async.is_timeout(error) || (error == .EOF || error == net.Connection_Error.Peer_Closed) {
-						status: HTTP_Status = .Bad_Request
-						if async.is_timeout(error) {
-							status = .Request_Timeout
-						}
-						if !queue_response(task, {status = status, close_connection = true}) {
-							return .Done
-						}
-						continue
-					}
-
-					return .Done
-				}
-
-				if n == 0 {
-					if !queue_response(task, {status = .Bad_Request, close_connection = true}) {
-						return .Done
-					}
-					continue
-				}
-
-				conn.read_buffer = task.chunked.input[:n]
-				transfer_progress(task, false, n)
 			}
 
-			consumed, written, done, error := http1.chunk_decoder_feed(
+			consumed, written, done, decode_error := http1.chunk_decoder_feed(
 				&task.chunked.decoder,
 				conn.read_buffer,
 				task.request.body[task.body_used:],
@@ -406,9 +408,52 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				task.event.bytes_received += u64(consumed)
 			}
 
-			if error != nil {
+			if decode_error != nil {
 				observe_failure(task, .Protocol_Error)
-				if !queue_response(task, {status = chunk_error_status(error), close_connection = true}) {
+				if !queue_response(task, {status = chunk_error_status(decode_error), close_connection = true}) {
+					return .Done
+				}
+				continue
+			}
+
+			if done {
+				if deadline_expired(conn.read_deadline) {
+					if !queue_response(task, {status = .Request_Timeout, close_connection = true}) {
+						return .Done
+					}
+					continue
+				}
+
+				task.request.body = task.request.body[:task.body_used]
+				task.request.content_length = task.body_used
+				conn.read_deadline = {}
+				task.phase = .Dispatch
+				continue
+			}
+
+			if read_error == .Pending {
+				return .Waiting
+			}
+
+			if read_error != nil {
+				observe_io_error(task, read_error)
+
+				if async.is_timeout(read_error) || (read_error == .EOF || read_error == net.Connection_Error.Peer_Closed) {
+					status: HTTP_Status = .Bad_Request
+					if async.is_timeout(read_error) {
+						status = .Request_Timeout
+					}
+					if !queue_response(task, {status = status, close_connection = true}) {
+						return .Done
+					}
+					continue
+				}
+
+				return .Done
+			}
+
+			if read_attempted && read_count == 0 {
+				if !queue_response(task, {status = .Bad_Request, close_connection = true}) {
 					return .Done
 				}
 				continue
@@ -427,19 +472,6 @@ handle_http :: proc(data: rawptr) -> async.Resume_Result {
 				continue
 			}
 
-			if done {
-				if deadline_expired(conn.read_deadline) {
-					if !queue_response(task, {status = .Request_Timeout, close_connection = true}) {
-						return .Done
-					}
-					continue
-				}
-
-				task.request.body = task.request.body[:task.body_used]
-				task.request.content_length = task.body_used
-				conn.read_deadline = {}
-				task.phase = .Dispatch
-			}
 		case .Dispatch:
 			response := dispatch_request(task)
 			if !queue_response(task, response) {

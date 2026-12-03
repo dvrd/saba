@@ -119,6 +119,7 @@ module_mounts_can_skip_prepared_encodings :: proc(t: ^testing.T) {
 		return
 	}
 	testing.expect(t, encoded_representation.brotli.body != nil || encoded_representation.gzip.body != nil)
+	testing.expect(t, encoded_representation.prepared)
 
 	identity_representation, identity_found := identity[0].files["payload.js"]
 	if !testing.expect(t, identity_found) {
@@ -127,4 +128,5 @@ module_mounts_can_skip_prepared_encodings :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(identity_representation.body), source)
 	testing.expect(t, identity_representation.gzip.body == nil)
 	testing.expect(t, identity_representation.brotli.body == nil)
+	testing.expect(t, identity_representation.prepared)
 }

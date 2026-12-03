@@ -597,6 +597,9 @@ compile_module_directory :: proc(
 				transmute([]u8)output,
 				"text/javascript; charset=utf-8",
 			)
+			stored := cache.files[key]
+			stored.prepared = true
+			cache.files[key] = stored
 		}
 		counts.files += 1
 		counts.bytes += len(output) + extra

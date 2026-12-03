@@ -182,6 +182,7 @@ prepare_templates :: proc(
 	mounts: []modules.Module_Cache,
 	allocator: mem.Allocator,
 	limits := assets.Asset_Limits{},
+	development := false,
 ) -> bool {
 	if len(config.pages) == 0 {
 		return true
@@ -414,21 +415,39 @@ prepare_templates :: proc(
 	for document in pending {
 		html, _ := strings.replace_all(document.html, placeholder, id)
 		doc := &build.documents[document.pattern]
-		doc.variants[document.language], _ = assets.prepare_encoded_representation(
-			transmute([]u8)html,
-			"text/html; charset=utf-8",
-			allocator,
-		)
+		if development {
+			doc.variants[document.language], _ = assets.prepare_encoded_representation(
+				transmute([]u8)html,
+				"text/html; charset=utf-8",
+				allocator,
+				level = core.BROTLI_DYNAMIC_LEVEL,
+			)
+		} else {
+			doc.variants[document.language], _ = assets.prepare_encoded_representation(
+				transmute([]u8)html,
+				"text/html; charset=utf-8",
+				allocator,
+			)
+		}
 	}
 	linked := make(map[string]string)
 	for key in keys {
 		source, _ := strings.replace_all(linker.output[key], placeholder, id)
 		linked[key] = source
-		build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
-			transmute([]u8)source,
-			build_content_type(key),
-			allocator,
-		)
+		if development {
+			build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
+				transmute([]u8)source,
+				build_content_type(key),
+				allocator,
+				level = core.BROTLI_DYNAMIC_LEVEL,
+			)
+		} else {
+			build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
+				transmute([]u8)source,
+				build_content_type(key),
+				allocator,
+			)
+		}
 	}
 	if config.archive_directory != "" {
 		if !archive_build(&build, linked, config.archive_directory, config.archive_retention, allocator) {

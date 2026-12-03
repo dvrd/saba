@@ -37,7 +37,7 @@ Page_Cache :: struct {
 prepare_pages :: proc(config: Page_Mount, development: bool, allocator: mem.Allocator, module_mounts: []modules.Module_Cache = nil) -> (Page_Cache, bool) {
 	cache, prepared := prepare_legacy_pages(config, development, allocator)
 	if !prepared { return {}, false }
-	if !prepare_templates(&cache, config.templates, module_mounts, allocator, config.limits) { return {}, false }
+	if !prepare_templates(&cache, config.templates, module_mounts, allocator, config.limits, development = development) { return {}, false }
 	return cache, true
 }
 

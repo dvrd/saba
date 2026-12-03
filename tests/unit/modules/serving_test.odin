@@ -84,3 +84,49 @@ module_routes_stay_inside_their_directory :: proc(t: ^testing.T) {
 		testing.expect(t, !strings.contains(string(escape.body), "outside"))
 	}
 }
+
+@(test)
+module_mounts_can_skip_prepared_encodings :: proc(t: ^testing.T) {
+	directory, made := os.make_directory_temp("", "saba-module-encoding-*", context.allocator)
+	assert(made == nil)
+	defer delete(directory)
+	defer os.remove_all(directory)
+
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	source := strings.repeat("export const value = 'retained';\n", 80, allocator)
+	assert(len(source) > core.GZIP_MIN_BYTES && len(source) < 1024 * 1024)
+	assert(os.write_entire_file(fmt.tprintf("%s/payload.js", directory), source) == nil)
+
+	encoded, encoded_ok := prepare_module_mounts({{directory = directory, prefix = "/js/"}}, false, allocator)
+	if !testing.expect(t, encoded_ok) {
+		return
+	}
+	identity, identity_ok := prepare_module_mounts(
+		{{directory = directory, prefix = "/js/"}},
+		false,
+		allocator,
+		encode = false,
+	)
+	if !testing.expect(t, identity_ok) {
+		return
+	}
+
+	encoded_representation, encoded_found := encoded[0].files["payload.js"]
+	if !testing.expect(t, encoded_found) {
+		return
+	}
+	testing.expect(t, encoded_representation.brotli.body != nil || encoded_representation.gzip.body != nil)
+	testing.expect(t, encoded_representation.prepared)
+
+	identity_representation, identity_found := identity[0].files["payload.js"]
+	if !testing.expect(t, identity_found) {
+		return
+	}
+	testing.expect_value(t, string(identity_representation.body), source)
+	testing.expect(t, identity_representation.gzip.body == nil)
+	testing.expect(t, identity_representation.brotli.body == nil)
+	testing.expect(t, identity_representation.prepared)
+}

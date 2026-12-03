@@ -120,9 +120,13 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 	testing.expect_value(t, h3_test_body(&length), "plain")
 	found_length := false
 	for i in 0 ..< length.header_count {
-		if length.headers[i].name == "content-length" {
+		field, valid := http3.client_result_header(&length, i)
+		if !valid {
+			continue
+		}
+		if field.name == "content-length" {
 			found_length = true
-			testing.expect_value(t, length.headers[i].value, "5")
+			testing.expect_value(t, field.value, "5")
 		}
 	}
 	testing.expect(t, found_length)
@@ -130,7 +134,11 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 	unknown_length := exchange(endpoint, &roots, "/unknown-length")
 	testing.expect(t, unknown_length.error == .None, h3_test_error(&unknown_length))
 	for i in 0 ..< unknown_length.header_count {
-		testing.expect(t, unknown_length.headers[i].name != "content-length")
+		field, valid := http3.client_result_header(&unknown_length, i)
+		if !valid {
+			continue
+		}
+		testing.expect(t, field.name != "content-length")
 	}
 
 	flood := exchange(endpoint, &roots, "/flood")

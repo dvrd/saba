@@ -684,6 +684,7 @@ stream_write_complete :: proc(task: ^Connection_Task) -> (produce, ok: bool) {
 	if state.pending {
 		state.pending = false
 
+		context.allocator = request_default_allocator(task)
 		if !async.exchange_release_body(&state.exchange) {
 			observe_failure(task, .Protocol_Error)
 			return false, false

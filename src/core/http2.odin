@@ -2299,6 +2299,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 				request.producer_offset = 0
 				task.streaming.pending = false
 
+				context.allocator = request_default_allocator(task)
 				if !async.exchange_release_body(&task.streaming.exchange) {
 					request.failed = true
 				}

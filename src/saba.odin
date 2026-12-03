@@ -349,9 +349,8 @@ Server :: struct {
 	// Completed TCP handshakes queued until accepted; zero selects 128.
 	backlog:                              int,
 	runtime_allocator:                    mem.Allocator,
-	// Zero selects the request heap. Name the process heap so memory handlers
-	// allocate with context.allocator lives until they free it. See
-	// core.Server.handler_allocator.
+	// Zero selects the request heap. A named allocator is context.allocator
+	// inside handlers, and it outlives the request. See core.Server.handler_allocator.
 	handler_allocator:                    mem.Allocator,
 	database:                             ^db.SQLite_DB,
 	handler:                              Handler,

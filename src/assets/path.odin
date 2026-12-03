@@ -10,6 +10,10 @@ import "core:sys/posix"
 // Resolve links before reading so a directory mount cannot expose files outside
 // its root. The returned path and stat storage belong to the request allocator.
 module_file :: proc(root, relative: string, allocator: mem.Allocator) -> (path: string, found, allowed: bool) {
+	if strings.trim_right(root, "/") == "" {
+		return "", false, false
+	}
+
 	joined := fmt.tprintf("%s/%s", root, relative)
 	kind := entry_type(joined)
 
@@ -65,7 +69,16 @@ root_directory :: proc(directory: string, allocator: mem.Allocator) -> (string, 
 		return "", .Invalid_Dir
 	}
 
-	return filepath.abs(directory, allocator)
+	absolute, error := filepath.abs(directory, allocator)
+	if error != nil {
+		return "", error
+	}
+
+	if absolute == "/" || strings.trim_right(absolute, "/") == "" {
+		return "", .Invalid_Dir
+	}
+
+	return absolute, nil
 }
 
 module_relative_ok :: proc(relative: string) -> bool {

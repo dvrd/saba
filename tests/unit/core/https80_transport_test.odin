@@ -2,7 +2,11 @@ package saba_core
 
 import async "shared:async"
 import tls "shared:async/tls"
+import budget "shared:async/budget"
+import "core:log"
+import "core:mem"
 import "core:net"
+import "core:strings"
 import "core:testing"
 import "core:time"
 
@@ -230,4 +234,110 @@ https80_handshake_callback_preserves_first_failure_and_retains_new_protocol_erro
 	tls_handshake_done(&op)
 	testing.expect(t, state.handshake_done)
 	testing.expect_value(t, state.error, net.Network_Error(net.Connection_Error.Protocol_Failed))
+}
+
+Read_EOF_Probe :: struct {
+	calls: int,
+	path:  string,
+}
+
+read_eof_handler :: proc(data: rawptr, _: ^Connection, request: ^Request) -> Response {
+	probe := cast(^Read_EOF_Probe)data
+	probe.calls += 1
+	probe.path = request.path
+
+	return {status = .OK, body = transmute([]u8)string("ok")}
+}
+
+Read_EOF_Fixture :: struct {
+	runtime:   Server_Runtime,
+	task:      Connection_Task,
+	header:    [512]u8,
+	emergency: [128]u8,
+	probe:     Read_EOF_Probe,
+	tls:       TLS_State,
+}
+
+read_eof_fixture_init :: proc(fixture: ^Read_EOF_Fixture) {
+	fixture.runtime.logger = log.nil_logger()
+	fixture.runtime.timeouts = resolve_timeouts({})
+	assert(initialize_resources(&fixture.runtime))
+	assert(async.init(&fixture.runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
+	fixture.runtime.config.handler = read_eof_handler
+	fixture.runtime.config.handler_data = &fixture.probe
+	fixture.task.runtime = &fixture.runtime
+	fixture.task.initial_header = fixture.header[:]
+	fixture.task.header = fixture.header[:]
+	fixture.task.resource_emergency = fixture.emergency[:]
+	fixture.task.tls_state = &fixture.tls
+	assert(start_connection_resources(&fixture.task))
+	init_connection_arena(&fixture.task)
+}
+
+read_eof_fixture_finish :: proc(fixture: ^Read_EOF_Fixture) {
+	finish_request_context(&fixture.task)
+	drop_deferred(&fixture.task)
+	drop_response_stream(&fixture.task)
+	drop_upgrade(&fixture.task)
+	release_request_body(&fixture.task)
+	mem.dynamic_arena_destroy(&fixture.task.arena)
+	request_heap_release(&fixture.task)
+	finish_operation_resources(&fixture.task)
+	budget.binding_release(&fixture.task.resource_transport)
+	_ = budget.close(fixture.task.resource_connection)
+	budget.release_scope(&fixture.task.resource_connection)
+	assert(async.destroy(&fixture.runtime.executor) == nil)
+	budget.release_scope(&fixture.runtime.resources)
+}
+
+// The TLS completion shape: the last plaintext and peer close in one read.
+// The request those bytes finish is dispatched, not dropped.
+@(test)
+read_finishing_with_eof_dispatches_the_completed_request :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 10 * time.Second)
+	context.logger = log.nil_logger()
+	fixture: Read_EOF_Fixture
+	read_eof_fixture_init(&fixture)
+	defer read_eof_fixture_finish(&fixture)
+
+	request := "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+	copy(fixture.tls.input[:], request)
+	fixture.tls.read_started = true
+	fixture.tls.read_done = true
+	fixture.tls.read_phase = .Headers
+	fixture.tls.read.result.count = len(request)
+	fixture.tls.read.result.err = net.Connection_Error.Peer_Closed
+	fixture.task.phase = .Headers
+
+	_ = handle_http(&fixture.task)
+
+	testing.expect_value(t, fixture.probe.calls, 1)
+	testing.expect_value(t, fixture.probe.path, "/")
+	testing.expect(t, strings.contains(string(fixture.task.output[0]), "200"))
+}
+
+// EOF alone, with nothing new in the buffer, is still a truncated body.
+@(test)
+incomplete_body_eof_with_no_new_bytes_is_still_bad_request :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 10 * time.Second)
+	context.logger = log.nil_logger()
+	fixture: Read_EOF_Fixture
+	read_eof_fixture_init(&fixture)
+	defer read_eof_fixture_finish(&fixture)
+
+	body: [4]u8
+	fixture.task.request.body = body[:]
+	fixture.task.body_used = 0
+	fixture.task.body_target = len(body)
+	fixture.tls.read_started = true
+	fixture.tls.read_done = true
+	fixture.tls.read_phase = .Body
+	fixture.tls.read.result.count = 0
+	fixture.tls.read.result.err = net.Connection_Error.Peer_Closed
+	fixture.task.phase = .Body
+
+	_ = handle_http(&fixture.task)
+
+	testing.expect_value(t, fixture.probe.calls, 0)
+	testing.expect(t, strings.contains(string(fixture.task.output[0]), "400"))
 }

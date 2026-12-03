@@ -2,8 +2,30 @@
 // a frozen object supplied by a caller can still contain getters or be a Proxy.
 const snapshots = new WeakSet();
 
+function plainValue(value) {
+  return typeof value === "string" || Number.isFinite(value);
+}
+
 export function isScalarRecord(value) {
   return snapshots.has(value);
+}
+
+// Descriptors decide. A trap that throws is not plain. A forwarding proxy is
+// plain when it exposes data descriptors; nothing portable can see past them.
+export function plainRecord(record, fields) {
+  if (record === null || typeof record !== "object" || Array.isArray(record)) return false;
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(record);
+  } catch {
+    return false;
+  }
+  for (const field of fields) {
+    if (!Object.hasOwn(descriptors, field)) return false;
+    const descriptor = descriptors[field];
+    if (!Object.hasOwn(descriptor, "value") || !plainValue(descriptor.value)) return false;
+  }
+  return true;
 }
 
 export function scalarRecord(fields) {
@@ -15,8 +37,7 @@ export function scalarRecord(fields) {
   for (const name of Reflect.ownKeys(fields)) {
     const field = Object.getOwnPropertyDescriptor(fields, name);
     if (!field?.enumerable) continue;
-    if (typeof name !== "string" || !Object.hasOwn(field, "value") ||
-        (typeof field.value !== "string" && !Number.isFinite(field.value))) {
+    if (typeof name !== "string" || !Object.hasOwn(field, "value") || !plainValue(field.value)) {
       throw new TypeError("Scalar fields must be own data properties containing finite numbers or strings.");
     }
     record[name] = field.value;

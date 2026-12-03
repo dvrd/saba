@@ -2,6 +2,7 @@
 
 Current implementation inventory, 2026-11-09. Tracking:
 [OKAMI-108](https://linear.app/devoured/issue/OKAMI-108).
+This note is not this tree's import map. Saba imports HTTP codecs as `shared:async/http`, `shared:async/http/v2`, and `shared:async/http/v3`. The `shared:http` rows below describe an older layout.
 This guide distinguishes shipped owners from planned work.
 A package existing on disk, an executable consumer, a native protocol test and
 application integration are different evidence levels.
@@ -78,8 +79,8 @@ application integration.
 | Imports | Ownership |
 | --- | --- |
 | `shared:saba/application` | Database-free composition of core, assets, modules, pages and development. Applications register core handlers and configure reusable routing/reload infrastructure directly. |
-| `shared:saba/core` | Lean HTTP/1 task/listener with optional native TLS 1.3, routing, request/response lifecycle, keep-alive, deadlines, observability and drain. It reuses HTTP codecs and shared async; it imports no auth/database/assets/pages/JSX implementation. |
-| `shared:saba/assets`, `modules`, `pages`, `jsx`, `paths` | Import-selected asset/module/page preparation, transformations and path utilities. Filesystem/transform work keeps its documented latency/ownership policy. |
+| `shared:saba/core` | HTTP/1, HTTP/2, and HTTP/3 task and listener, with optional TLS, routing, request and response lifecycle, keep-alive, deadlines, observability, and drain. It uses the async HTTP codecs. It does not import auth, a database, assets, pages, or JSX. |
+| `shared:saba/assets`, `modules`, `pages`, `jsx` | Import-selected asset, module, and page preparation, and the JSX transform. There is no shared:saba/paths package in this tree. Filesystem and transform work keeps its documented latency and ownership policy. |
 | `shared:saba/development` | Development supervisor and reload WebSocket service. |
 | `shared:saba/websocket` | Explicit application upgrade/origin/subprotocol policy and bounded resumable WebSocket sessions on existing HTTP/TLS tasks, reusing shared codecs. |
 | `shared:saba/offload`, `shared:saba/s3` | Optional bounded blocking-work and AWS compatibility adapters. S3 signing/service behavior belongs to AWS. |

@@ -57,6 +57,22 @@ test('a javascript: URL is refused in every spelling the URL parser still reads 
   assert.equal(runtime.checkedAttribute('href', runtime.trusted('javascript:void 0')), 'javascript:void 0');
 });
 
+test('document URL schemes are refused while image and media data URLs remain allowed', () => {
+  for (const attribute of ['href', 'action', 'formaction', 'xlink:href']) {
+    assert.throws(() => runtime.checkedAttribute(attribute, 'data:text/html,hi'), /data: URL/);
+  }
+  for (const tag of ['iframe', 'embed', 'object', 'IFRAME']) {
+    assert.throws(() => runtime.checkedAttribute('src', 'data:text/html,hi', tag), /data: URL/);
+  }
+  for (const tag of ['img', 'video']) {
+    assert.equal(runtime.checkedAttribute('src', 'data:image/png,hi', tag), 'data:image/png,hi');
+  }
+  assert.equal(runtime.checkedAttribute('src', 'data:image/png,hi'), 'data:image/png,hi');
+  assert.throws(() => runtime.checkedAttribute('href', 'vbscript:x'), /vbscript: URL/);
+  assert.throws(() => runtime.checkedAttribute('src', 'vbscript:x', 'img'), /vbscript: URL/);
+  assert.equal(runtime.checkedAttribute('href', runtime.trusted('data:text/html,hi')), 'data:text/html,hi');
+});
+
 test('JSON transport sends bodies and accepts empty or non-JSON replies', async () => {
   const original = globalThis.fetch;
   try {

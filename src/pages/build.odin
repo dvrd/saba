@@ -102,6 +102,7 @@ Late_Generations :: struct {
 	loaded:    int,
 	arena:     mem.Dynamic_Arena,
 	files:     map[string]assets.Prepared_Representation,
+	identity_pending: map[string]bool,
 	attempts:  [LATE_ATTEMPTS]Late_Attempt,
 }
 
@@ -181,6 +182,7 @@ prepare_templates :: proc(
 	mounts: []modules.Module_Cache,
 	allocator: mem.Allocator,
 	limits := assets.Asset_Limits{},
+	development := false,
 ) -> bool {
 	if len(config.pages) == 0 {
 		return true
@@ -413,21 +415,39 @@ prepare_templates :: proc(
 	for document in pending {
 		html, _ := strings.replace_all(document.html, placeholder, id)
 		doc := &build.documents[document.pattern]
-		doc.variants[document.language], _ = assets.prepare_encoded_representation(
-			transmute([]u8)html,
-			"text/html; charset=utf-8",
-			allocator,
-		)
+		if development {
+			doc.variants[document.language], _ = assets.prepare_encoded_representation(
+				transmute([]u8)html,
+				"text/html; charset=utf-8",
+				allocator,
+				level = core.BROTLI_DYNAMIC_LEVEL,
+			)
+		} else {
+			doc.variants[document.language], _ = assets.prepare_encoded_representation(
+				transmute([]u8)html,
+				"text/html; charset=utf-8",
+				allocator,
+			)
+		}
 	}
 	linked := make(map[string]string)
 	for key in keys {
 		source, _ := strings.replace_all(linker.output[key], placeholder, id)
 		linked[key] = source
-		build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
-			transmute([]u8)source,
-			build_content_type(key),
-			allocator,
-		)
+		if development {
+			build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
+				transmute([]u8)source,
+				build_content_type(key),
+				allocator,
+				level = core.BROTLI_DYNAMIC_LEVEL,
+			)
+		} else {
+			build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
+				transmute([]u8)source,
+				build_content_type(key),
+				allocator,
+			)
+		}
 	}
 	if config.archive_directory != "" {
 		if !archive_build(&build, linked, config.archive_directory, config.archive_retention, allocator) {
@@ -797,63 +817,98 @@ late_build_file :: proc(late: ^Late_Generations, url: string) -> (assets.Prepare
 	}
 	sync.mutex_lock(&late.mu)
 	defer sync.mutex_unlock(&late.mu)
-	if rep, found := late.files[url]; found {
-		return rep, true
-	}
-	if late.held[id] || !late_attempt_admitted(late, id) {
-		return {}, false
-	}
-	scratch_arena: mem.Dynamic_Arena
-	mem.dynamic_arena_init(&scratch_arena)
-	defer mem.dynamic_arena_destroy(&scratch_arena)
-	scratch := mem.dynamic_arena_allocator(&scratch_arena)
-	path := fmt.aprintf("%s/%s%s", late.directory, id, ARCHIVE_SUFFIX, allocator = scratch)
-	if entry_type(path) != .Regular {
-		return {}, false
-	}
-	if late.loaded >= late.max_count {
-		log.warnf(
-			"Ignoring build archive %s: %d generations were already loaded after preparation",
-			path,
-			late.loaded,
-		)
-		return {}, false
-	}
-	archive, reason := read_archive(path, id, late.max_bytes, scratch)
-	if reason != "" {
-		log.warnf("Ignoring build archive %s: %s", path, reason)
-		return {}, false
-	}
-	seconds := time.to_unix_seconds(time.now())
-	if late.max_age > 0 &&
-	   archive.retired_at > 0 &&
-	   time.Duration(seconds - archive.retired_at) * time.Second > late.max_age {
-		log.warnf("Ignoring build archive %s: retired longer than %v", path, late.max_age)
-		return {}, false
-	}
 	storage := mem.dynamic_arena_allocator(&late.arena)
-	if late.files == nil {
-		late.files = make(map[string]assets.Prepared_Representation, storage)
-	}
-	for key, previous in archive.files {
-		owned_url := fmt.aprintf("%s%s%s", BUILD_PATH, id, key, allocator = storage)
-		source, clone_err := strings.clone(previous, storage)
-		if owned_url == "" || clone_err != nil {
-			log.errorf("Could not allocate build archive %s", path)
+	rep, found := late.files[url]
+	encode_body: []u8
+	encode_content_type: string
+	// Empty on a later encode: that entry was inserted under its arena URL.
+	stored_url: string
+	should_encode := false
+	if found {
+		if late.identity_pending[url] {
+			encode_body = rep.body
+			encode_content_type = rep.content_type
+			should_encode = true
+		} else {
+			return rep, true
+		}
+	} else {
+		if late.held[id] || !late_attempt_admitted(late, id) {
 			return {}, false
 		}
-		late.files[owned_url], _ = assets.prepare_encoded_representation(
-			transmute([]u8)source,
-			build_content_type(key),
+		scratch_arena: mem.Dynamic_Arena
+		mem.dynamic_arena_init(&scratch_arena)
+		defer mem.dynamic_arena_destroy(&scratch_arena)
+		scratch := mem.dynamic_arena_allocator(&scratch_arena)
+		path := fmt.aprintf("%s/%s%s", late.directory, id, ARCHIVE_SUFFIX, allocator = scratch)
+		if entry_type(path) != .Regular {
+			return {}, false
+		}
+		if late.loaded >= late.max_count {
+			log.warnf(
+				"Ignoring build archive %s: %d generations were already loaded after preparation",
+				path,
+				late.loaded,
+			)
+			return {}, false
+		}
+		archive, reason := read_archive(path, id, late.max_bytes, scratch)
+		if reason != "" {
+			log.warnf("Ignoring build archive %s: %s", path, reason)
+			return {}, false
+		}
+		seconds := time.to_unix_seconds(time.now())
+		if late.max_age > 0 &&
+		   archive.retired_at > 0 &&
+		   time.Duration(seconds - archive.retired_at) * time.Second > late.max_age {
+			log.warnf("Ignoring build archive %s: retired longer than %v", path, late.max_age)
+			return {}, false
+		}
+		if late.files == nil {
+			late.files = make(map[string]assets.Prepared_Representation, storage)
+			late.identity_pending = make(map[string]bool, storage)
+		}
+		for key, previous in archive.files {
+			owned_url := fmt.aprintf("%s%s%s", BUILD_PATH, id, key, allocator = storage)
+			source, clone_err := strings.clone(previous, storage)
+			if owned_url == "" || clone_err != nil {
+				log.errorf("Could not allocate build archive %s", path)
+				return {}, false
+			}
+			if owned_url == url {
+				encode_body = transmute([]u8)source
+				encode_content_type = build_content_type(key)
+				// The request path dies with the request; the map key must not.
+				stored_url = owned_url
+				should_encode = true
+				found = true
+			} else {
+				identity := assets.prepare_representation(transmute([]u8)source, build_content_type(key))
+				identity.prepared = true
+				late.files[owned_url] = identity
+				late.identity_pending[owned_url] = true
+			}
+		}
+		owned_id, _ := strings.clone(id, storage)
+		late.held[owned_id] = true
+		late.loaded += 1
+		log.infof("Loaded build archive %s written after this process prepared", path)
+	}
+	if should_encode {
+		rep, _ = assets.prepare_encoded_representation(
+			encode_body,
+			encode_content_type,
 			storage,
 			level = assets.RETAINED_BROTLI_LEVEL,
 		)
+		// Updating an existing entry keeps the key it was inserted with.
+		if stored_url == "" {
+			stored_url = url
+		}
+		late.files[stored_url] = rep
+		delete_key(&late.identity_pending, stored_url)
+		found = true
 	}
-	owned_id, _ := strings.clone(id, storage)
-	late.held[owned_id] = true
-	late.loaded += 1
-	log.infof("Loaded build archive %s written after this process prepared", path)
-	rep, found := late.files[url]
 	return rep, found
 }
 

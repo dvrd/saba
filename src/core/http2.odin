@@ -1312,6 +1312,7 @@ h2_upgrade_open :: proc(parent: ^Connection_Task, event: h2.Headers_Event) -> bo
 	}
 
 	count := 0
+	has_host := false
 
 	for field in summary.fields {
 		if len(field.name) == 0 || field.name[0] == ':' {
@@ -1327,18 +1328,27 @@ h2_upgrade_open :: proc(parent: ^Connection_Task, event: h2.Headers_Event) -> bo
 		}
 
 		headers[count] = {name, value}
+		has_host ||= strings.equal_fold(name, "host")
 		count += 1
 	}
 
-	authority, aok := h2_clone(summary.authority, allocator)
+	if !has_host && summary.authority != "" {
+		authority, aok := h2_clone(summary.authority, allocator)
 
-	if !aok {
+		if !aok {
+			h2_upgrade_release(stream)
+			return false
+		}
+
+		headers[count] = {"host", authority}
+		count += 1
+	}
+
+	if count > REQUEST_HEADER_COUNT_LIMIT {
 		h2_upgrade_release(stream)
 		return false
 	}
 
-	headers[count] = {"host", authority}
-	count += 1
 	task.request = {
 		resources         = task.resource_operation,
 		backing_allocator = connection_storage_allocator(task),
@@ -1975,7 +1985,11 @@ h2_queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 	}
 
 	prepared := response
+	plain := prepared.body
 	content_coding_prepare(&task.request, &prepared)
+	if !charge_replaced_body(task, plain, prepared.body) {
+		return h2_request_emergency(task, .Service_Unavailable)
+	}
 	if prepared.upgrade.resume != nil ||
 	   prepared.upgrade.drop != nil ||
 	   prepared.upgrade.data != nil ||
@@ -2299,6 +2313,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 				request.producer_offset = 0
 				task.streaming.pending = false
 
+				context.allocator = request_default_allocator(task)
 				if !async.exchange_release_body(&task.streaming.exchange) {
 					request.failed = true
 				}

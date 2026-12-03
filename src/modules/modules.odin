@@ -409,6 +409,7 @@ prepare_module_mounts :: proc(
 	// Zero fields select the asset defaults: 16 mounts, 4096 modules, 16384
 	// directory entries, 8 MiB per file and 64 MiB retained across all mounts.
 	limits := assets.Asset_Limits{},
+	encode := true,
 ) -> (
 	[]Module_Cache,
 	bool,
@@ -470,7 +471,7 @@ prepare_module_mounts :: proc(
 		}
 
 		prepared[index].mount = {directory = root, prefix = owned_prefix, exclude = exclude}
-		if !development && !compile_module_directory(&prepared[index], allocator, l, &counts) {
+		if !development && !compile_module_directory(&prepared[index], allocator, l, &counts, encode) {
 			return nil, false
 		}
 	}
@@ -482,6 +483,7 @@ compile_module_directory :: proc(
 	allocator: mem.Allocator,
 	limits := assets.Asset_Limits{},
 	counts: ^assets.Asset_Counts = nil,
+	encode := true,
 ) -> bool {
 	l, limits_valid := assets.normalize_limits(limits)
 	if !limits_valid {
@@ -582,13 +584,23 @@ compile_module_directory :: proc(
 			return false
 		}
 
-		extra: int
-		cache.files[key], extra = assets.prepare_encoded_representation(
-			transmute([]u8)output,
-			"text/javascript; charset=utf-8",
-			allocator,
-			remaining - len(output),
-		)
+		extra := 0
+		if encode {
+			cache.files[key], extra = assets.prepare_encoded_representation(
+				transmute([]u8)output,
+				"text/javascript; charset=utf-8",
+				allocator,
+				remaining - len(output),
+			)
+		} else {
+			cache.files[key] = assets.prepare_representation(
+				transmute([]u8)output,
+				"text/javascript; charset=utf-8",
+			)
+			stored := cache.files[key]
+			stored.prepared = true
+			cache.files[key] = stored
+		}
 		counts.files += 1
 		counts.bytes += len(output) + extra
 	}

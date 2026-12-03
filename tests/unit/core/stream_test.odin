@@ -108,9 +108,12 @@ stream_driver_releases_chunk_before_next_and_drops_once :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(task.output[0]), "3\r\n")
 	testing.expect_value(t, string(task.output[1]), "abc")
 	testing.expect_value(t, source.releases, 0)
+	// The chunk stays on the request heap until its release callback deletes it.
+	testing.expect_value(t, request_heap_bytes(&task), 8)
 	producing, ok = stream_write_complete(&task)
 	assert(ok && producing)
 	testing.expect_value(t, source.releases, 1)
+	testing.expect_value(t, request_heap_bytes(&task), 0)
 	task.phase = .Produce
 	testing.expect_value(t, produce_stream(&task), .Yield)
 	testing.expect_value(t, string(task.output[0]), "0\r\n\r\n")
@@ -121,6 +124,10 @@ stream_driver_releases_chunk_before_next_and_drops_once :: proc(t: ^testing.T) {
 	testing.expect_value(t, source.drops, 1)
 	testing.expect_value(t, source.releases, 1)
 	testing.expect(t, task.streaming == nil)
+	if task.heap != nil {
+		request_heap_release(&task)
+	}
+	testing.expect_value(t, request_heap_bytes(&task), 0)
 }
 
 @(test)

@@ -220,11 +220,14 @@ Http3 :: struct {
 HTTP3_DUE_YIELDS :: 8
 
 Http3_Request :: struct {
-	owner:                      ^Http3,
-	connection:                 Connection_Task,
-	response:                   Response,
-	ready, failed, initialized: bool,
-	offset:                     int,
+	owner:                              ^Http3,
+	connection:                         Connection_Task,
+	response:                           Response,
+	ready, failed, initialized, coding: bool,
+	offset:                             int,
+	// The body `coding` replaced, kept so the owner can charge it after the
+	// worker installs the encoded bytes.
+	coding_plain:                       []u8,
 }
 
 http3_listen :: proc(state: ^Http3) -> (port: int, ok: bool) {
@@ -304,6 +307,13 @@ http3_listen :: proc(state: ^Http3) -> (port: int, ok: bool) {
 		unproductive_refill     = state.config.unproductive_refill,
 		no_continue             = state.config.no_continue,
 		receive_buffer_bytes    = state.config.receive_buffer_bytes,
+	}
+
+	// One process-wide offload lane for dynamic response coding. Joining it is
+	// not legal on the listener task, which is where this listener is retired.
+	sync.once_do(&http3_coding_once, http3_coding_pool_start)
+	if !http3_coding_pool_ready {
+		return 0, false
 	}
 
 	port, ok = http3.listener_listen(&state.live)
@@ -587,14 +597,14 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 				state.failed = true
 				return .Failed
 			}
-		} else {
-			state.response = response
-			state.ready = true
+		} else if !http3_coding_follow(owner, state, &response) {
+			state.failed = true
+			return .Failed
 		}
 	}
 
-	if !state.ready {
-		response, result := poll_deferred(task)
+	for !state.ready {
+		polled, result := poll_deferred(task)
 		switch result {
 		case .Waiting:
 			_ = async.sleep_until_earlier(&owner.runtime.executor, task.deferred_deadline)
@@ -604,10 +614,13 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 			return .Failed
 		case .Invalid:
 			state.response = {status = .Not_Implemented}
+			state.ready = true
 		case .Ready:
-			state.response = response
+			if !http3_coding_follow(owner, state, &polled) {
+				state.failed = true
+				return .Failed
+			}
 		}
-		state.ready = true
 	}
 
 	response := &state.response
@@ -632,6 +645,16 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		response.status = .OK
 	}
 
+	// The encoded body is already installed. Charge the plain heap block it
+	// replaced before Content-Length is taken from the bytes about to be sent.
+	// A refused charge must not send those bytes.
+	if state.coding && !charge_replaced_body(task, state.coding_plain, response.body) {
+		discard_request_response(task, response)
+		response^ = {
+			status = .Service_Unavailable,
+		}
+	}
+
 	if owner.config.max_body > 0 && len(response.body) > owner.config.max_body {
 		owner.rejected = true
 		return .Failed
@@ -647,20 +670,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		return .Failed
 	}
 	out.status = int(response.status)
-	extra := 0
-
-	if task.request.method == "HEAD" && http.response_body_allowed(int(response.status)) {
-		extra = 1
-
-		for field in response.headers {
-			if strings.equal_fold(field.name, "content-length") {
-				extra = 0
-				break
-			}
-		}
-	}
-
-	headers, he := make([]http3.Field, len(response.headers) + extra + 1, task.request.allocator)
+	headers, he := make([]http3.Field, len(response.headers) + 2, task.request.allocator)
 	if he != nil {
 		return .Failed
 	}
@@ -693,28 +703,48 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		count += 1
 	}
 
-	if representable && extra != 0 {
+	code := int(response.status)
+	length_allowed := code >= 200 && code != 204 && code != 304 &&
+		(http.response_body_allowed(code, task.request.method) || task.request.method == "HEAD")
+
+	if representable && length_allowed {
 		length := i64(len(response.body))
 		if stream_present(response.stream) {
 			length = response.stream.content_length
 		}
 
 		if length >= 0 {
-			storage, error := make([]u8, 32, task.request.allocator)
-			if error != nil {
-				return .Failed
+			date_present := false
+			for i in 0 ..< count {
+				if headers[i].name == "date" {
+					date_present = true
+					break
+				}
 			}
-			headers[count] = {
-				name  = "content-length",
-				value = strconv.write_int(storage, length, 10),
+			reserve_date := code >= 200 && !date_present
+			required := 1
+			if reserve_date {
+				required += 1
 			}
-			count += 1
+			if count + required > HTTP3_RESPONSE_FIELDS {
+				representable = false
+			} else {
+				storage, error := make([]u8, 32, task.request.allocator)
+				if error != nil {
+					return .Failed
+				}
+				headers[count] = {
+					name  = "content-length",
+					value = strconv.write_int(storage, length, 10),
+				}
+				count += 1
+			}
 		}
 	}
 
 	// A final response carries Date unless the handler set one. A section that
 	// is already full keeps the handler's fields and leaves Date off.
-	if representable && int(response.status) >= 200 && count < HTTP3_RESPONSE_FIELDS {
+	if representable && code >= 200 && count < HTTP3_RESPONSE_FIELDS {
 		dated := false
 		for i in 0 ..< count {
 			if headers[i].name == "date" {
@@ -759,8 +789,18 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 			return .Failed
 		}
 		value := http.header_value_trim(field.value)
-		if trailer_field_forbidden(name) || !http.header_name_valid(name) || !http.header_value_valid(value) {
+		if trailer_field_forbidden(name) {
 			continue
+		}
+
+		if !http.header_name_valid(name) || !http.header_value_valid(value) {
+			kept = 0
+			break
+		}
+
+		if kept == H2_FIELD_CAP {
+			kept = 0
+			break
 		}
 
 		trailers[kept] = {
@@ -800,7 +840,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 HTTP3_RESPONSE_FIELDS :: 63
 
 http3_skip_response_header :: proc(lower: string) -> bool {
-	return http.response_header_forbidden_h2_h3(lower)
+	return lower == "content-length" || http.response_header_forbidden_h2_h3(lower)
 }
 
 // A field the HTTP/3 wire layer will accept: a lowercase token name, and a
@@ -866,6 +906,7 @@ http3_stream_next :: proc(data: rawptr, dst: []u8) -> (int, http3.Stream_Status)
 		// Destroy the accepted chunk before the next producer callback. The wire
 		// owns its bounded copy and never borrows producer storage across calls.
 		stream.pending = false
+		context.allocator = request_default_allocator(task)
 		if !async.exchange_release_body(&stream.exchange) {
 			return 0, .Failed
 		}
@@ -1161,4 +1202,326 @@ http3_upgrade_wait :: proc(data: rawptr, read, write: bool, deadline: async.Dead
 	}
 
 	return .Pending
+}
+
+// The listener's coding lane. Retired with the process: offload_join is refused
+// on a runtime worker, and the listener task is one.
+@(private = "file")
+http3_coding_once: sync.Once
+@(private = "file")
+http3_coding_pool: async.Offload_Pool
+@(private = "file")
+http3_coding_pool_ready: bool
+
+@(private = "file")
+http3_coding_pool_start :: proc() {
+	http3_coding_pool_ready = async.offload_init(&http3_coding_pool, {workers = 1, capacity = 16}) == .None
+}
+
+// Coding runs on the offload pool, never on this listener. The worker calls
+// content_coding_prepare; the owner installs the result and charges the plain body.
+@(private = "file")
+http3_coding_wanted :: proc(task: ^Connection_Task, response: ^Response) -> bool {
+	if !http3_coding_pool_ready || response == nil || response.uncoded || task.request.allocator.procedure == nil {
+		return false
+	}
+
+	streaming := stream_present(response.stream)
+	if streaming && len(response.body) != 0 {
+		return false
+	}
+
+	plain := len(response.body)
+	if streaming {
+		if response.stream.content_length < 0 || response.stream.content_length > i64(GZIP_MAX_INPUT) {
+			return false
+		}
+		plain = int(response.stream.content_length)
+	}
+
+	if !coding_eligible(response^, plain) || !header_room(response.headers) {
+		return false
+	}
+
+	choice := parse_accept_encoding(task.request.headers)
+	return choice.present && choice.valid
+}
+
+// Keeps a finished response, or submits coding and leaves the request pending.
+// false refuses the response. A coding job already in flight is installed as-is.
+@(private = "file")
+http3_coding_follow :: proc(owner: ^Http3, state: ^Http3_Request, response: ^Response) -> bool {
+	if state.coding || !http3_coding_wanted(&state.connection, response) {
+		state.response = response^
+		state.ready = true
+		return true
+	}
+
+	return http3_coding_begin(owner, state, response)
+}
+
+@(private = "file")
+Http3_Coding_State :: struct {
+	handle:  async.Offload_Handle,
+	work:    async.Offload_Work,
+	started: bool,
+}
+
+@(private = "file")
+Http3_Coding_Notice :: struct {
+	signal: async.Signal,
+}
+
+@(private = "file")
+http3_coding_wake :: proc(data: rawptr) {
+	_ = async.signal_wake((cast(^Http3_Coding_Notice)data).signal)
+}
+
+@(private = "file")
+http3_coding_drop_notice :: proc(data: rawptr) {
+	notice := cast(^Http3_Coding_Notice)data
+	async.signal_release(&notice.signal)
+	free(notice, rt.heap_allocator())
+}
+
+@(private = "file")
+http3_coding_drop_prepared :: proc(data: rawptr) {
+	prepared := cast(^Content_Coding_Prepared)data
+	if prepared == nil {
+		return
+	}
+
+	if !prepared.transferred {
+		if prepared.response.stream.drop != nil {
+			prepared.response.stream.drop(prepared.response.stream.data)
+		}
+		if prepared.response.upgrade.drop != nil {
+			prepared.response.upgrade.drop(prepared.response.upgrade.data)
+		}
+	}
+
+	mem.dynamic_arena_destroy(&prepared.arena)
+	free(prepared, rt.heap_allocator())
+}
+
+@(private = "file")
+http3_coding_drop :: proc(data: rawptr) {
+	state := cast(^Http3_Coding_State)data
+	if state == nil {
+		return
+	}
+
+	if state.started {
+		_ = async.offload_cancel(state.handle)
+		_ = async.offload_release(&state.handle)
+	} else if state.work.drop != nil {
+		state.work.drop(state.work.data)
+	}
+
+	free(state, rt.heap_allocator())
+}
+
+@(private = "file")
+http3_coding_prepare_job :: proc(task: ^Connection_Task, response: ^Response) -> (^Content_Coding_Prepared, bool) {
+	prepared, alloc_error := new(Content_Coding_Prepared, rt.heap_allocator())
+	if alloc_error != nil || prepared == nil {
+		return nil, false
+	}
+
+	heap := rt.heap_allocator()
+	mem.dynamic_arena_init(
+		&prepared.arena,
+		block_allocator = heap,
+		array_allocator = heap,
+		block_size = 16 * mem.Kilobyte,
+		out_band_size = 8 * mem.Kilobyte,
+	)
+	allocator := mem.dynamic_arena_allocator(&prepared.arena)
+	method, method_error := strings.clone(task.request.method, allocator)
+	request_headers, request_ok := clone_headers(task.request.headers, allocator)
+	response_headers, response_ok := clone_headers(response.headers, allocator)
+	trailers, trailers_ok := clone_headers(response.trailers, allocator)
+	body: []u8
+	body_ok := true
+	if len(response.body) > 0 {
+		cloned, body_error := make([]u8, len(response.body), allocator)
+		if body_error != nil {
+			body_ok = false
+		} else {
+			copy(cloned, response.body)
+			body = cloned
+		}
+	}
+
+	if method_error != nil || !request_ok || !response_ok || !trailers_ok || !body_ok {
+		mem.dynamic_arena_destroy(&prepared.arena)
+		free(prepared, heap)
+		return nil, false
+	}
+
+	prepared.original = response.body
+	prepared.source = body
+	prepared.request = {
+		allocator          = allocator,
+		backing_allocator  = heap,
+		method             = method,
+		headers            = request_headers,
+	}
+	prepared.response = response^
+	prepared.response.headers = response_headers
+	prepared.response.trailers = trailers
+	prepared.response.body = body
+	prepared.response.deferred = {}
+	response.stream = {}
+	response.upgrade = {}
+	response.deferred = {}
+	return prepared, true
+}
+
+@(private = "file")
+http3_coding_begin :: proc(owner: ^Http3, state: ^Http3_Request, response: ^Response) -> bool {
+	task := &state.connection
+	prepared, ok := http3_coding_prepare_job(task, response)
+	if !ok {
+		discard_request_response(task, response)
+		return false
+	}
+
+	coding, alloc_error := new(Http3_Coding_State, rt.heap_allocator())
+	if alloc_error != nil || coding == nil {
+		http3_coding_drop_prepared(prepared)
+		return false
+	}
+
+	coding.work = {
+		data = prepared,
+		run  = content_coding_worker_run,
+		drop = http3_coding_drop_prepared,
+	}
+	wrapper := Response {
+		deferred = {
+			data = coding,
+			poll = http3_coding_poll,
+			drop = http3_coding_drop,
+		},
+	}
+	state.coding_plain = prepared.original
+	state.coding = true
+	if !start_deferred(task, wrapper, &owner.task) {
+		return false
+	}
+
+	return true
+}
+
+@(private = "file")
+http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> async.Offload_Error {
+	notice, alloc_error := new(Http3_Coding_Notice, rt.heap_allocator())
+	if alloc_error != nil || notice == nil {
+		return .Allocation_Failed
+	}
+
+	retained, retained_ok := async.signal_retain(io.wake)
+	if !retained_ok {
+		free(notice, rt.heap_allocator())
+		return .Invalid_Config
+	}
+
+	notice.signal = retained
+	notification := async.Offload_Notification {
+		data = notice,
+		wake = http3_coding_wake,
+		drop = http3_coding_drop_notice,
+	}
+	// Unmanaged: the worker must not reserve on the request budget. The owner
+	// charges the plain body after the encoded bytes are installed.
+	handle, admission := async.offload_submit_scoped(
+		&http3_coding_pool,
+		&state.work,
+		&notification,
+		request_deadline(io.cancellation),
+		{},
+		0,
+	)
+	if admission != .None {
+		http3_coding_drop_notice(notice)
+		return admission
+	}
+
+	state.handle = handle
+	state.started = true
+	return .None
+}
+
+@(private = "file")
+http3_coding_install :: proc(prepared: ^Content_Coding_Prepared, allocator: mem.Allocator) -> (Response, bool) {
+	headers, headers_ok := clone_headers(prepared.response.headers, allocator)
+	trailers, trailers_ok := clone_headers(prepared.response.trailers, allocator)
+	if !headers_ok || !trailers_ok {
+		return {}, false
+	}
+
+	result := prepared.response
+	result.headers = headers
+	result.trailers = trailers
+	result.deferred = {}
+	encoded := prepared.response.body
+	if raw_data(encoded) != raw_data(prepared.source) {
+		storage, err := make([]u8, len(encoded), allocator)
+		if err != nil {
+			return {}, false
+		}
+		copy(storage, encoded)
+		result.body = storage
+	} else {
+		result.body = prepared.original
+	}
+
+	prepared.response.stream = {}
+	prepared.response.upgrade = {}
+	prepared.transferred = true
+	return result, true
+}
+
+@(private = "file")
+http3_coding_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred_Step) {
+	state := cast(^Http3_Coding_State)data
+	if !state.started {
+		error := http3_coding_submit(state, io)
+		if error != .None {
+			if error == .Expired {
+				return {status = .Gateway_Timeout, close_connection = true}, .Ready
+			}
+			return {status = .Service_Unavailable}, .Ready
+		}
+	}
+
+	view, poll_error := async.offload_poll(state.handle)
+	if poll_error != .None {
+		return {}, .Failed
+	}
+
+	switch view.outcome {
+	case .Pending:
+		return {}, .Waiting
+	case .Succeeded:
+		prepared := cast(^Content_Coding_Prepared)view.data
+		if prepared == nil {
+			return {}, .Failed
+		}
+		response, ok := http3_coding_install(prepared, io.allocator)
+		if !ok {
+			discard_response(&response)
+			return {}, .Failed
+		}
+		return response, .Ready
+	case .Expired:
+		return {status = .Gateway_Timeout, close_connection = true}, .Ready
+	case .Cancelled:
+		return {status = .Service_Unavailable, close_connection = true}, .Ready
+	case .Failed:
+		return {status = .Internal_Server_Error}, .Ready
+	}
+
+	return {}, .Failed
 }

@@ -444,7 +444,8 @@ run_suite :: proc(options: Options, repository, suite, runner: string) -> int {
 	if started != nil {
 		return fail("Could not start Odin", started)
 	}
-	deadline := time.tick_add(time.tick_now(), 5 * time.Minute)
+	// Keep this strictly above every testing.set_fail_timeout in tests/ (10 minutes today) so Odin reports the failure.
+	deadline := time.tick_add(time.tick_now(), 12 * time.Minute)
 	for !sync.atomic_load(&interrupted) && time.tick_since(deadline) < 0 {
 		result, error := os.process_wait(process, 250 * time.Millisecond)
 		if error == .Timeout {

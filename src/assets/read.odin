@@ -3,6 +3,7 @@ package saba_assets
 import "core:crypto"
 import "core:io"
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
 
 FILE_BYTES_MAX :: 64 << 20
@@ -20,13 +21,16 @@ Read_Error :: struct {
 	io:   os.Error,
 }
 
-// Return an owned snapshot of a regular configuration/data file. Check the
-// size before allocation and read one extra byte to detect concurrent growth.
+// Return an owned snapshot of a regular file. Check the size before allocation
+// and read one extra byte to detect concurrent growth. root is the mount that
+// was checked; an omitted root is the canonical parent of path, because the fd
+// path (not the string) has to stay under that directory.
 read_limited :: proc(
 	path: string,
 	size_max: int,
 	allocator := context.allocator,
 	erase_on_failure := false,
+	root := "",
 ) -> (
 	[]u8,
 	Read_Error,
@@ -35,9 +39,21 @@ read_limited :: proc(
 		return nil, {kind = .Invalid_Input}
 	}
 
-	file, open_error := os.open(path, {.Read, .Non_Blocking})
+	contained := root
+	if contained == "" {
+		absolute, abs_error := filepath.abs(filepath.dir(path), context.temp_allocator)
+		if abs_error != nil {
+			return nil, {kind = .Open_Failed, io = abs_error}
+		}
+		contained = absolute
+	}
+
+	file, open_error, allowed := open_contained(contained, path)
 	if open_error != nil {
 		return nil, {kind = .Open_Failed, io = open_error}
+	}
+	if !allowed {
+		return nil, {kind = .Invalid_Input}
 	}
 	// This handle is read-only; close cannot change the returned snapshot.
 	defer os.close(file)

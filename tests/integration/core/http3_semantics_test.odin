@@ -34,13 +34,23 @@ h3_semantics_handler :: proc(data: rawptr, _: ^Connection, request: ^Request) ->
 
 	switch request.path {
 	case "/trailers":
-		// Fields RFC 9110 keeps out of trailers are dropped, not sent: the
-		// HTTP/3 layer would reset the stream for them.
-		trailers := make([]Header, 4, request.allocator)
-		trailers[0] = {"Content-Length", "4"}
-		trailers[1] = {"Grpc-Status", "0"}
-		trailers[2] = {"Set-Cookie", "session=1"}
-		trailers[3] = {"Connection", "close"}
+		// Forbidden fields are skipped while the ordinary fields on both sides
+		// of them remain.
+		trailers := make([]Header, 3, request.allocator)
+		trailers[0] = {"X-First", "one"}
+		trailers[1] = {"Connection", "close"}
+		trailers[2] = {"Grpc-Status", "0"}
+		return {status = .OK, body = transmute([]u8)string("body"), trailers = trailers}
+	case "/trailers-illegal":
+		trailers := make([]Header, 2, request.allocator)
+		trailers[0] = {"x-good", "kept only if section is valid"}
+		trailers[1] = {"x-bad", "bad\nvalue"}
+		return {status = .OK, body = transmute([]u8)string("body"), trailers = trailers}
+	case "/trailers-over-cap":
+		trailers := make([]Header, H2_FIELD_CAP + 1, request.allocator)
+		for &header in trailers {
+			header = {"x-filler", "value"}
+		}
 		return {status = .OK, body = transmute([]u8)string("body"), trailers = trailers}
 	case "/refuse-upgrade":
 		return {status = .Forbidden, upgrade = {data = probe, resume = h3_semantics_resume, drop = h3_semantics_drop}}
@@ -179,23 +189,31 @@ http3_response_trailers_are_lowercased_and_head_keeps_the_length :: proc(t: ^tes
 	h3_semantics_init(&runtime, &owner, &probe)
 	defer h3_unit_destroy(&runtime)
 
-	request := http3.Server_Request {
-		method = "GET",
-		target = "/trailers",
+	for target in ([]string{"/trailers", "/trailers-illegal", "/trailers-over-cap"}) {
+		request := http3.Server_Request {
+			method = "GET",
+			target = target,
+		}
+		response, status := h3_semantics_poll(&owner, &request)
+		testing.expect_value(t, status, http3.Response_Status.Ready)
+		if target == "/trailers" {
+			if testing.expect_value(t, len(response.trailers), 2) {
+				testing.expect_value(t, response.trailers[0].name, "x-first")
+				testing.expect_value(t, response.trailers[0].value, "one")
+				testing.expect_value(t, response.trailers[1].name, "grpc-status")
+				testing.expect_value(t, response.trailers[1].value, "0")
+			}
+		} else {
+			testing.expect_value(t, len(response.trailers), 0)
+		}
+		http3_release(&owner, &request)
 	}
-	response, status := h3_semantics_poll(&owner, &request)
-	testing.expect_value(t, status, http3.Response_Status.Ready)
-	if testing.expect_value(t, len(response.trailers), 1) {
-		testing.expect_value(t, response.trailers[0].name, "grpc-status")
-		testing.expect_value(t, response.trailers[0].value, "0")
-	}
-	http3_release(&owner, &request)
 
-	request = {
+	request := http3.Server_Request {
 		method = "HEAD",
 		target = "/",
 	}
-	response, status = h3_semantics_poll(&owner, &request)
+	response, status := h3_semantics_poll(&owner, &request)
 	testing.expect_value(t, status, http3.Response_Status.Ready)
 	testing.expect_value(t, response.status, 200)
 	testing.expect_value(t, len(response.body), 0)

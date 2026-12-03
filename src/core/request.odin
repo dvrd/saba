@@ -25,14 +25,63 @@ parse_request :: proc(raw: string, storage: []Header) -> (Request, HTTP_Status) 
 		return {}, .Request_Header_Fields_Too_Large
 	}
 
-	head, status := http1.request_head_decode_framed(raw, storage[:min(len(storage), REQUEST_HEADER_COUNT_LIMIT)])
+	header_storage := storage[:min(len(storage), REQUEST_HEADER_COUNT_LIMIT)]
+	head, status := http1.request_head_decode_framed(raw, header_storage)
+	if status != .None {
+		return {}, status
+	}
+
+	headers := head.headers
+	if head.authority != "" {
+		for header in head.headers {
+			if !strings.equal_fold(header.name, "Host") {
+				continue
+			}
+
+			value := header.value
+			for len(value) > 0 && (value[0] == ' ' || value[0] == '\t') {
+				value = value[1:]
+			}
+			for len(value) > 0 && (value[len(value) - 1] == ' ' || value[len(value) - 1] == '\t') {
+				value = value[:len(value) - 1]
+			}
+			if !strings.equal_fold(value, head.authority) {
+				return {}, .Bad_Request
+			}
+		}
+
+		header_count := 0
+		has_host := false
+		for header in head.headers {
+			if strings.equal_fold(header.name, "Host") {
+				if has_host {
+					continue
+				}
+				header_storage[header_count] = {"Host", head.authority}
+				has_host = true
+			} else {
+				header_storage[header_count] = header
+			}
+			header_count += 1
+		}
+
+		if !has_host {
+			if header_count >= len(header_storage) {
+				return {}, .Request_Header_Fields_Too_Large
+			}
+			header_storage[header_count] = {"Host", head.authority}
+			header_count += 1
+		}
+
+		headers = header_storage[:header_count]
+	}
 
 	return Request {
 			method = head.method,
 			path = head.path,
 			query = head.query,
 			version = head.version,
-			headers = head.headers,
+			headers = headers,
 			content_length = head.content_length,
 			has_content_length = head.has_content_length,
 			chunked = head.chunked,

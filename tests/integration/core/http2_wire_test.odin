@@ -149,6 +149,11 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 		trailers := make([]Header, 1, request.allocator)
 		trailers[0] = {"grpc-status", "0"}
 		return {status = .OK, body = transmute([]u8)string("body"), trailers = trailers}
+	case "/illegal-trailers":
+		trailers := make([]Header, 2, request.allocator)
+		trailers[0] = {"x-good", "kept only if section is valid"}
+		trailers[1] = {"x-bad", "bad\nvalue"}
+		return {status = .OK, body = transmute([]u8)string("body"), trailers = trailers}
 	case "/forbidden-trailers":
 		trailers := make([]Header, 5, request.allocator)
 		trailers[0] = {"Set-Cookie", "session=1"}
@@ -948,7 +953,7 @@ h2_response_trailers_follow_the_body :: proc(t: ^testing.T) {
 			return
 		}
 		status, sections, data := 0, 0, 0
-		ended_by: u8
+		ended_by: u8 = 0xff
 		for {
 			frame, ok := h2w_next(peer)
 			if !ok {
@@ -978,6 +983,50 @@ h2_response_trailers_follow_the_body :: proc(t: ^testing.T) {
 		testing.expect_value(t, data, 4)
 		testing.expect_value(t, sections, 2)
 		testing.expect_value(t, ended_by, 1)
+	})
+}
+
+@(test)
+h2_response_with_an_illegal_trailer_drops_the_section :: proc(t: ^testing.T) {
+	state: H2W_Server
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		wire: [dynamic]u8
+		defer delete(wire)
+		h2w_get(&wire, 1, "/illegal-trailers")
+		if !testing.expect(t, h2w_preface(peer) && h2w_send(peer, wire[:])) {
+			return
+		}
+		status, sections, data := 0, 0, 0
+		ended_by: u8 = 0xff
+		for {
+			frame, ok := h2w_next(peer)
+			if !ok {
+				break
+			}
+			if frame.stream != 1 {
+				continue
+			}
+			if !testing.expect(t, frame.kind != 3, "an illegal trailer reset the response stream") {
+				return
+			}
+			if frame.kind == 1 {
+				sections += 1
+				if sections == 1 {
+					status = h2w_status(frame)
+				}
+			}
+			if frame.kind == 0 {
+				data += len(frame.payload)
+			}
+			if frame.flags & 0x1 != 0 && frame.kind <= 1 {
+				ended_by = frame.kind
+				break
+			}
+		}
+		testing.expect_value(t, status, 200)
+		testing.expect_value(t, data, 4)
+		testing.expect_value(t, sections, 1)
+		testing.expect_value(t, ended_by, 0)
 	})
 }
 

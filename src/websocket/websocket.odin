@@ -399,6 +399,34 @@ read_step :: proc(session: ^Session, io: ^IO) -> Step {
 	}
 
 	n, error := core.upgrade_read(io._transport, destination, deadline)
+	// upgrade_read reaches transport_read, which can return plaintext and a
+	// completion error together. Those bytes are part of the frame.
+	if n > 0 {
+		if session.reading_payload {
+			codec.mask_payload(destination[:n], session.header.masking_key, u64(session.payload_used))
+			session.payload_used += n
+		} else {
+			if session.header_used == 0 {
+				session.read_deadline = async.deadline_after(io._transport.runtime, session.config.frame_timeout)
+			}
+
+			session.header_used += n
+		}
+	}
+
+	if session.reading_payload && session.payload_used == len(session.payload) {
+		return .Progress
+	}
+	if !session.reading_payload && session.header_used == session.header_expected && session.header_expected > 2 {
+		if error == nil || error == .Pending {
+			return .Progress
+		}
+		header, _, decode_error := codec.frame_header_decode(session.input_header[:session.header_used], true)
+		if decode_error != .None || header.payload_length == 0 {
+			return .Progress
+		}
+	}
+
 	if error == .Pending {
 		return .Waiting
 	}
@@ -418,17 +446,6 @@ read_step :: proc(session: ^Session, io: ^IO) -> Step {
 		}
 
 		return .Done
-	}
-
-	if session.reading_payload {
-		codec.mask_payload(destination[:n], session.header.masking_key, u64(session.payload_used))
-		session.payload_used += n
-	} else {
-		if session.header_used == 0 {
-			session.read_deadline = async.deadline_after(io._transport.runtime, session.config.frame_timeout)
-		}
-
-		session.header_used += n
 	}
 
 	return .Progress

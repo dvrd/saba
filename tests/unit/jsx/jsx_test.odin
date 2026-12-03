@@ -1,4 +1,4 @@
-package server
+package saba_jsx
 
 import "core:fmt"
 import "core:log"
@@ -6,7 +6,6 @@ import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import jsx "shared:saba/jsx"
 
 @(test)
 jsx_compiles_scalar_slot_writer_for_a_hoisted_row :: proc(t: ^testing.T) {
@@ -191,7 +190,7 @@ jsx_string_child_optimization_preserves_props_and_template_ownership :: proc(t: 
 export default function Page() {
   return <main title={'heading ' + title()}><div>{'row ' + id()}</div><Card>{'prop ' + id()}</Card></main>
 }`
-	page, err := jsx.compile_page_template(source, "page.jsx", context.temp_allocator)
+	page, err := compile_page_template(source, "page.jsx", context.temp_allocator)
 	testing.expect_value(t, err.message, "")
 	testing.expect(t, page.supported)
 	testing.expect(t, strings.contains(page.javascript, "textBinding as __saba_textBinding_1"))
@@ -433,7 +432,7 @@ function Shadowed() { return <b>Wrong binding</b> }
 export default function Page({Shadowed}) {
   return <main><h1>{"<Hello>"}</h1><Local/><Shadowed/><Opaque/><p>{privateValue()}</p></main>
 }`
-	page, err := jsx.compile_page_template(source, "page.jsx", context.temp_allocator)
+	page, err := compile_page_template(source, "page.jsx", context.temp_allocator)
 	testing.expect_value(t, err.message, "")
 	testing.expect(t, page.supported)
 	testing.expect_value(t, page.title, "Heading")
@@ -449,7 +448,7 @@ export default function Page({Shadowed}) {
 	testing.expect_value(t, strings.count(page.html, ":start-->"), 3)
 	testing.expect(t, strings.contains(page.javascript, "__sabaAttach(host, props)"))
 	testing.expect(t, !strings.contains(page.javascript, "%!(MISSING"))
-	fallback, failure := jsx.compile_page_template(
+	fallback, failure := compile_page_template(
 		"export default function Page() { return choosePage() }",
 		"opaque.jsx",
 		context.temp_allocator,
@@ -462,7 +461,7 @@ export default function Page({Shadowed}) {
 template_preserves_recursive_components_and_html_parser_structure :: proc(t: ^testing.T) {
 	source :: `function Tree(props) { return <b>{props.deep && <Tree/>}</b> }
 export default function Page() { return <form><div><form/><Tree/></div><table>fostered text</table><span class="first" className="last" data-ready>{"\x3cHi>"}</span></form> }`
-	page, err := jsx.compile_page_template(source, "recursive.jsx", context.temp_allocator)
+	page, err := compile_page_template(source, "recursive.jsx", context.temp_allocator)
 	testing.expect_value(t, err.message, "")
 	testing.expect(t, page.supported)
 	testing.expect_value(t, strings.count(page.html, ":start-->"), 3)
@@ -482,8 +481,8 @@ jsx_reports_destructured_snapshot_without_changing_its_value :: proc(t: ^testing
 }
 const Next = (input) => { const {label} = input; return <>{label}{(()=>{const label = 3; return <p>{label}</p>})()}</> };
 const Ordinary = (props) => <p>{props.count}</p>;`
-	warnings := make([dynamic]jsx.JSX_Error, context.temp_allocator)
-	page, failure := jsx.compile_module(
+	warnings := make([dynamic]JSX_Error, context.temp_allocator)
+	page, failure := compile_module(
 		source,
 		"snap.jsx",
 		false,
@@ -1151,8 +1150,8 @@ jsx_reports_nesting_it_cannot_compile :: proc(t: ^testing.T) {
 jsx_collects_warnings_in_an_empty_array :: proc(t: ^testing.T) {
 	// The array starts without an allocator. Its storage must outlive the
 	// parser arena the compiler works in.
-	warnings: [dynamic]jsx.JSX_Error
-	_, failure := jsx.compile_module(
+	warnings: [dynamic]JSX_Error
+	_, failure := compile_module(
 		"function Badge({count}) { return <output>{count}</output>; }\nfunction Other({label}) { return <p>{label}</p>; }",
 		"snap.jsx",
 		false,
@@ -1174,7 +1173,7 @@ jsx_collects_warnings_in_an_empty_array :: proc(t: ^testing.T) {
 @(test)
 jsx_maps_every_copied_line_after_collapsed_jsx :: proc(t: ^testing.T) {
 	source := "#!/usr/bin/env node\nconst é = 1;\nconst view = (\n  <section>\n    <p>{é}</p>\n  </section>\n);\nfunction later() {\n  throw new Error('é'); const b = <b/>;\n}\n"
-	mapped: jsx.Source_Map
+	mapped: Source_Map
 	output, err := transform_jsx(source, "lines.jsx", context.temp_allocator, &mapped)
 	testing.expect_value(t, err.message, "")
 	lines := strings.split_lines(output, context.temp_allocator)
@@ -1231,8 +1230,8 @@ jsx_maps_every_copied_line_after_collapsed_jsx :: proc(t: ^testing.T) {
 
 	// A page template stages each component clone before emitting it. The
 	// clone must not advance the generated position twice.
-	page: jsx.Source_Map
-	template, failure := jsx.compile_module(
+	page: Source_Map
+	template, failure := compile_module(
 		"function Badge(props) {\n  return <span>{props.count}</span>;\n}\nexport default function Page() {\n  return <main><Badge count={1}/></main>;\n}\nexport const after = 1;\n",
 		"page.jsx",
 		true,
@@ -1262,7 +1261,7 @@ jsx_maps_every_copied_line_after_collapsed_jsx :: proc(t: ^testing.T) {
 @(test)
 jsx_maps_a_generated_call_back_to_its_element :: proc(t: ^testing.T) {
 	source := "const node = <em>{title}</em>;\n"
-	mapped: jsx.Source_Map
+	mapped: Source_Map
 	output, err := transform_jsx(source, "expr.jsx", context.temp_allocator, &mapped)
 	testing.expect_value(t, err.message, "")
 	testing.expect_value(t, mapped.version, 3)
@@ -1309,7 +1308,7 @@ jsx_test_offset :: proc(text: string, line, column: int) -> int {
 
 // Decode the whole mappings string with its running deltas and look for a
 // segment that maps the entry's generated position to its original position.
-jsx_test_mapping_matches :: proc(mappings: string, entry: jsx.Source_Entry) -> bool {
+jsx_test_mapping_matches :: proc(mappings: string, entry: Source_Entry) -> bool {
 	at := 0
 	line, column, original_line, original_column := 0, 0, 0, 0
 	for at < len(mappings) {
@@ -1512,16 +1511,16 @@ jsx_keeps_a_mount_with_jsx_in_its_signature_on_the_runtime :: proc(t: ^testing.T
 
 @(test)
 jsx_text_lines_end_at_any_newline_and_keep_no_break_spaces :: proc(t: ^testing.T) {
-	testing.expect_value(t, jsx.jsx_clean_text("a\rb", context.temp_allocator), "a b")
-	testing.expect_value(t, jsx.jsx_clean_text("\r\n  Hello\r\n  world\r\n", context.temp_allocator), "Hello world")
-	testing.expect_value(t, jsx.jsx_clean_text("\n  Hello\n  \u00a0\n", context.temp_allocator), "Hello \u00a0")
-	testing.expect_value(t, jsx.jsx_clean_text("  one line  ", context.temp_allocator), "  one line  ")
-	testing.expect_value(t, jsx.jsx_clean_text("\n\t \n", context.temp_allocator), "")
+	testing.expect_value(t, jsx_clean_text("a\rb", context.temp_allocator), "a b")
+	testing.expect_value(t, jsx_clean_text("\r\n  Hello\r\n  world\r\n", context.temp_allocator), "Hello world")
+	testing.expect_value(t, jsx_clean_text("\n  Hello\n  \u00a0\n", context.temp_allocator), "Hello \u00a0")
+	testing.expect_value(t, jsx_clean_text("  one line  ", context.temp_allocator), "  one line  ")
+	testing.expect_value(t, jsx_clean_text("\n\t \n", context.temp_allocator), "")
 	// The emptiness check agrees with the cleaned text without building it.
 	for text in ([]string{"", "a\rb", "\n\t \n", "  one line  ", "\r\n  \r\n", "\n  \u00a0\n", " "}) {
 		testing.expectf(
 			t,
-			jsx.jsx_text_is_empty(text) == (jsx.jsx_clean_text(text, context.temp_allocator) == ""),
+			jsx_text_is_empty(text) == (jsx_clean_text(text, context.temp_allocator) == ""),
 			"%q: is_empty disagrees with the cleaned text",
 			text,
 		)
@@ -1566,7 +1565,7 @@ jsx_reports_deep_element_nesting_at_the_element :: proc(t: ^testing.T) {
 		_, err := transform_jsx(holes, "nest-holes.jsx", context.temp_allocator)
 		testing.expectf(t, err.message == "JSX nesting exceeds 128 levels", "%d hole levels: %s", count, err.message)
 		// A page template walks its root element by itself.
-		_, failure := jsx.compile_page_template(
+		_, failure := compile_page_template(
 			strings.concatenate({"export default function Page() { return ", nest("<div>", count, "x", "</div>"), "; }"}, context.temp_allocator),
 			"nest-page.jsx",
 			context.temp_allocator,
@@ -1684,7 +1683,7 @@ template_static_attributes_are_escaped_renamed_and_never_saba_markers :: proc(t:
 export default function Page() {
   return <main><label htmlFor="name" title='say "hi"' data-saba-node="forged" data-Saba-instance="forged" data-note="kept">Name</label></main>
 }`
-	page, err := jsx.compile_page_template(source, "attributes.jsx", context.temp_allocator)
+	page, err := compile_page_template(source, "attributes.jsx", context.temp_allocator)
 	testing.expect_value(t, err.message, "")
 	testing.expect(t, page.supported)
 	testing.expectf(t, strings.contains(page.html, `title="say &quot;hi&quot;"`), "%s", page.html)
@@ -1697,7 +1696,7 @@ export default function Page() {
 template_leaves_out_text_the_parser_would_foster_out_of_a_row :: proc(t: ^testing.T) {
 	source :: `export const title = "Rows";
 export default function Page() { return <table><tbody><tr>stray<td>cell</td></tr></tbody></table> }`
-	page, err := jsx.compile_page_template(source, "rows.jsx", context.temp_allocator)
+	page, err := compile_page_template(source, "rows.jsx", context.temp_allocator)
 	testing.expect_value(t, err.message, "")
 	testing.expectf(t, !strings.contains(page.html, "stray"), "%s", page.html)
 }

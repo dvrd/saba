@@ -2,7 +2,7 @@ package saba_core
 
 import http3 "shared:async/http/v3"
 import rt "base:runtime"
-import "core/testing"
+import "core:testing"
 
 Http3_Early_Data_Policy_State :: struct {
 	calls:           int,

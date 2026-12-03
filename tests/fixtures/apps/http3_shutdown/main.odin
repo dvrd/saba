@@ -148,8 +148,8 @@ route :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request
 	}
 
 	if request.path == "/inspect" {
-		for p in connection._task.runtime.http3.live.peers {
-			if p != nil {
+		for c in connection._task.runtime.http3.live.peers {
+			if p := h3.live_of(c); p != nil {
 				fmt.printf(
 					"SERVER phase=%v dead=%v reason=%s state=%v\n",
 					p.transport.phase,
@@ -196,8 +196,8 @@ route :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request
 		// tunnel at a time, so a client's websocket and this request may
 		// arrive on different connections; a client on one connection sees
 		// both on it. Other connections keep serving.
-		for p in connection._task.runtime.http3.live.peers {
-			if p != nil {
+		for c in connection._task.runtime.http3.live.peers {
+			if p := h3.live_of(c); p != nil {
 				for slot in p.in_streams {
 					if slot.used && !slot.released && (slot.request.target == "/drain" || slot.extended) {
 						_ = h3.live_begin_shutdown(p)

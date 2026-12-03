@@ -214,8 +214,8 @@ saba_relay_packet :: proc(relay: ^Saba_Relay, packet: []u8, from: net.Endpoint) 
 		prepared := false
 
 		if relay.owner != nil {
-			for p in relay.owner.live.peers {
-				if p != nil && p.response_built {
+			for c in relay.owner.live.peers {
+				if p := http3.live_of(c); p != nil && p.response_built {
 					prepared = true
 					break
 				}

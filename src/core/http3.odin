@@ -190,7 +190,7 @@ http3_listener_policy :: proc(
 }
 
 Http3 :: struct {
-	live:     http3.Listener,
+	live:     http3.Server,
 	config:   Http3_Config,
 	// Standalone users must serialize step/close on this runtime's task. serve
 	// wires these internally; applications normally use Server.http3 instead.

@@ -278,8 +278,9 @@ request_budget :: proc(t: ^testing.T) {
 }
 
 // A handler that never answers: when its 200ms budget runs out (without a
-// request phase policy), Saba closes the connection with
-// H3_REQUEST_CANCELLED, sends no response, and drops the pending work.
+// request phase policy), Saba resets that request's stream alone with
+// H3_REQUEST_CANCELLED, sends no response, and drops the pending work. The
+// connection stays open for other requests.
 @(test)
 pending_request_timeout :: proc(t: ^testing.T) {
 	server, ok := start(t, "pending")
@@ -297,20 +298,24 @@ pending_request_timeout :: proc(t: ^testing.T) {
 	peer.run(
 		cl = &cl,
 		timeout = 3 * time.Second,
-		done = proc(cl: ^peer.Client, _: rawptr) -> bool {return cl.closed},
+		done = proc(cl: ^peer.Client, data: rawptr) -> bool {
+			s := cast(^peer.Stream)data
+			return cl.closed || (s != nil && s.reset >= 0)
+		},
+		data = s,
 	)
 	elapsed := time.tick_since(started)
-	close, closed := cl.peer_close.?
 	testing.expectf(
 		t,
-		closed && close.type == .Application && close.error_code == nghttp3.H3_REQUEST_CANCELLED,
-		"want an application CONNECTION_CLOSE 0x10c: %s",
+		s != nil && s.reset == i64(nghttp3.H3_REQUEST_CANCELLED),
+		"want RESET_STREAM 0x10c on the request: %s",
 		peer.describe(&cl),
 	)
+	testing.expectf(t, !cl.closed, "the connection closed: %s", peer.describe(&cl))
 	testing.expectf(
 		t,
 		100 * time.Millisecond < elapsed && elapsed < 3 * time.Second,
-		"closed after %v",
+		"reset after %v",
 		elapsed,
 	)
 	testing.expectf(t, s != nil && len(s.headers) == 0, "the pending handler produced a response")

@@ -175,9 +175,9 @@ export function createReadPartition(load, {
     };
   }
 
-  function invalidate(name) {
+  function invalidate(name, skipId = null) {
     return batch(() => Promise.all(Array.from(entries.values())
-      .filter(entry => entry.family === name)
+      .filter(entry => entry.family === name && entry.id !== skipId)
       .map(issue)));
   }
 
@@ -208,11 +208,12 @@ export function createReadPartition(load, {
     const id = JSON.stringify(key);
     const entry = entries.get(id);
     return batch(() => {
-      if (acceptRevision(id, key, value) && entry) {
+      const published = acceptRevision(id, key, value) && entry;
+      if (published) {
         entry.confirmed = {status: "ready", value};
         publish(entry, entry.confirmed);
       }
-      return invalidate(family(key));
+      return invalidate(family(key), published ? id : null);
     });
   }
 

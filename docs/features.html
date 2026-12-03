@@ -1311,7 +1311,7 @@ const operations = [
         2,
         "Install",
         "krs install --frozen installs exactly the locked sources into one shared collection.",
-        "README.md:53",
+        "README.md:50",
         "shared/kessel",
         "krs install --frozen"
       ],
@@ -4257,7 +4257,7 @@ const sourceAnchors = {
   "src/jsx/advice.odin:136": "\t\t\t\"Destructured %s is a setup snapshot. Read %s in JSX to follow later changes.\",",
   "src/jsx/jsx.odin:1062": "\t\t\tuse_helper(p, .Live_Prop)",
   ".krs/packages.json:28": "      \"tag\": \"v0.22.0\",",
-  "README.md:53": "`krs install --frozen` into a private root, so it tests the locked",
+  "README.md:50": "`krs install --frozen` into a private root, so it tests the locked",
   "src/jsx/jsx.odin:8": "import k \"shared:kessel\"",
   "src/jsx/jsx.odin:455": "\tif !k.parse_job_open_inline(&job, source, config, file) {",
   "src/pages/build.odin:400": "\tid := hex_string(digest[:BUILD_ID_BYTES], allocator)",
@@ -4678,7 +4678,7 @@ const currentFunctions = {
   "src/core/request.odin#match_route": {
     "name": "match_route",
     "path": "src/core/request.odin",
-    "line": 168,
+    "line": 170,
     "excerpt": "match_route :: proc(request: ^Request, method, pattern: string) -> bool {\n\trequest.path_parameters = {}\n\trequest.path_parameter_count = 0\n\n\tif request.method != method {\n\t\treturn false\n\t}\n\tif !strings.has_prefix(pattern, \"/\") {\n\t\treturn false\n\t}\n\tif !strings.has_prefix(request.path, \"/\") {\n\t\treturn false\n\t}\n\tif strings.has_suffix(pattern, \"/\") != strings.has_suffix(request.path, \"/\") {\n\t\treturn false\n\t}\n  …"
   },
   "src/modules/dom.js#validateForm": {

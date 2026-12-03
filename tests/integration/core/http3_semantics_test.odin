@@ -213,7 +213,7 @@ http3_response_trailers_are_lowercased_and_head_keeps_the_length :: proc(t: ^tes
 		method = "HEAD",
 		target = "/",
 	}
-	response, status = h3_semantics_poll(&owner, &request)
+	response, status := h3_semantics_poll(&owner, &request)
 	testing.expect_value(t, status, http3.Response_Status.Ready)
 	testing.expect_value(t, response.status, 200)
 	testing.expect_value(t, len(response.body), 0)

@@ -349,6 +349,10 @@ Server :: struct {
 	// Completed TCP handshakes queued until accepted; zero selects 128.
 	backlog:                              int,
 	runtime_allocator:                    mem.Allocator,
+	// Zero selects the request heap. Name the process heap so memory handlers
+	// allocate with context.allocator lives until they free it. See
+	// core.Server.handler_allocator.
+	handler_allocator:                    mem.Allocator,
 	database:                             ^db.SQLite_DB,
 	handler:                              Handler,
 	request_body_limit:                   proc(request: ^Request) -> int,
@@ -410,6 +414,7 @@ serve :: proc(config: Server) -> bool {
 				initial_connections = config.initial_connections,
 				backlog = config.backlog,
 				runtime_allocator = config.runtime_allocator,
+				handler_allocator = config.handler_allocator,
 				handler_data = &snapshot,
 				request_body_limit = config.request_body_limit,
 				workers = config.workers,

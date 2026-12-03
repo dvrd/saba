@@ -1,5 +1,6 @@
 package saba_core
 
+import "core:strings"
 import "core:testing"
 import hpack "shared:async/http/hpack"
 import h2 "shared:async/http/v2"
@@ -153,4 +154,84 @@ h2_receive_window_is_configured_and_advertised :: proc(t: ^testing.T) {
 		}
 		resource_test_finish(&fixture)
 	}
+}
+
+// What the handler of one extended CONNECT was given.
+H2_Upgrade_Headers :: struct {
+	count:    int,
+	hosts:    int,
+	host:     [64]u8,
+	host_len: int,
+}
+
+h2_upgrade_note_headers :: proc(data: rawptr, _: ^Connection, request: ^Request) -> Response {
+	seen := cast(^H2_Upgrade_Headers)data
+	seen.count = len(request.headers)
+	for header in request.headers {
+		if strings.equal_fold(header.name, "host") {
+			seen.hosts += 1
+			n := min(len(header.value), len(seen.host))
+			copy(seen.host[:n], header.value)
+			seen.host_len = n
+		}
+	}
+	return {}
+}
+
+h2_open_upgrade :: proc(t: ^testing.T, authority: string, fields: []hpack.Field, seen: ^H2_Upgrade_Headers) {
+	fixture: Resource_Test
+	resource_test_init(&fixture)
+	defer resource_test_finish(&fixture)
+	upgrades: [1]^H2_Upgrade
+	session := HTTP2_Session {
+		allocator = context.allocator,
+		upgrades  = upgrades[:],
+	}
+	fixture.task.http2 = &session
+	fixture.runtime.config.handler = h2_upgrade_note_headers
+	fixture.runtime.config.handler_data = seen
+	opened := h2_upgrade_open(
+		&fixture.task,
+		h2.Headers_Event {
+			summary = {
+				fields            = fields,
+				method            = "CONNECT",
+				scheme            = "https",
+				authority         = authority,
+				path              = "/chat",
+				protocol          = "websocket",
+				authority_present = true,
+			},
+		},
+	)
+	testing.expect(t, opened, "extended CONNECT was not opened")
+	if upgrades[0] != nil {
+		h2_upgrade_release(upgrades[0])
+	}
+}
+
+// Extended CONNECT keeps one Host. A field list that already has host, equal
+// to the authority, is not given another. A list with no host still gets one
+// Host from the authority. A second Host is what the WebSocket handshake rejects.
+@(test)
+h2_extended_connect_keeps_one_host :: proc(t: ^testing.T) {
+	authority := "example.test"
+	present: H2_Upgrade_Headers
+	present_fields := [2]hpack.Field {
+		{name = "host", value = authority},
+		{name = "sec-websocket-version", value = "13"},
+	}
+	h2_open_upgrade(t, authority, present_fields[:], &present)
+	testing.expect_value(t, present.hosts, 1)
+	testing.expect_value(t, present.count, 2)
+	testing.expect_value(t, string(present.host[:present.host_len]), authority)
+
+	absent: H2_Upgrade_Headers
+	absent_fields := [1]hpack.Field {
+		{name = "sec-websocket-version", value = "13"},
+	}
+	h2_open_upgrade(t, authority, absent_fields[:], &absent)
+	testing.expect_value(t, absent.hosts, 1)
+	testing.expect_value(t, absent.count, 2)
+	testing.expect_value(t, string(absent.host[:absent.host_len]), authority)
 }

@@ -1312,6 +1312,7 @@ h2_upgrade_open :: proc(parent: ^Connection_Task, event: h2.Headers_Event) -> bo
 	}
 
 	count := 0
+	has_host := false
 
 	for field in summary.fields {
 		if len(field.name) == 0 || field.name[0] == ':' {
@@ -1327,18 +1328,27 @@ h2_upgrade_open :: proc(parent: ^Connection_Task, event: h2.Headers_Event) -> bo
 		}
 
 		headers[count] = {name, value}
+		has_host ||= strings.equal_fold(name, "host")
 		count += 1
 	}
 
-	authority, aok := h2_clone(summary.authority, allocator)
+	if !has_host && summary.authority != "" {
+		authority, aok := h2_clone(summary.authority, allocator)
 
-	if !aok {
+		if !aok {
+			h2_upgrade_release(stream)
+			return false
+		}
+
+		headers[count] = {"host", authority}
+		count += 1
+	}
+
+	if count > REQUEST_HEADER_COUNT_LIMIT {
 		h2_upgrade_release(stream)
 		return false
 	}
 
-	headers[count] = {"host", authority}
-	count += 1
 	task.request = {
 		resources         = task.resource_operation,
 		backing_allocator = connection_storage_allocator(task),

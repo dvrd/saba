@@ -334,7 +334,7 @@ rebuild_pages :: proc(data: rawptr) -> (published: bool) {
 	mem.dynamic_arena_init(arena, rt.heap_allocator(), rt.heap_allocator())
 	defer if !published { release_page_arena(arena) }
 	allocator := mem.dynamic_arena_allocator(arena)
-	mounts, ok := modules_api.prepare_module_mounts(state.config.modules, false, allocator, state.config.module_limits)
+	mounts, ok := modules_api.prepare_module_mounts(state.config.modules, false, allocator, state.config.module_limits, encode = false)
 	if !ok {
 		log.error("Page rebuild failed while compiling module mounts; the previous build stays active")
 		return false

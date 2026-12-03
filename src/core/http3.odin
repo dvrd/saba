@@ -896,6 +896,7 @@ http3_stream_next :: proc(data: rawptr, dst: []u8) -> (int, http3.Stream_Status)
 		// Destroy the accepted chunk before the next producer callback. The wire
 		// owns its bounded copy and never borrows producer storage across calls.
 		stream.pending = false
+		context.allocator = request_default_allocator(task)
 		if !async.exchange_release_body(&stream.exchange) {
 			return 0, .Failed
 		}

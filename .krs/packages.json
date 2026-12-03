@@ -11,9 +11,9 @@
     {
       "name": "aws",
       "source": "https://github.com/dvrd/aws.git",
-      "tag": "v0.6.0",
-      "commit": "9588ac337cc3e14fa7c2673fcfaa9f14475f7e3e",
-      "hash": "5a7f45edbd91142ce215bced375ed692cec8f59f8154d483ba29970149848243"
+      "tag": "v0.7.1",
+      "commit": "fc3bff500d4baeb88d3e38f162c3f7a4b16cd455",
+      "hash": "ab9bfa1ccaa02d783c6a0a11891d33fed02b0fd0055016ea2058a81364ff3051"
     },
     {
       "name": "kakunou",
@@ -32,9 +32,9 @@
     {
       "name": "surf",
       "source": "https://github.com/dvrd/surf.git",
-      "tag": "v0.6.3",
-      "commit": "d38d8c162da95742526b9bd3121a34329e819b6b",
-      "hash": "f43b15b50b2bfaf7b72bec20ea7d87f9f0e80fc75cf2c345607e3b50debc5800"
+      "tag": "v0.6.4",
+      "commit": "ace9ec879b72823a1dcd852f5581d4763f93f0f5",
+      "hash": "a952bd3b1de3cb0619d679ca1e81d8d04f328b30d6739a1883590490f7c95203"
     }
   ]
 }

@@ -1,8 +1,8 @@
 package saba_core
 
+import async "shared:async"
 import "core:strings"
 import "core:testing"
-import hpack "shared:async/http/hpack"
 import h2 "shared:async/http/v2"
 
 @(test)
@@ -90,7 +90,7 @@ h2_request_over_the_field_limit_is_refused_before_the_handler :: proc(t: ^testin
 	fixture.task.http2_request = request
 
 	// With the Host field Saba adds from :authority, one field over the limit.
-	fields := make([]hpack.Field, REQUEST_HEADER_COUNT_LIMIT)
+	fields := make([]async.Hpack_Field, REQUEST_HEADER_COUNT_LIMIT)
 	defer delete(fields)
 	for &field in fields {
 		field = {
@@ -115,6 +115,52 @@ h2_request_over_the_field_limit_is_refused_before_the_handler :: proc(t: ^testin
 	summary.fields = fields[:REQUEST_HEADER_COUNT_LIMIT - 1]
 	if testing.expect(t, h2_request_decode(&fixture.task, summary, false), "a request at the field limit was refused") {
 		testing.expect_value(t, len(fixture.task.request.headers), REQUEST_HEADER_COUNT_LIMIT)
+	}
+	fixture.task.request = saved
+}
+
+// HPACK lets a client split one Cookie field into a field per crumb. The
+// handler sees them joined with "; " as one cookie header, as over HTTP/1.1
+// (RFC 9113 section 8.2.3); empty crumbs are no cookie-pairs and drop out.
+@(test)
+h2_cookie_crumbs_reach_the_handler_as_one_header :: proc(t: ^testing.T) {
+	fixture: Resource_Test
+	resource_test_init(&fixture)
+	defer resource_test_finish(&fixture)
+	request := new(H2_Request)
+	defer free(request)
+	fixture.task.http2_request = request
+	saved := fixture.task.request
+
+	fields := []async.Hpack_Field{{name = "cookie", value = "a=1"}, {name = "accept", value = "*/*"}, {name = "cookie", value = ""}, {name = "cookie", value = "b=2"}}
+	summary := h2.Header_Summary {
+		fields            = fields,
+		method            = "GET",
+		scheme            = "https",
+		authority         = "localhost",
+		path              = "/",
+		authority_present = true,
+	}
+	if testing.expect(t, h2_request_decode(&fixture.task, summary, false), "the request was refused") {
+		cookies := 0
+		value := ""
+		for header in fixture.task.request.headers {
+			if header.name == "cookie" {
+				cookies += 1
+				value = header.value
+			}
+		}
+		testing.expect_value(t, cookies, 1)
+		testing.expect_value(t, value, "a=1; b=2")
+		testing.expect_value(t, len(fixture.task.request.headers), 3)
+	}
+
+	empty := []async.Hpack_Field{{name = "cookie", value = ""}}
+	summary.fields = empty
+	if testing.expect(t, h2_request_decode(&fixture.task, summary, false), "the request was refused") {
+		for header in fixture.task.request.headers {
+			testing.expect(t, header.name != "cookie", "a request of empty crumbs has no cookie header")
+		}
 	}
 	fixture.task.request = saved
 }
@@ -178,7 +224,7 @@ h2_upgrade_note_headers :: proc(data: rawptr, _: ^Connection, request: ^Request)
 	return {}
 }
 
-h2_open_upgrade :: proc(t: ^testing.T, authority: string, fields: []hpack.Field, seen: ^H2_Upgrade_Headers) {
+h2_open_upgrade :: proc(t: ^testing.T, authority: string, fields: []async.Hpack_Field, seen: ^H2_Upgrade_Headers) {
 	fixture: Resource_Test
 	resource_test_init(&fixture)
 	defer resource_test_finish(&fixture)
@@ -217,7 +263,7 @@ h2_open_upgrade :: proc(t: ^testing.T, authority: string, fields: []hpack.Field,
 h2_extended_connect_keeps_one_host :: proc(t: ^testing.T) {
 	authority := "example.test"
 	present: H2_Upgrade_Headers
-	present_fields := [2]hpack.Field {
+	present_fields := [2]async.Hpack_Field {
 		{name = "host", value = authority},
 		{name = "sec-websocket-version", value = "13"},
 	}
@@ -227,7 +273,7 @@ h2_extended_connect_keeps_one_host :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(present.host[:present.host_len]), authority)
 
 	absent: H2_Upgrade_Headers
-	absent_fields := [1]hpack.Field {
+	absent_fields := [1]async.Hpack_Field {
 		{name = "sec-websocket-version", value = "13"},
 	}
 	h2_open_upgrade(t, authority, absent_fields[:], &absent)

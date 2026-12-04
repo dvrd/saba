@@ -1,11 +1,11 @@
 package saba_core
 
+import async "shared:async"
 import "core:mem"
 import "core:strconv"
 import "core:sync"
 import "core:testing"
 import "core:time"
-import budget "shared:async/budget"
 
 // An HTTP/2 connection writes what its engine has queued in as few writes as
 // it can: the frames are packed into one buffer. It used to write every
@@ -192,7 +192,7 @@ h2_one_write_carries_several_frames :: proc(t: ^testing.T) {
 		parent := sync.atomic_load(&state.parent)
 		// The turns of that exchange are over by now: the connection is idle.
 		time.sleep(200 * time.Millisecond)
-		idle, _ := budget.snapshot(parent.resource_connection)
+		idle, _ := async.budget_snapshot(parent.resource_connection)
 
 		// One small response: its head, its body and its end in one write.
 		before := sync.atomic_load(&session.writes)
@@ -240,7 +240,7 @@ h2_one_write_carries_several_frames :: proc(t: ^testing.T) {
 		// Idle again: the buffer its writes were packed in is given back. A
 		// stream record the connection came to need stays, and is a fraction
 		// of that buffer.
-		after, _ := budget.snapshot(parent.resource_connection)
+		after, _ := async.budget_snapshot(parent.resource_connection)
 		testing.expectf(
 			t,
 			after.used.bytes < idle.used.bytes + H2_STAGING_BYTES / 2,

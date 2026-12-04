@@ -5,7 +5,6 @@ import compress "shared:async/compress"
 import rt "base:runtime"
 import "core:compress/deflate"
 import "core:mem"
-import owned "shared:async/owned"
 import "core:strings"
 
 // Identity is always acceptable. Gzip (x-gzip is an alias) and Brotli (br) are the
@@ -16,33 +15,21 @@ GZIP_MIN_BYTES :: 1024
 GZIP_MAX_INPUT :: 1 << 20
 GZIP_MAX_OUTPUT :: (1 << 20) + (1 << 18)
 // Dynamic responses trade ratio for speed; prepared assets use Brotli level 11.
-BROTLI_DYNAMIC_LEVEL :: compress.Brotli_Level(4)
-BROTLI_PREPARED_LEVEL :: compress.Brotli_Level(11)
+BROTLI_DYNAMIC_LEVEL :: async.CODING_BROTLI_QUICK
+BROTLI_PREPARED_LEVEL :: async.CODING_BROTLI_BEST
 // Gzip follows the same split: bodies and streams compressed per request against
 // assets compressed once.
-GZIP_DYNAMIC_LEVEL :: deflate.Deflate_Level.Level_4
-GZIP_PREPARED_LEVEL :: deflate.Deflate_Level.Best
+GZIP_DYNAMIC_LEVEL :: async.CODING_GZIP_QUICK
+GZIP_PREPARED_LEVEL :: async.CODING_GZIP_BEST
 
-Content_Coding :: enum {
-	Identity,
-	Gzip,
-	Brotli,
-}
+// Identity, Gzip and Brotli, with their Content-Encoding tokens.
+Content_Coding :: async.Coding
+content_coding_token :: async.coding_token
 
-content_coding_token :: proc(coding: Content_Coding) -> string {
-	switch coding {
-	case .Gzip:
-		return "gzip"
-	case .Brotli:
-		return "br"
-	case .Identity:
-	}
-
-	return "identity"
-}
-
-// Encodes `src` once, smaller than the input or not at all; nil otherwise. The
-// result lives in `allocator`; scratch space is heap-owned and released.
+// Encodes `src` once at the given Brotli level (gzip takes its prepared level),
+// smaller than the input or not at all; nil otherwise. For representations
+// prepared ahead of serving, whose levels the per-request path does not offer.
+// The result lives in `allocator`; scratch space is heap-owned and released.
 encode_smaller :: proc(coding: Content_Coding, src: []u8, level: compress.Brotli_Level, allocator: mem.Allocator) -> []u8 {
 	if allocator.procedure == nil || len(src) == 0 || len(src) > GZIP_MAX_INPUT {
 		return nil
@@ -82,51 +69,40 @@ encode_smaller :: proc(coding: Content_Coding, src: []u8, level: compress.Brotli
 	return exact
 }
 
-brotli_compress :: proc(src: []u8, allocator: mem.Allocator) -> []u8 {
-	return encode_smaller(.Brotli, src, BROTLI_DYNAMIC_LEVEL, allocator)
-}
-
-gzip_compress :: proc(src: []u8, allocator: mem.Allocator) -> []u8 {
-	// Scratch is heap-owned so a request arena, which cannot free individuals, is
-	// only charged the exact encoded body.
-	bound := deflate.compress_gzip_bound(len(src))
-	scratch := rt.heap_allocator()
-
-	if bound <= 0 || bound > GZIP_MAX_OUTPUT || allocator.procedure == nil {
+// Encodes a response body per request at the quick level, smaller than the
+// input or not at all. With `limit` the encoding holds a place in it and is
+// skipped (nil) when it is full, so the body goes out unencoded. The codec's
+// scratch is heap-owned and released, so a request arena, which cannot free
+// individual allocations, is charged only the exact encoded body.
+encode_dynamic :: proc(coding: Content_Coding, src: []u8, allocator: mem.Allocator, limit: ^async.Coding_Limit = nil) -> []u8 {
+	if allocator.procedure == nil {
 		return nil
 	}
 
-	state, alloc_error := new(deflate.Deflate, scratch)
+	heap := rt.heap_allocator()
+	encoded := async.coding_encode_smaller(coding, src, heap, limit = limit)
 
-	if alloc_error != nil || state == nil {
+	if encoded == nil {
 		return nil
 	}
 
-	defer free(state, scratch)
-
-	staged, stage_error := make([]u8, bound, scratch)
-
-	if stage_error != nil {
-		return nil
-	}
-
-	defer delete(staged, scratch)
-
-	written, error := deflate.compress_gzip(state, staged, src, GZIP_DYNAMIC_LEVEL)
-
-	if error != nil || written <= 0 || written >= len(src) {
-		return nil
-	}
-
-	exact, exact_error := make([]u8, written, allocator)
+	defer delete(encoded, heap)
+	exact, exact_error := make([]u8, len(encoded), allocator)
 
 	if exact_error != nil {
 		return nil
 	}
 
-	copy(exact, staged[:written])
-
+	copy(exact, encoded)
 	return exact
+}
+
+brotli_compress :: proc(src: []u8, allocator: mem.Allocator, limit: ^async.Coding_Limit = nil) -> []u8 {
+	return encode_dynamic(.Brotli, src, allocator, limit)
+}
+
+gzip_compress :: proc(src: []u8, allocator: mem.Allocator, limit: ^async.Coding_Limit = nil) -> []u8 {
+	return encode_dynamic(.Gzip, src, allocator, limit)
 }
 
 is_digit :: proc(c: u8) -> bool {
@@ -530,11 +506,7 @@ Coding_Stream :: struct {
 	allocator:                      mem.Allocator,
 	inner:                          Response_Stream,
 	side:                           async.Exchange_Body,
-	coding:                         Content_Coding,
-	encoder:                        struct #raw_union {
-		gzip:   compress.Deflate_Encoder,
-		brotli: compress.Brotli_Stream_Encoder,
-	},
+	encoder:                        async.Body_Encoder,
 	held:                           []u8,
 	wire:                           []u8,
 	held_off, wire_len:             int,
@@ -547,9 +519,7 @@ coding_stream_free :: proc(state: ^Coding_Stream) {
 	}
 	async.exchange_destroy(&state.side)
 	delete(state.wire, state.allocator)
-	if state.coding == .Gzip {
-		compress.deflate_encoder_destroy(&state.encoder.gzip)
-	}
+	async.body_encoder_destroy(&state.encoder)
 	free(state, state.allocator)
 }
 
@@ -566,62 +536,10 @@ coding_drop :: proc(data: rawptr) {
 	}
 }
 
-// Gzip and Brotli stream encoders share one shape: write a prefix, pull output,
-// finish. These adapters keep the polling loop independent of the coding.
-coding_encoder_pull :: proc(state: ^Coding_Stream, dst: []u8) -> int {
-	if state.coding == .Brotli {
-		return compress.brotli_stream_pull(&state.encoder.brotli, dst)
-	}
-
-	return compress.deflate_encoder_pull(&state.encoder.gzip, dst)
-}
-
-coding_encoder_write :: proc(state: ^Coding_Stream, src: []u8) -> int {
-	if state.coding == .Brotli {
-		return compress.brotli_stream_write(&state.encoder.brotli, src)
-	}
-
-	return compress.deflate_encoder_write(&state.encoder.gzip, src)
-}
-
-coding_encoder_finish :: proc(state: ^Coding_Stream) {
-	if state.coding == .Brotli {
-		compress.brotli_stream_finish(&state.encoder.brotli)
-	} else {
-		// False while output waits to be pulled: the polling loop pulls and asks again.
-		_ = compress.deflate_encoder_finish(&state.encoder.gzip)
-	}
-}
-
-coding_encoder_finished :: proc(state: ^Coding_Stream) -> bool {
-	if state.coding == .Brotli {
-		return state.encoder.brotli.finished
-	}
-
-	return state.encoder.gzip.finished
-}
-
-coding_encoder_overflow :: proc(state: ^Coding_Stream) -> bool {
-	if state.coding == .Brotli {
-		return state.encoder.brotli.overflow
-	}
-
-	// An encoder that failed for another reason can make no more progress either.
-	return state.encoder.gzip.overflow || compress.deflate_encoder_error(&state.encoder.gzip) != nil
-}
-
-// A write that took nothing is a stall only when pulling cannot help: the output
-// buffer holds nothing to pull, or the stream overflowed.
+// A write that took nothing is a stall only when pulling cannot help: the
+// encoder holds nothing to pull, or it failed (past its output ceiling).
 coding_encoder_stalled :: proc(state: ^Coding_Stream) -> bool {
-	if coding_encoder_overflow(state) {
-		return true
-	}
-
-	if state.coding == .Brotli {
-		return state.encoder.brotli.out_len == state.encoder.brotli.out_off
-	}
-
-	return compress.deflate_encoder_pending(&state.encoder.gzip) == 0
+	return async.body_encoder_failure(&state.encoder) != nil || async.body_encoder_pending(&state.encoder) == 0
 }
 
 coding_fail :: proc(state: ^Coding_Stream) -> Stream_Step {
@@ -638,11 +556,11 @@ coding_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 
 	for _ in 0 ..< 8 {
 		if state.wire_len == 0 {
-			state.wire_len = coding_encoder_pull(state, state.wire)
+			state.wire_len = async.body_encoder_pull(&state.encoder, state.wire)
 		}
 
 		if state.wire_len > 0 {
-			chunk := owned.Chunk {
+			chunk := async.Owned_Chunk {
 				data      = state.wire[:state.wire_len],
 				storage   = state.wire,
 				release   = coding_wire_release,
@@ -660,12 +578,12 @@ coding_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 			return .Chunk
 		}
 
-		if coding_encoder_finished(state) {
+		if async.body_encoder_finished(&state.encoder) {
 			return .Done
 		}
 
 		if state.have && state.held_off < len(state.held) {
-			count := coding_encoder_write(state, state.held[state.held_off:])
+			count := async.body_encoder_write(&state.encoder, state.held[state.held_off:])
 
 			if count <= 0 {
 				if coding_encoder_stalled(state) {
@@ -687,9 +605,11 @@ coding_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 		}
 
 		if state.inner_done {
-			coding_encoder_finish(state)
+			// .Pending while output waits to be pulled: the loop pulls and
+			// asks again. A failure is the encoder's own.
+			_ = async.body_encoder_finish(&state.encoder)
 
-			if coding_encoder_overflow(state) {
+			if async.body_encoder_failure(&state.encoder) != nil {
 				return coding_fail(state)
 			}
 
@@ -748,7 +668,9 @@ coding_wire_release :: proc(_: []u8, data: rawptr) {
 	}
 }
 
-coding_stream_attach :: proc(request: ^Request, response: ^Response, coding: Content_Coding) -> bool {
+// With `limit` the encoder holds a place in it until the stream is dropped, and
+// the stream stays unencoded (false) when the limit is full.
+coding_stream_attach :: proc(request: ^Request, response: ^Response, coding: Content_Coding, limit: ^async.Coding_Limit = nil) -> bool {
 	allocator := request.backing_allocator
 	if allocator.procedure == nil {
 		allocator = rt.heap_allocator()
@@ -767,11 +689,16 @@ coding_stream_attach :: proc(request: ^Request, response: ^Response, coding: Con
 	}
 	state.allocator = allocator
 	state.inner = response.stream
-	state.coding = coding
 
-	if coding == .Brotli {
-		compress.brotli_stream_reset(&state.encoder.brotli, GZIP_MAX_OUTPUT)
-	} else if compress.deflate_encoder_init(&state.encoder.gzip, .Gzip, GZIP_DYNAMIC_LEVEL, GZIP_MAX_OUTPUT, allocator) != nil {
+	encoder_config := async.Body_Encoder_Config {
+		coding     = coding,
+		gzip_level = int(GZIP_DYNAMIC_LEVEL),
+		max_output = GZIP_MAX_OUTPUT,
+		allocator  = allocator,
+		limit      = limit,
+	}
+
+	if async.body_encoder_init(&state.encoder, encoder_config) != nil {
 		free(state, allocator)
 		return false
 	}
@@ -779,9 +706,7 @@ coding_stream_attach :: proc(request: ^Request, response: ^Response, coding: Con
 	wire, wire_error := make([]u8, chunk_cap, allocator)
 
 	if wire_error != nil {
-		if coding == .Gzip {
-			compress.deflate_encoder_destroy(&state.encoder.gzip)
-		}
+		async.body_encoder_destroy(&state.encoder)
 		free(state, allocator)
 		return false
 	}
@@ -854,7 +779,9 @@ drop_content_length :: proc(response: ^Response) {
 // coded body is strictly smaller. Eligible streams become one coded body with
 // chunked framing. HEAD advertises that framing and does not poll or allocate an
 // encoder. Responses marked `uncoded` (prepared representations) are final.
-content_coding_prepare :: proc(request: ^Request, response: ^Response) {
+// Encoders count against `limit` (the server's, nil for none); a response the
+// limit turns away keeps identity.
+content_coding_prepare :: proc(request: ^Request, response: ^Response, limit: ^async.Coding_Limit = nil) {
 	if request == nil || response == nil || request.allocator.procedure == nil || response.uncoded {
 		return
 	}
@@ -884,18 +811,14 @@ content_coding_prepare :: proc(request: ^Request, response: ^Response) {
 	head := streaming && strings.equal_fold(request.method, "HEAD")
 
 	if coding != .Identity && streaming && !head {
-		attached = coding_stream_attach(request, response, coding)
+		attached = coding_stream_attach(request, response, coding, limit)
 		if !attached {
 			coding = .Identity
 		}
 	}
 
 	if coding != .Identity && !streaming {
-		if coding == .Brotli {
-			encoded = brotli_compress(response.body, request.allocator)
-		} else {
-			encoded = gzip_compress(response.body, request.allocator)
-		}
+		encoded = encode_dynamic(coding, response.body, request.allocator, limit)
 
 		if encoded == nil {
 			coding = .Identity
@@ -954,12 +877,14 @@ Content_Coding_Prepared :: struct {
 	response:    Response,
 	source:      []u8,
 	original:    []u8,
+	// The server's encoder limit, nil for none.
+	limit:       ^async.Coding_Limit,
 	transferred: bool,
 }
 
 // Offload entry. The listener submits it and does not run it.
 content_coding_worker_run :: proc(data: rawptr, _ctx: async.Offload_Work_Context) -> bool {
 	prepared := cast(^Content_Coding_Prepared)data
-	content_coding_prepare(&prepared.request, &prepared.response)
+	content_coding_prepare(&prepared.request, &prepared.response, prepared.limit)
 	return true
 }

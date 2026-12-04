@@ -12,8 +12,6 @@ package main
 
 import core "shared:saba/core"
 import ws "shared:saba/websocket"
-import codec "shared:async/websocket"
-import tls "shared:async/tls"
 import rt "base:runtime"
 import "core:fmt"
 import "core:log"
@@ -25,14 +23,13 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 import async "shared:async"
-import owned "shared:async/owned"
 
 State :: struct {
 	control:                                               core.Server_Control,
 	config:                                                core.Server,
 	tls_config:                                            core.TLS_Config,
-	certificate:                                           ^tls.Certificate,
-	slot:                                                  [1]^tls.Certificate,
+	certificate:                                           ^async.Certificate,
+	slot:                                                  [1]^async.Certificate,
 	opened, dropped, messages, http, resets, stream_drops: u64,
 }
 Slow :: struct {
@@ -54,14 +51,14 @@ slow_next :: proc(data: rawptr, io: ^core.Stream_IO) -> core.Stream_Step {
 	}
 
 	text := "http-" if slow.stage == 1 else "ok"
-	chunk, e := owned.copy_bounded(transmute([]u8)text, len(text), io.backing_allocator)
+	chunk, e := async.owned_copy_bounded(transmute([]u8)text, len(text), io.backing_allocator)
 
 	if e != nil {
 		return .Failed
 	}
 
 	if core.stream_submit(io, &chunk) != .Accepted {
-		owned.destroy(&chunk)
+		async.owned_destroy(&chunk)
 		return .Failed
 	}
 
@@ -97,7 +94,7 @@ opened :: proc(data: rawptr, io: ^ws.IO) {
 	sync.atomic_add(&peer.state.opened, 1)
 }
 
-message :: proc(data: rawptr, io: ^ws.IO, opcode: codec.Opcode, payload: []u8) {
+message :: proc(data: rawptr, io: ^ws.IO, opcode: async.WS_Opcode, payload: []u8) {
 	peer := cast(^Peer)data
 	sync.atomic_add(&peer.state.messages, 1)
 	assert(ws.send(io, opcode, payload) == .Accepted)
@@ -148,8 +145,8 @@ route :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request
 	}
 
 	if request.path == "/inspect" {
-		for p in connection._task.runtime.http3.live.peers {
-			if p != nil {
+		for c in connection._task.runtime.http3.live.peers {
+			if p := h3.live_of(c); p != nil {
 				fmt.printf(
 					"SERVER phase=%v dead=%v reason=%s state=%v\n",
 					p.transport.phase,
@@ -196,8 +193,8 @@ route :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request
 		// tunnel at a time, so a client's websocket and this request may
 		// arrive on different connections; a client on one connection sees
 		// both on it. Other connections keep serving.
-		for p in connection._task.runtime.http3.live.peers {
-			if p != nil {
+		for c in connection._task.runtime.http3.live.peers {
+			if p := h3.live_of(c); p != nil {
 				for slot in p.in_streams {
 					if slot.used && !slot.released && (slot.request.target == "/drain" || slot.extended) {
 						_ = h3.live_begin_shutdown(p)
@@ -239,11 +236,11 @@ main :: proc() {
 	key, ke := os.read_entire_file(key_path, context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	certificate, e := tls.certificate_from_pem(cert, key, context.allocator)
+	certificate, e := async.certificate_from_pem(cert, key, context.allocator)
 	assert(e == nil)
 	state.certificate = certificate
 	state.slot[0] = certificate
-	defer tls.certificate_destroy(state.certificate)
+	defer async.certificate_destroy(state.certificate)
 	state.tls_config = {
 		certificates      = state.slot[:],
 		handshake_timeout = 10 * time.Second, // not under test; generous for a loaded machine

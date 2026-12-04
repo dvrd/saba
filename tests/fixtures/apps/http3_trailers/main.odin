@@ -7,8 +7,8 @@
 //	http3_trailers <certificate.pem> <key.pem>
 package main
 
+import async "shared:async"
 import core "shared:saba/core"
-import tls "shared:async/tls"
 import "core:fmt"
 import "core:log"
 import "core:net"
@@ -55,10 +55,10 @@ main :: proc() {
 	key, ke := os.read_entire_file(os.args[2], context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	certificate, error := tls.certificate_from_pem(cert, key, context.allocator)
+	certificate, error := async.certificate_from_pem(cert, key, context.allocator)
 	assert(error == nil)
-	defer assert(tls.certificate_destroy(certificate) == nil)
-	slot := [1]^tls.Certificate{certificate}
+	defer assert(async.certificate_destroy(certificate) == nil)
+	slot := [1]^async.Certificate{certificate}
 	state: State
 	state.server = {
 		port = 0,

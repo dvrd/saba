@@ -10,10 +10,8 @@
 package main
 
 import server "shared:saba"
-import tls "shared:async/tls"
 import "core:fmt"
 import "core:mem"
-import owned "shared:async/owned"
 import "core:net"
 import "core:os"
 import "core:sync"
@@ -67,14 +65,14 @@ route :: proc(_: ^server.Connection, request: ^server.Request) -> server.Respons
 						return .Done
 					}
 
-					chunk, error := owned.copy_bounded(transmute([]u8)string("stream-ok"), 9, io.backing_allocator)
+					chunk, error := async.owned_copy_bounded(transmute([]u8)string("stream-ok"), 9, io.backing_allocator)
 
 					if error != nil {
 						return .Failed
 					}
 
 					if server.stream_submit(io, &chunk) != .Accepted {
-						owned.destroy(&chunk)
+						async.owned_destroy(&chunk)
 						return .Failed
 					}
 
@@ -144,10 +142,10 @@ main :: proc() {
 	key, ke := os.read_entire_file(os.args[2], context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	certificate, error := tls.certificate_from_pem(cert, key, context.allocator)
+	certificate, error := async.certificate_from_pem(cert, key, context.allocator)
 	assert(error == nil)
-	defer assert(tls.certificate_destroy(certificate) == nil)
-	slot := [1]^tls.Certificate{certificate}
+	defer assert(async.certificate_destroy(certificate) == nil)
+	slot := [1]^async.Certificate{certificate}
 	state: State
 	active = &state
 	// The server is stopped and its worker joined before main returns: nothing reads this frame afterwards.

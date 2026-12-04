@@ -1,7 +1,7 @@
 package http_parity_tests
 
+import async "shared:async"
 import server "shared:saba"
-import http "shared:async/http"
 import http1 "shared:async/http/v1"
 import "core:testing"
 import "core:log"
@@ -10,7 +10,7 @@ import "core:log"
 request_corpus_matches_shared_parser :: proc(t: ^testing.T) {
 	for item in REQUESTS {
 		headers: [128]server.Header
-		protocol_headers: [128]http.Header
+		protocol_headers: [128]async.HTTP_Header
 		actual, status := server.parse_request(item.wire, headers[:])
 		expected, shared_status := http1.request_head_decode_framed(item.wire, protocol_headers[:])
 		expected_status := item.status
@@ -46,7 +46,8 @@ request_corpus_matches_shared_parser :: proc(t: ^testing.T) {
 @(test)
 local_header_limits_and_response_rules_are_preserved :: proc(t: ^testing.T) {
 	header_storage: [128]server.Header
-	large := make([]u8, 9000)
+	// One octet past the request head bound.
+	large := make([]u8, server.REQUEST_HEADER_LIMIT + 1)
 	defer delete(large)
 	for &c in large {
 		c = 'x'

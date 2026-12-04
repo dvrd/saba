@@ -1,9 +1,9 @@
 package server
 
+import async "shared:async"
 import application "application"
 import assets "assets"
 import core "core"
-import "shared:async/tls"
 import "core:log"
 import "core:mem"
 import "core:net"
@@ -352,6 +352,9 @@ Server :: struct {
 	// Zero selects the request heap. A named allocator is context.allocator
 	// inside handlers, and it outlives the request. See core.Server.handler_allocator.
 	handler_allocator:                    mem.Allocator,
+	// Response encoders that run at once; zero selects 16, negative turns the
+	// cap off. See core.Server.max_encoders.
+	max_encoders:                         int,
 	database:                             ^db.SQLite_DB,
 	handler:                              Handler,
 	request_body_limit:                   proc(request: ^Request) -> int,
@@ -414,6 +417,7 @@ serve :: proc(config: Server) -> bool {
 				backlog = config.backlog,
 				runtime_allocator = config.runtime_allocator,
 				handler_allocator = config.handler_allocator,
+				max_encoders = config.max_encoders,
 				handler_data = &snapshot,
 				request_body_limit = config.request_body_limit,
 				workers = config.workers,
@@ -525,7 +529,7 @@ s3_put :: s3.s3_put
 s3_put_file :: s3.s3_put_file
 s3_delete :: s3.s3_delete
 
-TLS_Peer_Identity :: tls.Peer_Identity
+TLS_Peer_Identity :: async.Peer_Identity
 
 // The facade borrows the normal authenticated connection during its handler.
 // Copying this value retains no handshake certificates or request storage.

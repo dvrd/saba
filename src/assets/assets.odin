@@ -1,5 +1,6 @@
 package saba_assets
 
+import async "shared:async"
 import "core:log"
 import "core:net"
 import "core:path/filepath"
@@ -10,8 +11,6 @@ import core "../core"
 import rt "base:runtime"
 import "core:fmt"
 import "core:mem"
-import budget "shared:async/budget"
-import owned "shared:async/owned"
 import "core:os"
 import "core:time"
 
@@ -507,7 +506,7 @@ serve_file_stream :: proc(request: ^Request, root, relative: string, config := F
 	producer, error := new(File_Producer, allocator)
 
 	if error != nil || producer == nil {
-		budget.binding_release(&binding)
+		async.budget_binding_release(&binding)
 		return {status = .Internal_Server_Error}
 	}
 
@@ -536,7 +535,7 @@ serve_file_stream :: proc(request: ^Request, root, relative: string, config := F
 }
 
 File_Producer :: struct {
-	binding:           budget.Binding,
+	binding:           async.Budget_Binding,
 	file:              ^os.File,
 	offset, remaining: i64,
 	chunk_bytes:       int,
@@ -579,7 +578,7 @@ file_next :: proc(data: rawptr, io: ^core.Stream_IO) -> core.Stream_Step {
 	if error != nil || n != count {
 		return .Failed
 	}
-	chunk := owned.Chunk {
+	chunk := async.Owned_Chunk {
 		data      = producer.storage[:n],
 		storage   = producer.storage,
 		release   = file_release,
@@ -589,7 +588,7 @@ file_next :: proc(data: rawptr, io: ^core.Stream_IO) -> core.Stream_Step {
 	producer.borrowed = true
 
 	if core.stream_submit(io, &chunk, {allocator = producer.allocator}) != .Accepted {
-		owned.destroy(&chunk)
+		async.owned_destroy(&chunk)
 		return .Failed
 	}
 
@@ -606,7 +605,7 @@ file_drop :: proc(data: rawptr) {
 	delete(producer.storage, producer.allocator)
 	allocator, binding := producer.allocator, producer.binding
 	mem.free_with_size(producer, size_of(File_Producer), allocator)
-	budget.binding_release(&binding)
+	async.budget_binding_release(&binding)
 }
 
 file_strong_tag :: proc(tag: string) -> bool {
@@ -690,7 +689,7 @@ file_storage_allocator :: proc(
 	configured: mem.Allocator,
 ) -> (
 	mem.Allocator,
-	budget.Binding,
+	async.Budget_Binding,
 	bool,
 ) {
 	managed := scope_managed(request.resources)
@@ -704,15 +703,15 @@ file_storage_allocator :: proc(
 	if !managed {
 		return configured, {}, true
 	}
-	if budget.is_managed_allocator(configured) {
-		scope, valid := budget.allocator_scope(configured)
-		return configured, {}, valid && budget.covers(scope, request.resources)
+	if async.budget_is_managed_allocator(configured) {
+		scope, valid := async.budget_allocator_scope(configured)
+		return configured, {}, valid && async.budget_covers(scope, request.resources)
 	}
-	binding, error := budget.create(request.resources, {backing = configured})
+	binding, error := async.budget_binding_create(request.resources, {backing = configured})
 	if error != nil {
 		return {}, {}, false
 	}
-	return budget.allocator(binding), binding, true
+	return async.budget_allocator(binding), binding, true
 }
 
 // Buffers one regular file of at most FILE_BYTES_MAX; larger files belong to
@@ -1118,7 +1117,7 @@ make_response :: core.make_response
 not_found :: core.not_found
 
 // A scope is managed when it names a live budget node. Replace with
-// budget.managed once core:sync/budget exports it.
-scope_managed :: proc(scope: budget.Scope) -> bool {
-	return budget.same_scope(scope, scope)
+// async.budget_managed once core:sync/budget exports it.
+scope_managed :: proc(scope: async.Budget_Scope) -> bool {
+	return async.budget_same_scope(scope, scope)
 }

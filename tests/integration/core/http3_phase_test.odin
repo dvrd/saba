@@ -1,6 +1,6 @@
 package saba_core
+import async "shared:async"
 import http3 "shared:async/http/v3"
-import "shared:async/tls"
 import "core:log"
 import "core:net"
 import "core:testing"
@@ -59,8 +59,8 @@ http3_phase_policy_resolves_existing_timeouts_and_requires_explicit_connect :: p
 @(test)
 http3_phase_policy_is_forwarded_and_idle_handler_budgets_remain_distinct :: proc(t: ^testing.T) {
 	identity := https80_make_certificate(t)
-	defer tls.certificate_destroy(identity)
-	identity_slot := [1]^tls.Certificate{identity}
+	defer async.certificate_destroy(identity)
+	identity_slot := [1]^async.Certificate{identity}
 	runtime: Server_Runtime
 	runtime.config.handler = proc(_: rawptr, _: ^Connection, _: ^Request) -> Response {return {status = .OK}}
 	runtime.timeouts = resolve_timeouts(
@@ -109,8 +109,8 @@ http3_phase_policy_is_forwarded_and_idle_handler_budgets_remain_distinct :: proc
 http3_phase_invalid_connect_fails_before_listener_configuration :: proc(t: ^testing.T) {
 	context.logger = log.nil_logger()
 	identity := https80_make_certificate(t)
-	defer tls.certificate_destroy(identity)
-	identity_slot := [1]^tls.Certificate{identity}
+	defer async.certificate_destroy(identity)
+	identity_slot := [1]^async.Certificate{identity}
 	runtime: Server_Runtime
 	runtime.config.handler = proc(_: rawptr, _: ^Connection, _: ^Request) -> Response {return {status = .OK}}
 

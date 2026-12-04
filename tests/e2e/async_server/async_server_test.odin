@@ -415,10 +415,11 @@ production :: proc(t: ^testing.T, binary, web: string, workers: int) -> bool {
 	// Header growth and limits, duplicate length, unsupported framing and
 	// expectations, body limits and truncated bodies.
 	{
-		r := request(t, &s, extra = fmt.tprintf("X-Test: %s\r\n", strings.repeat("x", 6000, context.temp_allocator))) or_return
+		// A 12 KiB head is served, as over HTTP/2 and HTTP/3; one past 16 KiB is 431.
+		r := request(t, &s, extra = fmt.tprintf("X-Test: %s\r\n", strings.repeat("x", 12 * 1024, context.temp_allocator))) or_return
 		testing.expect_value(t, r.status, 200) or_return
 		conn := open_conn(t, &s) or_return
-		harness.send_text(conn, fmt.tprintf("GET /ok HTTP/1.1\r\nX-Test: %s\r\n\r\n", strings.repeat("x", 8192, context.temp_allocator)))
+		harness.send_text(conn, fmt.tprintf("GET /ok HTTP/1.1\r\nX-Test: %s\r\n\r\n", strings.repeat("x", 16 * 1024, context.temp_allocator)))
 		expect_status(t, conn, 431) or_return
 		close_conn(&s, conn)
 	}

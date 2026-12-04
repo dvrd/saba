@@ -1,19 +1,21 @@
 package saba_core
 
+import async "shared:async"
 import "core:log"
-import http "shared:async/http"
 import http1 "shared:async/http/v1"
 import "core:strings"
 import "core:encoding/json"
 import "core:mem"
-import budget "shared:async/budget"
 
 // Only the generic read_json uses these; a program that never instantiates
 // it would otherwise fail -vet on unused imports.
 _ :: json
 _ :: log
 
-REQUEST_HEADER_LIMIT :: 8192
+// One request head (request line and fields, or an HTTP/2 header list): 16
+// KiB on every protocol, async's default, so a head one protocol serves the
+// others serve too.
+REQUEST_HEADER_LIMIT :: async.H1_DEFAULT_HEAD_BYTES
 REQUEST_HEADER_COUNT_LIMIT :: 128
 REQUEST_BODY_LIMIT :: 4096
 
@@ -96,9 +98,32 @@ HTTP_VERSION :: http1.HTTP_VERSION
 HTTP_VERSION_1_0 :: http1.HTTP_VERSION_1_0
 
 // Request fields borrow the connection's buffers and remain valid during routing.
-Header :: http.Header
+Header :: async.HTTP_Header
 
 MAX_PATH_PARAMETERS :: 8
+
+// HPACK and QPACK let a client split one Cookie field into a field per crumb.
+// The server joins them with "; " (RFC 9113 section 8.2.3, RFC 9114 section
+// 4.2.1), so a handler reads one cookie header on every protocol. Empty
+// crumbs are skipped; present is false when no crumb is left. ok is false
+// only when the joined value cannot be allocated. The drivers copy every
+// other field and leave out the fields named "cookie", which this replaces.
+cookie_crumbs_join :: proc(fields: []$T, allocator: mem.Allocator) -> (value: string, present, ok: bool) {
+	count, joined := async.request_cookies_size(fields)
+
+	if count == 0 {
+		return "", false, true
+	}
+
+	storage, error := make([]u8, joined, allocator)
+
+	if error != nil {
+		return "", false, false
+	}
+
+	at := 0
+	return async.request_cookies_join(storage, &at, fields), true, true
+}
 
 Path_Parameter :: struct {
 	name:  string,
@@ -108,7 +133,7 @@ Path_Parameter :: struct {
 Request :: struct {
 	early_data:           bool,
 	// Borrowed during owner calls; retain scope/create Binding before escape.
-	resources:            budget.Scope,
+	resources:            async.Budget_Scope,
 	backing_allocator:    mem.Allocator,
 	allocator:            mem.Allocator,
 	// Borrowed until handler return; retain explicitly for independently owned work.
@@ -185,8 +210,8 @@ Chunk_Request :: struct {
 	input:   [2048]u8,
 }
 
-chunk_error_status :: proc(error: http.Error) -> HTTP_Status {
-	if cause, ok := error.(http.HTTP_Error); ok {
+chunk_error_status :: proc(error: async.HTTP_Parse_Error) -> HTTP_Status {
+	if cause, ok := error.(async.HTTP_Error); ok {
 		#partial switch cause {
 		case .Body_Oversized, .Header_Oversized, .Header_Limit:
 			return .Content_Too_Large
@@ -300,5 +325,5 @@ not_found :: proc(request: ^Request) -> Response {
 }
 
 // Keep existing Saba names while sharing the protocol status vocabulary.
-HTTP_Status :: http.HTTP_Status
-status_text :: http.status_text
+HTTP_Status :: async.HTTP_Status
+status_text :: async.http_status_text

@@ -1,11 +1,11 @@
 package saba_core
 
+import async "shared:async"
 import "core:fmt"
 import "core:mem"
 import "core:net"
 import "core:strings"
 import "core:testing"
-import budget "shared:async/budget"
 
 // A request body is charged once while it grows. Storage that was charged for
 // the outgrown block beside the new one stopped a body at half its request's
@@ -23,7 +23,7 @@ rb_pattern :: proc(index: int) -> u8 {
 @(test)
 request_body_fills_the_requests_budget :: proc(t: ^testing.T) {
 	fixture: Resource_Test
-	resource_test_init(&fixture, {operation_limits = budget.Limits{RB_BUDGET, 1, 1}})
+	resource_test_init(&fixture, {operation_limits = async.Budget_Limits{RB_BUDGET, 1, 1}})
 	defer resource_test_finish(&fixture)
 	task := &fixture.task
 	defer release_request_body(task)
@@ -48,7 +48,7 @@ request_body_fills_the_requests_budget :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, intact, "the body changed while its storage grew")
 
-	view, error := budget.snapshot(task.resource_operation)
+	view, error := async.budget_snapshot(task.resource_operation)
 	assert(error == .None)
 	testing.expect(t, view.used.bytes >= u64(used) && view.peak.bytes <= RB_BUDGET)
 	testing.expectf(t, view.rejected == 1, "%d refusals for one body that outgrew its budget", view.rejected)
@@ -57,7 +57,7 @@ request_body_fills_the_requests_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, request_body_reserve(task, used, used, target), Body_Growth.Grown)
 
 	release_request_body(task)
-	after, _ := budget.snapshot(task.resource_operation)
+	after, _ := async.budget_snapshot(task.resource_operation)
 	testing.expectf(t, after.used.bytes < 64 * mem.Kilobyte, "%d bytes still charged after the body was released", after.used.bytes)
 	testing.expect(t, task.body_store == nil && task.request.body == nil)
 }
@@ -97,7 +97,7 @@ request_body_handed_back_is_sent_from_its_storage :: proc(t: ^testing.T) {
 	SIZE :: 200_000
 	testing.expect_value(t, request_body_reserve(task, SIZE, 0, SIZE), Body_Growth.Grown)
 	body := task.request.body[:SIZE]
-	before, _ := budget.snapshot(task.resource_operation)
+	before, _ := async.budget_snapshot(task.resource_operation)
 
 	response := Response {
 		status = .OK,
@@ -113,7 +113,7 @@ request_body_handed_back_is_sent_from_its_storage :: proc(t: ^testing.T) {
 	testing.expect(t, resource_copy_response(task, &response))
 	testing.expect(t, raw_data(response.body) == raw_data(body[1000:]), "a part of the request's own body was copied")
 
-	after, _ := budget.snapshot(task.resource_operation)
+	after, _ := async.budget_snapshot(task.resource_operation)
 	testing.expect_value(t, after.used.bytes, before.used.bytes)
 }
 
@@ -152,7 +152,7 @@ http1_upload_may_fill_the_requests_budget :: proc(t: ^testing.T) {
 	endpoint, ready := rm_start(
 		&fixture,
 		{
-			resources = {operation_limits = budget.Limits{RB_BUDGET, 1, 1}},
+			resources = {operation_limits = async.Budget_Limits{RB_BUDGET, 1, 1}},
 			request_body_limit = proc(_: ^Request) -> int {return 4 * RB_BUDGET},
 		},
 	)

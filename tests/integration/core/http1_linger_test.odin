@@ -1,12 +1,12 @@
 package saba_core
 
+import async "shared:async"
 import "core:fmt"
 import "core:mem"
 import "core:net"
 import "core:strings"
 import "core:testing"
 import "core:time"
-import budget "shared:async/budget"
 import "shared:async/tls"
 
 // A body the server refuses from its length alone: over the limit by a megabyte.
@@ -425,7 +425,7 @@ loopback_early_answer_wait_holds_no_request_body :: proc(t: ^testing.T) {
 	testing.expect_value(t, h1l_active(&fixture), 1)
 	held := u64(max(u64))
 	for until := time.tick_add(time.tick_now(), HTTP1_LINGER_QUIET / 2); time.tick_diff(time.tick_now(), until) > 0; {
-		view, error := budget.snapshot(fixture.control._server.resources)
+		view, error := async.budget_snapshot(fixture.control._server.resources)
 		if error == .None {
 			held = view.used.bytes
 		}

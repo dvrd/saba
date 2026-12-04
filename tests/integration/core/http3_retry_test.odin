@@ -1,11 +1,10 @@
 package saba_core
 
+import async "shared:async"
 import surf "shared:surf"
 import "core:crypto"
-import "shared:async/tls"
 import "core:fmt"
 import "core:net"
-import "shared:async/quic"
 import http3 "shared:async/http/v3"
 import "core:testing"
 import "core:thread"
@@ -48,20 +47,20 @@ retry_saba_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -
 @(test)
 http3_retry_normal_serve_uses_explicit_store_before_dispatch :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 15 * time.Second)
-	store, created := tls.certificate_from_pem(
+	store, created := async.certificate_from_pem(
 		#load("../../tests/fixtures/tls/localhost.pem"),
 		#load("../../tests/fixtures/tls/rsa2048.pem"),
 		context.allocator,
 	)
 	assert(created == nil)
-	defer tls.certificate_destroy(store)
-	store_slot := [1]^tls.Certificate{store}
-	tokens: quic.Retry_Tokens
+	defer async.certificate_destroy(store)
+	store_slot := [1]^async.Certificate{store}
+	tokens: async.QUIC_Retry_Tokens
 	secret: [32]u8
 	crypto.rand_bytes(secret[:])
-	assert(quic.retry_tokens_init(&tokens, secret[:], 1, 30, time.to_unix_seconds(time.now())) == .None)
+	assert(async.quic_retry_tokens_init(&tokens, secret[:], 1, 30, time.to_unix_seconds(time.now())) == .None)
 	crypto.zero_explicit(&secret, size_of(secret))
-	defer quic.retry_tokens_destroy(&tokens)
+	defer async.quic_retry_tokens_destroy(&tokens)
 	probe := Retry_Saba_Probe {
 		validated = true,
 	}; fixture: Retry_Saba_Server
@@ -94,10 +93,10 @@ http3_retry_normal_serve_uses_explicit_store_before_dispatch :: proc(t: ^testing
 
 	url_buffer: [96]u8
 	url := fmt.bprintf(url_buffer[:], "https://127.0.0.1:%d/retry", endpoint.port)
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem"))
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem"))
 	assert(added && failure == nil)
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 	native := http3.client_exchange_request(
 		endpoint, "127.0.0.1", {method = "GET", target = "/retry", authority = "127.0.0.1"},
 		roots.roots[:roots.count], time.time_add(time.now(), 5 * time.Second),

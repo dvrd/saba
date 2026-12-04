@@ -8,11 +8,9 @@ import "shared:async/tls"
 import "core:sys/posix"
 import "core:time"
 import rt "base:runtime"
-import budget "shared:async/budget"
 import "core:sync"
 import async "shared:async"
 import "core:strings"
-import http "shared:async/http"
 import http3 "shared:async/http/v3"
 
 Connection :: struct {
@@ -253,6 +251,11 @@ Server :: struct {
 	// it ends (Request_Heap). Name the process heap here to keep what handlers
 	// allocate until they free it themselves.
 	handler_allocator:   mem.Allocator,
+	// How many response encoders (gzip or brotli) run at once across the
+	// server: each one holds up to a few MiB while it encodes. A response that
+	// finds every place taken is sent unencoded. Zero selects
+	// async.CODING_DEFAULT_MAX_ENCODERS (16); negative turns the cap off.
+	max_encoders:        int,
 	request_body_limit:  proc(request: ^Request) -> int,
 	// Zero leaves synchronous handlers without a deadline. Positive budgets are cooperative.
 	handler_timeout:     time.Duration,
@@ -277,9 +280,11 @@ Server :: struct {
 }
 
 Server_Runtime :: struct {
-	resources:                               budget.Scope,
-	operation_limits, connection_limits:     budget.Limits,
+	resources:                               async.Budget_Scope,
+	operation_limits, connection_limits:     async.Budget_Limits,
 	config:                                  Server,
+	// Shared by every encoder the server runs; see Server.max_encoders.
+	coding_limit:                            async.Coding_Limit,
 	cancellation:                            ^Server_Cancellation,
 	logger:                                  log.Logger,
 	executor:                                async.Runtime,
@@ -314,6 +319,16 @@ Server_Runtime :: struct {
 	next_request_id:                         u64,
 	keep_alive_mutex:                        sync.Mutex,
 	keep_alive_idle_tasks:                   ^Connection_Task,
+}
+
+// The encoder limit a response of this server counts against; nil when
+// Server.max_encoders turned it off.
+runtime_coding_limit :: proc(runtime: ^Server_Runtime) -> ^async.Coding_Limit {
+	if runtime == nil || runtime.config.max_encoders < 0 {
+		return nil
+	}
+
+	return &runtime.coding_limit
 }
 
 // Handler and handler_data must remain valid until serve returns.
@@ -412,6 +427,7 @@ serve :: proc(config: Server) -> bool {
 	defer release_server_cancellation(cancellation)
 	runtime^ = Server_Runtime {
 		config = config,
+		coding_limit = {max_encoders = max(config.max_encoders, 0)},
 		cancellation = cancellation,
 		timeouts = resolve_timeouts(config.timeouts),
 		workers = workers,
@@ -422,7 +438,7 @@ serve :: proc(config: Server) -> bool {
 	if !initialize_resources(runtime) {
 		return false
 	}
-	defer budget.release_scope(&runtime.resources)
+	defer async.budget_release_scope(&runtime.resources)
 	if err := async.init(
 		&runtime.executor,
 		{
@@ -711,7 +727,7 @@ server_admit_connection :: proc(runtime: ^Server_Runtime, client: net.TCP_Socket
 
 	if !start_connection_resources(task) {
 		server_capacity_allocation_failed(runtime)
-		budget.release_scope(&task.resource_connection)
+		async.budget_release_scope(&task.resource_connection)
 		reject_connection(client, runtime.config.tls != nil)
 		connection_storage_free(task)
 		return
@@ -735,7 +751,7 @@ server_admit_connection :: proc(runtime: ^Server_Runtime, client: net.TCP_Socket
 		reject_connection(client, runtime.config.tls != nil)
 		mem.dynamic_arena_destroy(&task.arena)
 		finish_operation_resources(task)
-		budget.release_scope(&task.resource_connection)
+		async.budget_release_scope(&task.resource_connection)
 		connection_storage_free(task)
 	}
 }
@@ -1477,7 +1493,7 @@ request_wants_close :: proc(request: ^Request) -> bool {
 		for token in strings.split_iterator(&remaining, ",") {
 			value := strings.trim_space(token)
 			// Invalid token lists conservatively disable persistence.
-			if !http.header_name_valid(value) || strings.equal_fold(value, "close") {
+			if !async.http_header_name_valid(value) || strings.equal_fold(value, "close") {
 				return true
 			}
 		}

@@ -1,13 +1,13 @@
 package saba_core
 
-import http "shared:async/http"
+import async "shared:async"
 import "core:mem"
 import "core:testing"
 
 @(test)
 chunk_decode_errors_map_to_the_request_status :: proc(t: ^testing.T) {
 	for sample in ([]struct {
-			error:  http.HTTP_Error,
+			error:  async.HTTP_Error,
 			status: HTTP_Status,
 		} {
 			{.Body_Oversized, .Content_Too_Large},

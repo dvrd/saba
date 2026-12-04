@@ -3,15 +3,11 @@ package main
 import core "shared:saba/core"
 import ws "shared:saba/websocket"
 import assets "shared:saba/assets"
-import codec "shared:async/websocket"
-import tls "shared:async/tls"
-import owned "shared:async/owned"
 import async "shared:async"
 import rt "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:mem"
-import budget "shared:async/budget"
 import "core:sync"
 import "core:thread"
 import "core:time"
@@ -20,10 +16,10 @@ State :: struct {
 	control:                                                               core.Server_Control,
 	config:                                                                core.Server,
 	tls_config:                                                            core.TLS_Config,
-	certificate:                                                           ^tls.Certificate,
-	slot:                                                                  [1]^tls.Certificate,
-	auth:                                                                  tls.Client_Auth_Config,
-	roots:                                                                 tls.Cert_Pool,
+	certificate:                                                           ^async.Certificate,
+	slot:                                                                  [1]^async.Certificate,
+	auth:                                                                  async.Client_Auth_Config,
+	roots:                                                                 async.Cert_Pool,
 	opened, dropped, messages, http, resets, created, disposed, cancelled: u64,
 	release:                                                               bool,
 }
@@ -45,7 +41,7 @@ opened :: proc(data: rawptr, io: ^ws.IO) {
 	assert(ws.subprotocol(io) == "chat.v2")
 	sync.atomic_add(&peer.state.opened, 1)
 }
-message :: proc(data: rawptr, io: ^ws.IO, opcode: codec.Opcode, payload: []u8) {
+message :: proc(data: rawptr, io: ^ws.IO, opcode: async.WS_Opcode, payload: []u8) {
 	peer := cast(^Peer)data
 	sync.atomic_add(&peer.state.messages, 1)
 	assert(ws.send(io, opcode, payload) == .Accepted)
@@ -142,11 +138,11 @@ server :: proc(cert_path, key_path: string, root_path: string = "", load: bool =
 	key, ke := os.read_entire_file(key_path, context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	certificate, e := tls.certificate_from_pem(cert, key, context.allocator)
+	certificate, e := async.certificate_from_pem(cert, key, context.allocator)
 	assert(e == nil)
 	state.certificate = certificate
 	state.slot[0] = certificate
-	defer tls.certificate_destroy(state.certificate)
+	defer async.certificate_destroy(state.certificate)
 	state.tls_config = {
 		certificates      = state.slot[:],
 		handshake_timeout = 10 * time.Second, // not under test; generous for a loaded machine
@@ -157,7 +153,7 @@ server :: proc(cert_path, key_path: string, root_path: string = "", load: bool =
 		state.tls_config.handshake_timeout = 0
 	} // Use the existing production default10s.
 	if root_path != "" {
-		added, failure := tls.cert_pool_load_file(&state.roots, root_path)
+		added, failure := async.cert_pool_load_file(&state.roots, root_path)
 		assert(added && failure == nil)
 		state.auth = {
 			client_auth = .Require_And_Verify_Client_Cert,
@@ -167,7 +163,7 @@ server :: proc(cert_path, key_path: string, root_path: string = "", load: bool =
 		state.tls_config.client_auth = &state.auth
 	}
 
-	defer tls.cert_pool_destroy(&state.roots)
+	defer async.cert_pool_destroy(&state.roots)
 	state.config = {
 		port = 0,
 		workers = 2,
@@ -211,11 +207,11 @@ server :: proc(cert_path, key_path: string, root_path: string = "", load: bool =
 	core.stop_server(&state.control)
 	thread.join(worker)
 	thread.destroy(worker)
-	view, ve := budget.snapshot(retained)
+	view, ve := async.budget_snapshot(retained)
 	assert(
 		ve == .None && view.used.bytes == 0 && view.used.streams == 0 && view.used.jobs == 0 && view.scope_nodes == 1,
 	)
-	budget.release_scope(&retained)
+	async.budget_release_scope(&retained)
 	fmt.println("RESOURCES retired-zero")
 	fmt.printf(
 		"RESULT opened=%d dropped=%d messages=%d http=%d resets=%d\n",
@@ -269,7 +265,7 @@ next :: proc(data: rawptr, io: ^core.Stream_IO) -> core.Stream_Step {
 			return .Done
 		}
 
-		chunk, e := owned.allocate(16384, io.backing_allocator)
+		chunk, e := async.owned_allocate(16384, io.backing_allocator)
 
 		if e != nil {
 			return .Failed
@@ -280,7 +276,7 @@ next :: proc(data: rawptr, io: ^core.Stream_IO) -> core.Stream_Step {
 		}
 
 		if core.stream_submit(io, &chunk) != .Accepted {
-			owned.destroy(&chunk)
+			async.owned_destroy(&chunk)
 			return .Failed
 		}
 
@@ -292,14 +288,14 @@ next :: proc(data: rawptr, io: ^core.Stream_IO) -> core.Stream_Step {
 		return .Done
 	}
 
-	chunk, e := owned.copy_bounded(transmute([]u8)string("held-ok"), 16384, io.backing_allocator)
+	chunk, e := async.owned_copy_bounded(transmute([]u8)string("held-ok"), 16384, io.backing_allocator)
 
 	if e != nil {
 		return .Failed
 	}
 
 	if core.stream_submit(io, &chunk) != .Accepted {
-		owned.destroy(&chunk)
+		async.owned_destroy(&chunk)
 		return .Failed
 	}
 

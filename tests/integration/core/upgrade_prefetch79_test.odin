@@ -1,9 +1,9 @@
 package saba_core
 
+import async "shared:async"
 import "core:testing"
 import "core:sync"
 import rt "base:runtime"
-import budget "shared:async/budget"
 
 @(test)
 upgrade_prefetched_bytes_release_their_charged_backing :: proc(t: ^testing.T) {
@@ -13,12 +13,12 @@ upgrade_prefetched_bytes_release_their_charged_backing :: proc(t: ^testing.T) {
 	borrowed := [?]u8{0x81, 0x80, 1, 2, 3, 4}
 	fixture.task.connection.read_buffer = borrowed[:]
 	testing.expect(t, release_upgrade_request(&fixture.task))
-	owned, error := budget.snapshot(fixture.task.resource_connection)
+	owned, error := async.budget_snapshot(fixture.task.resource_connection)
 	testing.expect_value(t, error, .None)
 	testing.expect(t, owned.used.bytes >= u64(len(borrowed)))
 	fixture.task.connection.read_buffer = fixture.task.connection.read_buffer[:0]
 	upgrade_resume_finished(&fixture.task)
-	released, release_error := budget.snapshot(fixture.task.resource_connection)
+	released, release_error := async.budget_snapshot(fixture.task.resource_connection)
 	testing.expect_value(t, release_error, .None)
 	testing.expect_value(t, released.used.bytes, u64(0))
 	testing.expect(t, fixture.task.upgrade_prefetched == nil)

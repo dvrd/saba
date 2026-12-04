@@ -1,6 +1,6 @@
 package saba_core
 
-import "shared:async/tls"
+import async "shared:async"
 import "core:net"
 import http3 "shared:async/http/v3"
 import "core:testing"
@@ -64,14 +64,14 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 	testing.expect(t, !http3_field_valid("", "v"))
 
 	certificate := #load("../../tests/fixtures/tls/localhost.pem")
-	store, created := tls.certificate_from_pem(certificate, #load("../../tests/fixtures/tls/rsa2048.pem"), context.allocator)
+	store, created := async.certificate_from_pem(certificate, #load("../../tests/fixtures/tls/rsa2048.pem"), context.allocator)
 	assert(created == nil)
-	defer tls.certificate_destroy(store)
-	store_slot := [1]^tls.Certificate{store}
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_parse(&roots, certificate)
+	defer async.certificate_destroy(store)
+	store_slot := [1]^async.Certificate{store}
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_parse(&roots, certificate)
 	assert(added && failure == nil)
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 	fixture: H3_Fields_Server
 	fixture.config = {
 		handler = h3_fields_handler,
@@ -98,7 +98,7 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 		return
 	}
 
-	exchange :: proc(endpoint: net.Endpoint, roots: ^tls.Cert_Pool, path: string) -> http3.Client_Result {
+	exchange :: proc(endpoint: net.Endpoint, roots: ^async.Cert_Pool, path: string) -> http3.Client_Result {
 		return http3.client_exchange_request(
 			endpoint,
 			"127.0.0.1",

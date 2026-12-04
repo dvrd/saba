@@ -8,7 +8,6 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import async "shared:async"
-import budget "shared:async/budget"
 import h2 "shared:async/http/v2"
 
 // Loopback wire regressions for the HTTP/2 owner: one real TLS listener and a
@@ -237,7 +236,7 @@ h2w_run :: proc(t: ^testing.T, state: ^H2W_Server, exchange: proc(t: ^testing.T,
 		state.config.timeouts.header = state.header
 	}
 	if state.operation != 0 {
-		state.config.resources.operation_limits = budget.Limits{u64(state.operation), 1, 1}
+		state.config.resources.operation_limits = async.Budget_Limits{u64(state.operation), 1, 1}
 	}
 	state.config.http2.receive_window_bytes = state.window
 	if state.response != 0 {
@@ -824,6 +823,58 @@ h2_empty_target_and_oversized_length_are_answered_without_the_handler :: proc(t:
 		testing.expect_value(t, statuses[1], 400)
 		// 413 is not in the static table, so it is a literal: neither 200 nor absent.
 		testing.expect_value(t, statuses[2], 0)
+		testing.expect_value(t, sync.atomic_load(&state.handled), 0)
+	})
+}
+
+// A head or a trailer section over the header list limit is answered 431
+// (RFC 9113 section 10.5.1), as HTTP/1.1 answers one; the handler never runs
+// and the stream is not reset. A request whose trailers were dropped is not
+// served without them.
+@(test)
+h2_oversized_head_and_trailers_are_answered_431 :: proc(t: ^testing.T) {
+	state: H2W_Server
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		// Fields short enough for the peer's encoder, and few enough for the
+		// count limit, whose list size (name, value and 32 octets each) passes
+		// REQUEST_HEADER_LIMIT.
+		value := strings.repeat("x", 120, context.temp_allocator)
+		count := REQUEST_HEADER_LIMIT / (4 + len(value) + 32) + 4
+		filler := make([][2]string, count, context.temp_allocator)
+		for &field, i in filler {
+			field = {fmt.tprintf("x-%02d", i), value}
+		}
+		head := make([dynamic][2]string, context.temp_allocator)
+		append(&head, [2]string{":method", "GET"}, [2]string{":scheme", "https"}, [2]string{":authority", "localhost"}, [2]string{":path", "/"})
+		append(&head, ..filler)
+		wire: [dynamic]u8
+		defer delete(wire)
+		h2w_headers(&wire, 1, true, head[:])
+		h2w_headers(&wire, 3, false, {{":method", "POST"}, {":scheme", "https"}, {":authority", "localhost"}, {":path", "/echo"}})
+		h2w_headers(&wire, 3, true, filler)
+		if !testing.expect(t, h2w_preface(peer) && h2w_send(peer, wire[:])) {
+			return
+		}
+		statuses := [2]int{-1, -1}
+		seen := 0
+		for seen < 2 {
+			frame, ok := h2w_next(peer)
+			if !ok {
+				break
+			}
+			if !testing.expectf(t, frame.kind != 3, "stream %d was reset instead of answered", frame.stream) {
+				return
+			}
+			if frame.kind == 1 && (frame.stream == 1 || frame.stream == 3) {
+				statuses[frame.stream / 2] = h2w_status(frame)
+				seen += 1
+			}
+		}
+		testing.expect_value(t, seen, 2)
+		// 431 is not in the static table, so it is a literal: neither 200,
+		// 400 nor 500, and not absent.
+		testing.expect_value(t, statuses[0], 0)
+		testing.expect_value(t, statuses[1], 0)
 		testing.expect_value(t, sync.atomic_load(&state.handled), 0)
 	})
 }

@@ -6,7 +6,6 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 import async "shared:async"
-import budget "shared:async/budget"
 import adapter "shared:saba/offload"
 import server "shared:saba/core"
 
@@ -135,9 +134,9 @@ unmanaged_bytes_are_charged_to_the_request_budget :: proc(t: ^testing.T) {
 	owner: Owner
 	owner_open(&owner)
 	defer owner_close(&owner)
-	root, created := budget.create_root({jobs = 1, bytes = 1 << 20})
+	root, created := async.budget_create_root({jobs = 1, bytes = 1 << 20})
 	assert(created == .None)
-	defer budget.release_scope(&root)
+	defer async.budget_release_scope(&root)
 	owner.io.resources = root
 	job: Held_Job
 	work := held_work(&job)
@@ -147,8 +146,8 @@ unmanaged_bytes_are_charged_to_the_request_budget :: proc(t: ^testing.T) {
 	_, step := response.deferred.poll(response.deferred.data, &owner.io)
 	testing.expect_value(t, step, server.Deferred_Step.Waiting)
 	testing.expect(t, sync.sema_wait_with_timeout(&job.started, 4 * time.Second), "the job never ran")
-	view, error := budget.snapshot(root)
-	testing.expect_value(t, error, budget.Scope_Error.None)
+	view, error := async.budget_snapshot(root)
+	testing.expect_value(t, error, async.Budget_Scope_Error.None)
 	testing.expect_value(t, view.used.jobs, 1)
 	testing.expect_value(t, view.used.bytes, 4096)
 
@@ -158,7 +157,7 @@ unmanaged_bytes_are_charged_to_the_request_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, async.offload_join(&lane), async.Offload_Error.None)
 	testing.expect_value(t, async.offload_destroy(&lane), async.Offload_Error.None)
 	testing.expect_value(t, job.drops, 1)
-	view, error = budget.snapshot(root)
+	view, error = async.budget_snapshot(root)
 	testing.expect_value(t, view.used.jobs, 0)
 	testing.expect_value(t, view.used.bytes, 0)
 }

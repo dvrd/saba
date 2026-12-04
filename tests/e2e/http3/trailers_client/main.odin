@@ -7,21 +7,20 @@
 //	trailers_client <port> <certificate.pem>
 package main
 
+import async "shared:async"
 import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:strconv"
-import http "shared:async/http"
-import "shared:async/tls"
 
 main :: proc() {
 	context.logger = log.nil_logger()
 	assert(len(os.args) == 3)
 	port_text, cert_path := os.args[1], os.args[2]
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_load_file(&roots, cert_path)
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_load_file(&roots, cert_path)
 	assert(added && failure == nil)
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 	port, valid := strconv.parse_int(port_text)
 	assert(valid)
 	c: Client
@@ -31,7 +30,7 @@ main :: proc() {
 	url := fmt.aprintf("https://localhost:%s/trailers", port_text)
 	defer delete(url)
 
-	trailer_headers := [1]http.Header{{"X-Request-Checksum", "abc"}}
+	trailer_headers := [1]async.HTTP_Header{{"X-Request-Checksum", "abc"}}
 
 	for body in ([]string{"payload", ""}) {
 		response := post(&c, url, transmute([]u8)body, trailer_headers[:])

@@ -10,9 +10,7 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import async "shared:async"
-import budget "shared:async/budget"
 import http3 "shared:async/http/v3"
-import "shared:async/tls"
 
 
 // What application code allocates with the default allocator while it serves
@@ -310,7 +308,7 @@ handler_allocator_can_be_the_process_heap :: proc(t: ^testing.T) {
 @(test)
 body_the_request_owns_is_not_copied :: proc(t: ^testing.T) {
 	fixture: RM_Server
-	endpoint, ready := rm_start(&fixture, {resources = {operation_limits = budget.Limits{RM_OPERATION_BYTES, 1, 1}}})
+	endpoint, ready := rm_start(&fixture, {resources = {operation_limits = async.Budget_Limits{RM_OPERATION_BYTES, 1, 1}}})
 	defer rm_stop(&fixture)
 	if !testing.expect(t, ready) {
 		return
@@ -337,7 +335,7 @@ response_body_ownership_follows_its_storage :: proc(t: ^testing.T) {
 	defer resource_test_finish(&fixture)
 	task := &fixture.task
 	used :: proc(fixture: ^Resource_Test) -> u64 {
-		view, error := budget.snapshot(fixture.runtime.resources)
+		view, error := async.budget_snapshot(fixture.runtime.resources)
 		assert(error == .None)
 		return view.used.bytes
 	}
@@ -441,8 +439,8 @@ h2_handlers_run_with_the_requests_heap :: proc(t: ^testing.T) {
 http3_handlers_run_with_the_requests_heap :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, time.Minute)
 	store := h3_limits_certificate()
-	defer tls.certificate_destroy(store)
-	store_slot := [1]^tls.Certificate{store}
+	defer async.certificate_destroy(store)
+	store_slot := [1]^async.Certificate{store}
 	fixture: H3W_Server
 	worker, port := h3w_start(&fixture, store_slot[:])
 	defer thread.destroy(worker)
@@ -454,7 +452,7 @@ http3_handlers_run_with_the_requests_heap :: proc(t: ^testing.T) {
 		return
 	}
 	roots := h3_limits_roots()
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 	pool := new(http3.Pool)
 	defer {
 		http3.pool_close(pool)

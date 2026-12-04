@@ -1,9 +1,8 @@
 package main
 
+import async "shared:async"
 import core "shared:saba/core"
 import wsapp "shared:saba/websocket"
-import codec "shared:async/websocket"
-import tls "shared:async/tls"
 import budget "shared:async/budget"
 import "core:fmt"
 import "core:log"
@@ -20,8 +19,8 @@ State :: struct {
 	control:           core.Server_Control,
 	resources:         budget.Scope,
 	tracker:           mem.Tracking_Allocator,
-	certificate:       ^tls.Certificate,
-	slot:              [1]^tls.Certificate,
+	certificate:       ^async.Certificate,
+	slot:              [1]^async.Certificate,
 	tls:               core.TLS_Config,
 	secure,
 	result:            bool,
@@ -93,7 +92,7 @@ opened :: proc(data: rawptr, io: ^wsapp.IO) {
 		assert(wsapp.send(io, .Text, transmute([]u8)string("C")) == .Backpressure)
 	}
 }
-message :: proc(data: rawptr, io: ^wsapp.IO, opcode: codec.Opcode, payload: []u8) {
+message :: proc(data: rawptr, io: ^wsapp.IO, opcode: async.WS_Opcode, payload: []u8) {
 	owner := cast(^Session_Data)data
 	sync.atomic_add(&owner.state.messages, 1)
 	text := cast(string)payload
@@ -440,11 +439,11 @@ main :: proc() {
 	key, ke := os.read_entire_file(os.args[3], rt.heap_allocator())
 	assert(ke == nil)
 	defer delete(key, rt.heap_allocator())
-	certificate, credential_error := tls.certificate_from_pem(cert, key, rt.heap_allocator())
+	certificate, credential_error := async.certificate_from_pem(cert, key, rt.heap_allocator())
 	assert(credential_error == nil)
 	state.certificate = certificate
 	state.slot[0] = certificate
-	defer tls.certificate_destroy(state.certificate)
+	defer async.certificate_destroy(state.certificate)
 	state.tls = {
 		certificates      = state.slot[:],
 		handshake_timeout = 3 * time.Second,
@@ -490,7 +489,7 @@ main :: proc() {
 			view, snapshot_error := budget.snapshot(state.resources)
 			assert(snapshot_error == .None)
 			assert(view.used == (budget.Usage{}) && view.scope_nodes == 1)
-			stats, viewed := tls.certificate_stats(state.certificate)
+			stats, viewed := async.certificate_stats(state.certificate)
 			assert(viewed == nil && stats.active_leases == 0)
 			assert(state.tracker.current_memory_allocated == 0 && len(state.tracker.bad_free_array) == 0)
 			fmt.printf(

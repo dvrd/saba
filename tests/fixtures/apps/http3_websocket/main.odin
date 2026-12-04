@@ -8,11 +8,9 @@
 //	http3_websocket <certificate.pem> <key.pem>
 package main
 
+import async "shared:async"
 import core "shared:saba/core"
 import ws "shared:saba/websocket"
-import codec "shared:async/websocket"
-import tls "shared:async/tls"
-import budget "shared:async/budget"
 import rt "base:runtime"
 import "core:fmt"
 import "core:log"
@@ -27,8 +25,8 @@ State :: struct {
 	control:                                 core.Server_Control,
 	config:                                  core.Server,
 	tls_config:                              core.TLS_Config,
-	certificate:                             ^tls.Certificate,
-	slot:                                    [1]^tls.Certificate,
+	certificate:                             ^async.Certificate,
+	slot:                                    [1]^async.Certificate,
 	opened, dropped, messages, http, resets: u64,
 }
 Peer :: struct {
@@ -53,7 +51,7 @@ opened :: proc(data: rawptr, io: ^ws.IO) {
 	sync.atomic_add(&peer.state.opened, 1)
 }
 
-message :: proc(data: rawptr, io: ^ws.IO, opcode: codec.Opcode, payload: []u8) {
+message :: proc(data: rawptr, io: ^ws.IO, opcode: async.WS_Opcode, payload: []u8) {
 	peer := cast(^Peer)data
 	sync.atomic_add(&peer.state.messages, 1)
 	assert(ws.send(io, opcode, payload) == .Accepted)
@@ -125,11 +123,11 @@ main :: proc() {
 	key, ke := os.read_entire_file(key_path, context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	certificate, e := tls.certificate_from_pem(cert, key, context.allocator)
+	certificate, e := async.certificate_from_pem(cert, key, context.allocator)
 	assert(e == nil)
 	state.certificate = certificate
 	state.slot[0] = certificate
-	defer assert(tls.certificate_destroy(state.certificate) == nil)
+	defer assert(async.certificate_destroy(state.certificate) == nil)
 	state.tls_config = {
 		certificates      = state.slot[:],
 		handshake_timeout = 2 * time.Second,
@@ -177,10 +175,10 @@ main :: proc() {
 	thread.join(worker)
 	thread.destroy(worker)
 	// This observes Saba's configured managed scope, not the QUIC transport heap.
-	view, view_error := budget.snapshot(retained)
+	view, view_error := async.budget_snapshot(retained)
 	assert(view_error == .None)
 	assert(view.used.bytes == 0 && view.used.streams == 0 && view.used.jobs == 0 && view.scope_nodes == 1)
-	budget.release_scope(&retained)
+	async.budget_release_scope(&retained)
 	fmt.println("SABA_RESOURCES bytes=0 streams=0 jobs=0 scope_nodes=1")
 	fmt.printf(
 		"RESULT opened=%d dropped=%d messages=%d http=%d resets=%d\n",

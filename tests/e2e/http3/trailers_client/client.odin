@@ -9,7 +9,6 @@ import "core:strings"
 import "core:sync"
 import "core:time"
 import async "shared:async"
-import http "shared:async/http"
 
 // One runtime and one pool for every request, so the requests share a
 // connection.
@@ -44,7 +43,7 @@ Post :: struct {
 	client:            ^Client,
 	url:               string,
 	body:              []u8,
-	trailers:          []http.Header,
+	trailers:          []async.HTTP_Header,
 	x:                 async.H3_Exchange,
 	begun, sent:       bool,
 	written:           int,
@@ -53,7 +52,7 @@ Post :: struct {
 	// A response trailer merged into the head would show up here.
 	merged:            bool,
 	response:          [dynamic]u8,
-	response_trailers: [dynamic]http.Header,
+	response_trailers: [dynamic]async.HTTP_Header,
 	error:             async.Error,
 	done:              sync.Sema,
 }
@@ -136,7 +135,7 @@ post_take :: proc(p: ^Post) -> (bool, async.Resume_Result) {
 			}
 			if error == .EOF {
 				for trailer in async.h3_exchange_trailers(&p.x) {
-					append(&p.response_trailers, http.Header{strings.clone(trailer.name), strings.clone(trailer.value)})
+					append(&p.response_trailers, async.HTTP_Header{strings.clone(trailer.name), strings.clone(trailer.value)})
 				}
 				return true, post_end(p, {})
 			}
@@ -159,7 +158,7 @@ post_end :: proc(p: ^Post, error: async.Error) -> async.Resume_Result {
 
 // POSTs body with trailers and waits for the whole response. Free the result
 // with post_destroy.
-post :: proc(c: ^Client, url: string, body: []u8, trailers: []http.Header) -> ^Post {
+post :: proc(c: ^Client, url: string, body: []u8, trailers: []async.HTTP_Header) -> ^Post {
 	p := new(Post, runtime.heap_allocator())
 	p.client, p.url, p.body, p.trailers = c, url, body, trailers
 	p.task = {

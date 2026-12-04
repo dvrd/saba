@@ -1,7 +1,7 @@
 package saba_core
 
+import async "shared:async"
 import http3 "shared:async/http/v3"
-import "shared:async/tls"
 import "core:net"
 import "core:testing"
 import "core:time"
@@ -9,21 +9,21 @@ import "core:time"
 @(test)
 http3_inherits_client_auth_policy_and_requires_explicit_disable :: proc(t: ^testing.T) {
 	identity := https80_make_certificate(t)
-	defer tls.certificate_destroy(identity)
-	identity_slot := [1]^tls.Certificate{identity}
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
+	defer async.certificate_destroy(identity)
+	identity_slot := [1]^async.Certificate{identity}
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
 	assert(added && failure == nil)
-	defer tls.cert_pool_destroy(&roots)
-	require := tls.Client_Auth_Config {
+	defer async.cert_pool_destroy(&roots)
+	require := async.Client_Auth_Config {
 		client_auth = .Require_And_Verify_Client_Cert,
 		client_cas  = roots.roots[:roots.count],
 	}
 
-	keys: tls.Server_Ticket_Keys
-	assert(tls.server_ticket_keys_init(&keys) == nil)
-	defer tls.server_ticket_keys_close(&keys)
-	tickets := tls.Server_Ticket_Config {
+	keys: async.Server_Ticket_Keys
+	assert(async.server_ticket_keys_init(&keys) == nil)
+	defer async.server_ticket_keys_destroy(&keys)
+	tickets := async.Server_Ticket_Config {
 		keys         = &keys,
 		lifetime     = time.Hour,
 		policy_epoch = 1,
@@ -50,7 +50,7 @@ http3_inherits_client_auth_policy_and_requires_explicit_disable :: proc(t: ^test
 	http3.listener_close(&owner.live)
 	// Different policies are explicit. Merely enabling UDP cannot silently turn
 	// off a TLS client-certificate requirement on the same application handler.
-	disabled := tls.Client_Auth_Config {
+	disabled := async.Client_Auth_Config {
 		client_auth = .No_Client_Cert,
 	}
 
@@ -62,7 +62,7 @@ http3_inherits_client_auth_policy_and_requires_explicit_disable :: proc(t: ^test
 	testing.expect(t, owner.live.config.client_auth == &disabled)
 	testing.expect(t, owner.live.config.tickets == nil)
 	http3.listener_close(&owner.live)
-	invalid := tls.Client_Auth_Config {
+	invalid := async.Client_Auth_Config {
 		client_auth = .Require_And_Verify_Client_Cert,
 	}
 

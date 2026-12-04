@@ -1,7 +1,7 @@
 package saba_core
 
+import async "shared:async"
 import http3 "shared:async/http/v3"
-import "shared:async/tls"
 import "core:log"
 import "core:net"
 import "core:sync"
@@ -12,8 +12,8 @@ import "core:time"
 @(test)
 http3_request_timeout_is_forwarded_without_resolving_phase_timeouts :: proc(t: ^testing.T) {
 	identity := https80_make_certificate(t)
-	defer tls.certificate_destroy(identity)
-	identity_slot := [1]^tls.Certificate{identity}
+	defer async.certificate_destroy(identity)
+	identity_slot := [1]^async.Certificate{identity}
 	runtime: Server_Runtime
 	runtime.config.handler = proc(_: rawptr, _: ^Connection, _: ^Request) -> Response {return {status = .OK}}
 	runtime.timeouts = resolve_timeouts({header = time.Second, body = 2 * time.Second, response = 3 * time.Second})
@@ -40,8 +40,8 @@ http3_request_timeout_is_forwarded_without_resolving_phase_timeouts :: proc(t: ^
 http3_request_timeout_invalid_values_fail_before_listener_configuration :: proc(t: ^testing.T) {
 	context.logger = log.nil_logger()
 	identity := https80_make_certificate(t)
-	defer tls.certificate_destroy(identity)
-	identity_slot := [1]^tls.Certificate{identity}
+	defer async.certificate_destroy(identity)
+	identity_slot := [1]^async.Certificate{identity}
 	runtime: Server_Runtime
 	runtime.config.handler = proc(_: rawptr, _: ^Connection, _: ^Request) -> Response {return {status = .OK}}
 
@@ -74,7 +74,7 @@ http3_request_timeout_invalid_values_fail_before_listener_configuration :: proc(
 
 H3_Timeout_Client :: struct {
 	endpoint: net.Endpoint,
-	roots:    ^tls.Cert_Pool,
+	roots:    ^async.Cert_Pool,
 	result:   http3.Client_Result,
 }
 H3_Timeout_Probe :: struct {
@@ -105,12 +105,12 @@ h3_timeout_handler :: proc(data: rawptr, connection: ^Connection, _: ^Request) -
 http3_request_timeout_native_pending_callback_closes_and_releases_once :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 15 * time.Second)
 	identity := https80_make_certificate(t)
-	defer tls.certificate_destroy(identity)
-	identity_slot := [1]^tls.Certificate{identity}
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
+	defer async.certificate_destroy(identity)
+	identity_slot := [1]^async.Certificate{identity}
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
 	assert(added && failure == nil)
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 	probe: H3_Timeout_Probe
 	fixture: H3_Server_Fixture
 	fixture.config = {
@@ -188,12 +188,12 @@ http3_request_timeout_native_pending_callback_closes_and_releases_once :: proc(t
 http3_request_timeout_zero_keeps_native_thirty_second_default :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 15 * time.Second)
 	identity := https80_make_certificate(t)
-	defer tls.certificate_destroy(identity)
-	identity_slot := [1]^tls.Certificate{identity}
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
+	defer async.certificate_destroy(identity)
+	identity_slot := [1]^async.Certificate{identity}
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
 	assert(added && failure == nil)
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 	default_seen := false
 	fixture: H3_Server_Fixture
 	fixture.config = {
@@ -203,8 +203,8 @@ http3_request_timeout_zero_keeps_native_thirty_second_default :: proc(t: ^testin
 		handler = proc(data: rawptr, c: ^Connection, _: ^Request) -> Response {
 			found := false
 
-			for peer in c._task.runtime.http3.live.peers {
-				if peer != nil {
+			for conn in c._task.runtime.http3.live.peers {
+				if peer := http3.live_of(conn); peer != nil {
 					for slot in peer.in_streams {
 						if slot.dispatched && !slot.released {
 							remaining := time.diff(time.now(), slot.request.deadline)

@@ -16,7 +16,6 @@ import "core:time"
 import async "shared:async"
 import core "shared:saba/core"
 import upstream "shared:saba/upstream"
-import tls "shared:async/tls"
 import surf "shared:surf"
 
 App :: struct {
@@ -69,10 +68,10 @@ main :: proc() {
 	assert(ce == nil)
 	key, ke := os.read_entire_file(os.args[2], context.allocator)
 	assert(ke == nil)
-	certificate, created := tls.certificate_from_pem(cert, key, context.allocator)
+	certificate, created := async.certificate_from_pem(cert, key, context.allocator)
 	assert(created == nil)
-	defer tls.certificate_destroy(certificate)
-	slot := [1]^tls.Certificate{certificate}
+	defer async.certificate_destroy(certificate)
+	slot := [1]^async.Certificate{certificate}
 
 	app := new(App)
 	allocator := rt.heap_allocator()

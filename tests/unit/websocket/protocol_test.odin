@@ -3,7 +3,6 @@ package saba_websocket
 import core "../core"
 import rt "base:runtime"
 import async "shared:async"
-import codec "shared:async/websocket"
 import budget "shared:async/budget"
 import "core:testing"
 
@@ -14,7 +13,7 @@ WS79_Message_Probe :: struct {
 	copied: Send_Result,
 }
 
-ws79_message :: proc(data: rawptr, io: ^IO, opcode: codec.Opcode, payload: []u8) {
+ws79_message :: proc(data: rawptr, io: ^IO, opcode: async.WS_Opcode, payload: []u8) {
 	probe := cast(^WS79_Message_Probe)data
 	assert(opcode == .Text)
 	probe.calls += 1

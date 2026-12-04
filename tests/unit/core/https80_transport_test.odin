@@ -1,8 +1,6 @@
 package saba_core
 
 import async "shared:async"
-import tls "shared:async/tls"
-import budget "shared:async/budget"
 import "core:log"
 import "core:mem"
 import "core:net"
@@ -217,7 +215,7 @@ https80_handshake_callback_preserves_first_failure_and_retains_new_protocol_erro
 		error = net.Connection_Error.Cancelled,
 	}
 
-	op := tls.Server_Async_Handshake_Operation {
+	op := async.TLS_Server_Async_Handshake_Operation {
 		user_data = &state,
 		err = net.Connection_Error.Closed,
 	}
@@ -283,11 +281,11 @@ read_eof_fixture_finish :: proc(fixture: ^Read_EOF_Fixture) {
 	mem.dynamic_arena_destroy(&fixture.task.arena)
 	request_heap_release(&fixture.task)
 	finish_operation_resources(&fixture.task)
-	budget.binding_release(&fixture.task.resource_transport)
-	_ = budget.close(fixture.task.resource_connection)
-	budget.release_scope(&fixture.task.resource_connection)
+	async.budget_binding_release(&fixture.task.resource_transport)
+	_ = async.budget_close(fixture.task.resource_connection)
+	async.budget_release_scope(&fixture.task.resource_connection)
 	assert(async.destroy(&fixture.runtime.executor) == nil)
-	budget.release_scope(&fixture.runtime.resources)
+	async.budget_release_scope(&fixture.runtime.resources)
 }
 
 // The TLS completion shape: the last plaintext and peer close in one read.

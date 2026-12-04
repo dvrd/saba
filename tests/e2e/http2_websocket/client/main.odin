@@ -9,7 +9,6 @@
 package main
 
 import async "shared:async"
-import tls "shared:async/tls"
 
 import rt "base:runtime"
 import "core:bytes"
@@ -19,17 +18,17 @@ import "core:os"
 import "core:strconv"
 import "core:sync"
 
-identity_replace :: proc(identity: ^tls.Certificate, cert, key: string) {
+identity_replace :: proc(identity: ^async.Certificate, cert, key: string) {
 	certificate, ce := os.read_entire_file(cert, context.allocator)
 	assert(ce == nil)
 	defer delete(certificate)
 	secret, ke := os.read_entire_file(key, context.allocator)
 	assert(ke == nil)
 	defer delete(secret)
-	assert(tls.certificate_replace(identity, certificate, secret) == nil)
+	assert(async.certificate_replace(identity, certificate, secret) == nil)
 }
-identity_text :: proc(identity: ^tls.Certificate) -> [64]u8 {
-	fingerprint, fe := tls.certificate_fingerprint(identity)
+identity_text :: proc(identity: ^async.Certificate) -> [64]u8 {
+	fingerprint, fe := async.certificate_fingerprint(identity)
 	assert(fe == nil)
 	text: [64]u8
 	digits := "0123456789abcdef"
@@ -70,12 +69,12 @@ client :: proc(
 	replacement_cert: string = "",
 	replacement_key: string = "",
 ) {
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_load_file(&roots, cert_path)
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_load_file(&roots, cert_path)
 	assert(added && failure == nil)
-	defer tls.cert_pool_destroy(&roots)
-	identity: ^tls.Certificate
-	slot: [1]^tls.Certificate
+	defer async.cert_pool_destroy(&roots)
+	identity: ^async.Certificate
+	slot: [1]^async.Certificate
 	if identity_cert != "" {
 		chain, ce := os.read_entire_file(identity_cert, context.allocator)
 		assert(ce == nil)
@@ -83,19 +82,19 @@ client :: proc(
 		secret, ke := os.read_entire_file(identity_key, context.allocator)
 		assert(ke == nil)
 		defer delete(secret)
-		created: tls.Error
-		identity, created = tls.certificate_from_pem(chain, secret, context.allocator)
+		created: async.TLS_Error
+		identity, created = async.certificate_from_pem(chain, secret, context.allocator)
 		assert(created == nil && identity != nil)
 		slot[0] = identity
 	}
 	defer if identity != nil {
-		tls.certificate_destroy(identity)
+		async.certificate_destroy(identity)
 	}
 	number, number_ok := strconv.parse_int(port)
 	assert(number_ok)
 	d := new(Driver)
 	defer free(d)
-	certificates: []^tls.Certificate
+	certificates: []^async.Certificate
 	if identity != nil {
 		certificates = slot[:]
 	}
@@ -171,7 +170,7 @@ client :: proc(
 	assert(sync.atomic_load(&d.dials) == (2 if replacement_cert != "" else 1))
 	driver_stop(d)
 	if identity != nil {
-		view, e := tls.certificate_stats(identity)
+		view, e := async.certificate_stats(identity)
 		assert(e == nil && view.active_leases == 0)
 	}
 	fmt.println("OK native-http2-websocket")

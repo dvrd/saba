@@ -6,8 +6,6 @@ import "core:log"
 import "core:time"
 import rt "base:runtime"
 import "core:mem"
-import budget "shared:async/budget"
-import owned "shared:async/owned"
 import "core:strconv"
 import async "shared:async"
 
@@ -246,7 +244,7 @@ Response_Stream :: struct {
 // All fields/views are borrowed only until next returns. Use stream_wait for
 // timer suspension; raw runtime/task pointers must not escape into host jobs.
 Stream_IO :: struct {
-	resources:            budget.Scope,
+	resources:            async.Budget_Scope,
 	backing_allocator:    mem.Allocator,
 	runtime:              ^async.Runtime,
 	cancellation:         Request_Context,
@@ -260,7 +258,7 @@ Stream_Backing :: async.Exchange_Backing
 
 // The one entry point for handing a chunk to the response stream; a zero
 // Backing keeps the caller's chunk storage semantics.
-stream_submit :: proc(io: ^Stream_IO, chunk: ^owned.Chunk, backing: Stream_Backing = {}) -> async.Exchange_Submit_Result {
+stream_submit :: proc(io: ^Stream_IO, chunk: ^async.Owned_Chunk, backing: Stream_Backing = {}) -> async.Exchange_Submit_Result {
 	if io == nil || io._exchange == nil || chunk == nil || len(chunk.data) == 0 {
 		return .Invalid
 	}
@@ -437,7 +435,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 		},
 		allocator,
 	); initialized != nil {
-		_, rejected := initialized.(budget.Scope_Error)
+		_, rejected := initialized.(async.Budget_Scope_Error)
 		if rejected || resource_pressure(task) {
 			drop_response_stream(task)
 			return resource_reject(task)
@@ -759,11 +757,11 @@ upgrade_read :: proc(io: ^Upgrade_IO, dst: []u8, deadline: async.Deadline) -> (i
 }
 
 drop_upgrade :: proc(task: ^Connection_Task) {
-	owned := task.upgrade
+	upgrade := task.upgrade
 	task.upgrade = {}
-	if owned.drop != nil {
+	if upgrade.drop != nil {
 		context.allocator = request_default_allocator(task)
-		owned.drop(owned.data)
+		upgrade.drop(upgrade.data)
 	}
 }
 

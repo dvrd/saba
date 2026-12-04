@@ -1,7 +1,6 @@
 package saba_core
 
 import rt "base:runtime"
-import http "shared:async/http"
 import http1 "shared:async/http/v1"
 import "core:log"
 import "core:mem"
@@ -678,7 +677,7 @@ prepare_request :: proc(task: ^Connection_Task) -> bool {
 	// peer pins memory by sending bytes, not by announcing them.
 	body_capacity := request.content_length
 	if request.chunked {
-		body_capacity = min(limit, http.MAX_BODY_SIZE)
+		body_capacity = min(limit, async.HTTP_MAX_BODY_SIZE)
 	}
 	task.body_target = body_capacity
 	body, body_error := make([]u8, min(body_capacity, REQUEST_BODY_INITIAL), allocator)
@@ -1055,7 +1054,7 @@ queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 	prepared := response
 	// Negotiates gzip after handlers, including deferred responses, return.
 	plain := prepared.body
-	content_coding_prepare(&task.request, &prepared)
+	content_coding_prepare(&task.request, &prepared, runtime_coding_limit(task.runtime))
 	if !charge_replaced_body(task, plain, prepared.body) {
 		return resource_reject(task, resource_failure_status(prepared.status))
 	}

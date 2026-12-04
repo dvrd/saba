@@ -9,7 +9,6 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import async "shared:async"
-import owned "shared:async/owned"
 
 // A producer that suspends on a timer before every chunk. Every chunk needs
 // its timer wake to arrive: a lost one leaves the stream silent for good.
@@ -52,12 +51,12 @@ sws_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 		return .Failed
 	}
 	producer.next_at = {}
-	chunk, error := owned.copy_bounded(transmute([]u8)string("x"), 1, io.backing_allocator)
+	chunk, error := async.owned_copy_bounded(transmute([]u8)string("x"), 1, io.backing_allocator)
 	if error != nil {
 		return .Failed
 	}
 	if stream_submit(io, &chunk) != .Accepted {
-		owned.destroy(&chunk)
+		async.owned_destroy(&chunk)
 		return .Failed
 	}
 	producer.sent += 1

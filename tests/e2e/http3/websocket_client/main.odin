@@ -18,7 +18,6 @@ import "core:strconv"
 import "core:time"
 import async "shared:async"
 import h3 "shared:async/http/v3"
-import tls "shared:async/tls"
 
 main :: proc() {
 	context.logger = log.nil_logger()
@@ -56,10 +55,10 @@ lanes_inserted :: proc(pool: ^h3.Pool, user: rawptr) {
 }
 
 websocket :: proc(port, cert_path: string) {
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_load_file(&roots, cert_path)
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_load_file(&roots, cert_path)
 	assert(added && failure == nil)
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 	number, number_ok := strconv.parse_int(port)
 	assert(number_ok)
 	// Requests name the origin localhost:8443 while the pool dials the HTTP/3
@@ -206,10 +205,10 @@ expect_ok :: proc(c: ^Client, path: string) {
 }
 
 shutdown :: proc(port, cert_path: string) {
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_load_file(&roots, cert_path)
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_load_file(&roots, cert_path)
 	assert(added && failure == nil)
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 	number, number_ok := strconv.parse_int(port)
 	assert(number_ok)
 	authority := fmt.aprintf("localhost:%s", port)

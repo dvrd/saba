@@ -1,13 +1,12 @@
 package saba_core
 
+import async "shared:async"
 import "core:fmt"
 import "core:net"
 import "core:strings"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import "shared:async/quic"
-import "shared:async/tls"
 import http3 "shared:async/http/v3"
 
 H3_Limits_Server :: struct {
@@ -32,8 +31,8 @@ h3_limits_handler :: proc(_: rawptr, _: ^Connection, request: ^Request) -> Respo
 	return {status = .OK, body = transmute([]u8)body}
 }
 
-h3_limits_certificate :: proc() -> ^tls.Certificate {
-	cert, error := tls.certificate_from_pem(
+h3_limits_certificate :: proc() -> ^async.Certificate {
+	cert, error := async.certificate_from_pem(
 		#load("../../tests/fixtures/tls/localhost.pem"),
 		#load("../../tests/fixtures/tls/rsa2048.pem"),
 		context.allocator,
@@ -56,9 +55,9 @@ h3_limits_start :: proc(fixture: ^H3_Limits_Server) -> (^thread.Thread, int) {
 	return worker, endpoint.port if ready else 0
 }
 
-h3_limits_roots :: proc() -> tls.Cert_Pool {
-	roots: tls.Cert_Pool
-	added, failure := tls.cert_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem"))
+h3_limits_roots :: proc() -> async.Cert_Pool {
+	roots: async.Cert_Pool
+	added, failure := async.cert_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem"))
 	assert(added && failure == nil)
 	return roots
 }
@@ -66,7 +65,7 @@ h3_limits_roots :: proc() -> tls.Cert_Pool {
 h3_limits_exchange :: proc(
 	pool: ^http3.Pool,
 	port: int,
-	roots: ^tls.Cert_Pool,
+	roots: ^async.Cert_Pool,
 	timeout: time.Duration,
 	headers: []http3.Field = nil,
 ) -> http3.Client_Result {
@@ -84,8 +83,8 @@ h3_limits_exchange :: proc(
 http3_serves_requests_within_the_http1_field_limits :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 20 * time.Second)
 	store := h3_limits_certificate()
-	defer tls.certificate_destroy(store)
-	store_slot := [1]^tls.Certificate{store}
+	defer async.certificate_destroy(store)
+	store_slot := [1]^async.Certificate{store}
 	fixture: H3_Limits_Server
 	fixture.config = {
 		handler = h3_limits_handler,
@@ -105,7 +104,7 @@ http3_serves_requests_within_the_http1_field_limits :: proc(t: ^testing.T) {
 	}
 
 	roots := h3_limits_roots()
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 
 	// Forty ordinary fields, as a browser sends with client hints and a few
 	// application headers.
@@ -142,8 +141,8 @@ http3_serves_requests_within_the_http1_field_limits :: proc(t: ^testing.T) {
 http3_refuses_connections_beyond_the_per_address_limit :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
 	store := h3_limits_certificate()
-	defer tls.certificate_destroy(store)
-	store_slot := [1]^tls.Certificate{store}
+	defer async.certificate_destroy(store)
+	store_slot := [1]^async.Certificate{store}
 	fixture: H3_Limits_Server
 	fixture.config = {
 		handler = h3_limits_handler,
@@ -163,7 +162,7 @@ http3_refuses_connections_beyond_the_per_address_limit :: proc(t: ^testing.T) {
 	}
 
 	roots := h3_limits_roots()
-	defer tls.cert_pool_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 
 	// Each pool holds its own connection, all from 127.0.0.1.
 	pools: [HTTP3_CONNECTIONS_PER_ADDRESS]^http3.Pool
@@ -208,7 +207,7 @@ h3_limits_isolated_exchange :: proc(port: int, timeout: time.Duration) -> int {
 	}
 	worker := thread.create_and_start_with_poly_data(&isolated, proc(i: ^Isolated) {
 		roots := h3_limits_roots()
-		defer tls.cert_pool_destroy(&roots)
+		defer async.cert_pool_destroy(&roots)
 		pool := new(http3.Pool)
 		defer {
 			http3.pool_close(pool)
@@ -256,7 +255,7 @@ http3_limits_resolve_to_production_defaults :: proc(t: ^testing.T) {
 	testing.expect_value(t, reset_budget, -1)
 	testing.expect(t, http3_limits_valid(off))
 
-	tokens: quic.Retry_Tokens
+	tokens: async.QUIC_Retry_Tokens
 	config.retry = &tokens
 	limits = http3_limits(config)
 	testing.expect_value(t, limits.retry_above, http3.LISTENER_CONNECTIONS / 2)

@@ -4,6 +4,7 @@
 // result.
 package saba_s3_test
 
+import async "shared:async"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -11,7 +12,6 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import tls "shared:async/tls"
 import core "shared:saba/core"
 import s3 "shared:saba/s3"
 
@@ -59,12 +59,12 @@ legacy_calls_delegate_to_aws :: proc(t: ^testing.T) {
 	if !testing.expectf(t, e1 == nil && e2 == nil, "TLS fixtures: %v %v", e1, e2) {
 		return
 	}
-	identity, created := tls.certificate_from_pem(certificate, key, context.allocator)
+	identity, created := async.certificate_from_pem(certificate, key, context.allocator)
 	if !testing.expect(t, created == nil && identity != nil) {
 		return
 	}
-	defer tls.certificate_destroy(identity)
-	slot := [1]^tls.Certificate{identity}
+	defer async.certificate_destroy(identity)
+	slot := [1]^async.Certificate{identity}
 
 	fake: Fake_S3
 	fake.seen.allocator = context.allocator

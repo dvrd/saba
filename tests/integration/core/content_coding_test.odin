@@ -12,7 +12,6 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import async "shared:async"
-import budget "shared:async/budget"
 
 coding_repeat :: proc(count: int, allocator: mem.Allocator) -> []u8 {
 	text := "Saba keeps identity available and gzips textual responses. "
@@ -236,11 +235,87 @@ content_coding_negotiates_encodings_thresholds_and_sensitive_bodies :: proc(t: ^
 	testing.expect(t, !encoded)
 }
 
+// A response that finds every encoder place of the server taken goes out
+// unencoded, buffered or streamed, and still says Vary; once a place frees,
+// the same response is encoded.
+@(test)
+content_coding_sends_identity_while_the_encoder_limit_is_full :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	limit := async.Coding_Limit {
+		max_encoders = 1,
+	}
+	testing.expect_value(t, async.coding_limit_acquire(&limit), nil)
+	plain := coding_repeat(4096, allocator)
+	text := [1]Header{{"Content-Type", "text/plain"}}
+
+	for accept in ([]string{"gzip", "br"}) {
+		request := Request {
+			allocator = allocator,
+			method    = "GET",
+			headers   = {{"Accept-Encoding", accept}},
+		}
+		buffered := Response {
+			status  = .OK,
+			headers = text[:],
+			body    = plain,
+		}
+
+		content_coding_prepare(&request, &buffered, &limit)
+		_, encoded := coding_field(buffered.headers, "Content-Encoding")
+		_, varied := coding_field(buffered.headers, "Vary")
+		testing.expectf(t, !encoded && varied, "%s: a full limit leaves the body unencoded", accept)
+		testing.expect(t, string(buffered.body) == string(plain))
+
+		probe := Coding_Probe {
+			chunk   = 1024,
+			payload = plain,
+		}
+		streamed := Response {
+			status = .OK,
+			headers = text[:],
+			stream = {
+				data = &probe,
+				next = coding_probe_next,
+				drop = coding_probe_drop,
+				content_length = i64(len(plain)),
+				max_chunk_bytes = 1024,
+			},
+		}
+
+		content_coding_prepare(&request, &streamed, &limit)
+		_, encoded = coding_field(streamed.headers, "Content-Encoding")
+		testing.expectf(t, !encoded && streamed.stream.data == &probe, "%s: a full limit leaves the stream unencoded", accept)
+	}
+
+	testing.expect_value(t, async.coding_limit_active(&limit), 1)
+	async.coding_limit_release(&limit)
+
+	request := Request {
+		allocator = allocator,
+		method    = "GET",
+		headers   = {{"Accept-Encoding", "gzip"}},
+	}
+	buffered := Response {
+		status  = .OK,
+		headers = text[:],
+		body    = plain,
+	}
+
+	content_coding_prepare(&request, &buffered, &limit)
+	coding, encoded := coding_field(buffered.headers, "Content-Encoding")
+	testing.expect(t, encoded && coding == "gzip")
+	coding_decode(t, buffered.body, plain)
+	testing.expect_value(t, async.coding_limit_active(&limit), 0)
+}
+
 @(test)
 charge_replaced_body_holds_plain_until_request_heap_release :: proc(t: ^testing.T) {
 	plain_size := GZIP_MIN_BYTES + 512
 	fixture: Resource_Test
-	resource_test_init(&fixture, {operation_limits = budget.Limits{u64(plain_size), 1, 1}})
+	resource_test_init(&fixture, {operation_limits = async.Budget_Limits{u64(plain_size), 1, 1}})
 	defer resource_test_finish(&fixture)
 
 	plain, plain_error := make([]u8, plain_size, request_heap_allocator(&fixture.task))
@@ -253,33 +328,33 @@ charge_replaced_body_holds_plain_until_request_heap_release :: proc(t: ^testing.
 
 	// An unchanged body and a block the request heap does not own reserve nothing.
 	testing.expect(t, charge_replaced_body(&fixture.task, plain, plain))
-	unchanged_budget, unchanged_error := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	unchanged_budget, unchanged_error := async.budget_reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
 	testing.expect_value(t, unchanged_error, .None)
-	budget.release(&unchanged_budget)
+	async.budget_release(&unchanged_budget)
 
 	outside, foreign_error := make([]u8, plain_size, context.allocator)
 	assert(foreign_error == nil)
 	defer delete(outside)
 	testing.expect(t, charge_replaced_body(&fixture.task, outside, replacement))
-	outside_budget, foreign_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	outside_budget, foreign_result := async.budget_reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
 	testing.expect_value(t, foreign_result, .None)
-	budget.release(&outside_budget)
+	async.budget_release(&outside_budget)
 
 	// Coding replaced this heap body. Its lease consumes the remaining operation budget.
 	testing.expect(t, charge_replaced_body(&fixture.task, plain, replacement))
-	_, held_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	_, held_result := async.budget_reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
 	testing.expect_value(t, held_result, .Limit_Exceeded)
 	request_heap_release(&fixture.task)
-	released_budget, released_result := budget.reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
+	released_budget, released_result := async.budget_reserve(fixture.task.resource_operation, {bytes = u64(plain_size)})
 	testing.expect_value(t, released_result, .None)
-	budget.release(&released_budget)
+	async.budget_release(&released_budget)
 }
 
 @(test)
 charge_replaced_body_refuses_over_budget_without_freeing_plain :: proc(t: ^testing.T) {
 	plain_size := GZIP_MIN_BYTES + 512
 	fixture: Resource_Test
-	resource_test_init(&fixture, {operation_limits = budget.Limits{u64(plain_size - 1), 1, 1}})
+	resource_test_init(&fixture, {operation_limits = async.Budget_Limits{u64(plain_size - 1), 1, 1}})
 	defer resource_test_finish(&fixture)
 
 	plain, plain_error := make([]u8, plain_size, request_heap_allocator(&fixture.task))
@@ -968,16 +1043,15 @@ coded_stream_past_its_output_ceiling_fails_instead_of_growing :: proc(t: ^testin
 		state := cast(^Coding_Stream)task.streaming.producer.data
 		testing.expectf(t, task.streaming.producer.next == coding_next, "%s: stream is coded", accept)
 
-		// The encoder is built with the response ceiling. Lower it to one this
+		// The encoder is built with the response ceiling. Rebuild it with one this
 		// input passes; the stream must then fail rather than keep emitting.
-		if state.coding == .Gzip {
-			testing.expect_value(t, state.encoder.gzip.max_output, i64(GZIP_MAX_OUTPUT))
-			reset := compress.deflate_encoder_reset(&state.encoder.gzip, .Gzip, GZIP_DYNAMIC_LEVEL, CEILING)
-			testing.expect_value(t, reset, nil)
-		} else {
-			testing.expect_value(t, state.encoder.brotli.max_output, GZIP_MAX_OUTPUT)
-			compress.brotli_stream_reset(&state.encoder.brotli, CEILING)
-		}
+		coding := Content_Coding.Gzip if accept == "gzip" else .Brotli
+		async.body_encoder_destroy(&state.encoder)
+		rebuilt := async.body_encoder_init(
+			&state.encoder,
+			{coding = coding, gzip_level = int(GZIP_DYNAMIC_LEVEL), max_output = CEILING, allocator = state.allocator},
+		)
+		testing.expect_value(t, rebuilt, nil)
 
 		_, body, ok := coding_drive(&task)
 		testing.expectf(t, !ok && body == nil, "%s: a stream past its ceiling must fail", accept)

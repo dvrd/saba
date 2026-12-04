@@ -1,10 +1,10 @@
 package saba_core
 
+import async "shared:async"
 import "core:mem"
 import "core:sync"
 import "core:testing"
 import "core:time"
-import budget "shared:async/budget"
 
 // What an HTTP/2 connection may hold once it has served one stream and gone
 // quiet, TLS included. The server's whole budget divided by this is how many
@@ -54,7 +54,7 @@ h2_idle_connection_holds_a_bounded_budget :: proc(t: ^testing.T) {
 		}
 		// The turns of that exchange are over by now: the connection is idle.
 		time.sleep(200 * time.Millisecond)
-		one, _ := budget.snapshot(parent.resource_connection)
+		one, _ := async.budget_snapshot(parent.resource_connection)
 		testing.expectf(t, one.used.bytes <= H2I_IDLE_BYTES, "an idle connection holds %d bytes", one.used.bytes)
 
 		// Eight streams at once, and idle again.
@@ -63,7 +63,7 @@ h2_idle_connection_holds_a_bounded_budget :: proc(t: ^testing.T) {
 			return
 		}
 		time.sleep(200 * time.Millisecond)
-		many, _ := budget.snapshot(parent.resource_connection)
+		many, _ := async.budget_snapshot(parent.resource_connection)
 		grown := int(many.used.bytes) - int(one.used.bytes)
 		// A short record for each stream that was open at once.
 		testing.expectf(

@@ -1,10 +1,10 @@
 package saba_core
 
+import async "shared:async"
 import rt "base:runtime"
 import "core:log"
 import "core:mem"
 import "core:sync"
-import budget "shared:async/budget"
 
 // The default allocator of application code while it serves one request:
 // context.allocator inside the handler and inside the callbacks of the
@@ -33,10 +33,10 @@ Request_Heap :: struct {
 	warned:     bool,
 	// The bytes of a response body on this heap that the server sends from
 	// where it is, charged to the operation instead of copied.
-	body_lease: budget.Lease,
+	body_lease: async.Budget_Lease,
 	// The bytes of a heap response body replaced by content coding. The
 	// request still owns that block until it ends.
-	plain_lease: budget.Lease,
+	plain_lease: async.Budget_Lease,
 }
 
 Request_Allocation :: struct {
@@ -79,8 +79,8 @@ request_heap_release :: proc(task: ^Connection_Task) {
 	if heap == nil {
 		return
 	}
-	budget.release(&heap.body_lease)
-	budget.release(&heap.plain_lease)
+	async.budget_release(&heap.body_lease)
+	async.budget_release(&heap.plain_lease)
 	backing := rt.heap_allocator()
 	for memory, held in heap.live {
 		_ = mem.free_with_size(memory, held.size, backing)

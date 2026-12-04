@@ -1,6 +1,6 @@
 package saba_core
 
-import "shared:async/tls"
+import async "shared:async"
 import "core:fmt"
 import "core:net"
 import "core:testing"
@@ -53,8 +53,8 @@ h3_coding_header :: proc(result: ^http3.Client_Result, name: string) -> (string,
 http3_dynamic_body_is_gzip_coded_off_the_listener :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 60 * time.Second)
 	store := https80_make_certificate(t)
-	defer tls.certificate_destroy(store)
-	store_slot := [1]^tls.Certificate{store}
+	defer async.certificate_destroy(store)
+	store_slot := [1]^async.Certificate{store}
 	fixture: H3_Server_Fixture
 	fixture.config = {
 		handler = h3_coding_handler,

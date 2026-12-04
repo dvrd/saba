@@ -8,8 +8,6 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import async "shared:async"
-import budget "shared:async/budget"
-import "shared:async/tls"
 
 Saba_Hit :: struct {
 	calls:    int,
@@ -462,7 +460,7 @@ saba_http3_fixture :: proc(t: ^testing.T, state: ^Http3) {
 	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 4, io_capacity = 0}) == nil)
 	state.runtime = runtime
 	cert := https80_make_certificate(t)
-	certs := make([]^tls.Certificate, 1)
+	certs := make([]^async.Certificate, 1)
 	certs[0] = cert
 	state.config.certificates = certs
 	state.config.endpoint = {net.IP4_Loopback, 0}
@@ -472,13 +470,13 @@ saba_http3_fixture_destroy :: proc(state: ^Http3) {
 
 	if state.runtime != nil {
 		_ = async.destroy(&state.runtime.executor)
-		budget.release_scope(&state.runtime.resources)
+		async.budget_release_scope(&state.runtime.resources)
 		free(state.runtime)
 		state.runtime = nil
 	}
 
 	if len(state.config.certificates) > 0 {
-		tls.certificate_destroy(state.config.certificates[0])
+		async.certificate_destroy(state.config.certificates[0])
 		delete(state.config.certificates)
 		state.config.certificates = nil
 	}

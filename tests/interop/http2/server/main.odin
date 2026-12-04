@@ -1,7 +1,7 @@
 package main
 
+import async "shared:async"
 import server "shared:saba/core"
-import tls "shared:async/tls"
 import "core:fmt"
 import "core:log"
 import "core:os"
@@ -13,8 +13,8 @@ State :: struct {
 	control:     server.Server_Control,
 	config:      server.Server,
 	tls_config:  server.TLS_Config,
-	certificate: ^tls.Certificate,
-	slot:        [1]^tls.Certificate,
+	certificate: ^async.Certificate,
+	slot:        [1]^async.Certificate,
 	handled:     u64,
 }
 
@@ -60,11 +60,11 @@ main :: proc() {
 	key, key_error := os.read_entire_file(os.args[2], context.allocator)
 	assert(key_error == nil)
 	defer delete(key)
-	certificate, created := tls.certificate_from_pem(cert, key, context.allocator)
+	certificate, created := async.certificate_from_pem(cert, key, context.allocator)
 	assert(created == nil)
 	state.certificate = certificate
 	state.slot[0] = certificate
-	defer tls.certificate_destroy(state.certificate)
+	defer async.certificate_destroy(state.certificate)
 	state.tls_config = {
 		certificates      = state.slot[:],
 		handshake_timeout = 10 * time.Second, // not under test; generous for a loaded machine

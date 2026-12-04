@@ -5,7 +5,6 @@ import "core:fmt"
 import "core:mem"
 import "core:net"
 import "core:sync"
-import budget "shared:async/budget"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -373,9 +372,9 @@ peer_disconnect_releases_its_slot_while_another_request_is_pending :: proc(t: ^t
 abandoned_request_keeps_its_budget_until_physical_retirement :: proc(t: ^testing.T) {
 	f: Fixture
 	attach(&f)
-	root, created := budget.create_root({jobs = 1, bytes = 4096})
+	root, created := async.budget_create_root({jobs = 1, bytes = 4096})
 	assert(created == .None)
-	defer budget.release_scope(&root)
+	defer async.budget_release_scope(&root)
 	request := server.Request {
 		resources = root,
 	}
@@ -395,12 +394,12 @@ abandoned_request_keeps_its_budget_until_physical_retirement :: proc(t: ^testing
 	)
 	testing.expect_value(t, excess.status, .Service_Unavailable)
 	server.discard_response(&outbound)
-	view, error := budget.snapshot(root)
+	view, error := async.budget_snapshot(root)
 	assert(error == .None)
 	testing.expect_value(t, view.used.jobs, 1)
 	retire(&f)
 	testing.expect(t, upstream.detach(&f.dispatcher))
-	view, error = budget.snapshot(root)
+	view, error = async.budget_snapshot(root)
 	testing.expect_value(t, error, .None)
 	testing.expect_value(t, view.used.jobs, 0)
 	testing.expect_value(t, view.used.bytes, 0)
@@ -515,9 +514,9 @@ cancelled_request_answers_service_unavailable :: proc(t: ^testing.T) {
 refused_submission_returns_its_budget_lease :: proc(t: ^testing.T) {
 	f: Fixture
 	attach(&f)
-	root, created := budget.create_root({jobs = 1, bytes = 4096})
+	root, created := async.budget_create_root({jobs = 1, bytes = 4096})
 	assert(created == .None)
-	defer budget.release_scope(&root)
+	defer async.budget_release_scope(&root)
 	assert(surf.client_close(&f.client).kind == .None)
 	request := server.Request {
 		resources = root,
@@ -530,7 +529,7 @@ refused_submission_returns_its_budget_lease :: proc(t: ^testing.T) {
 	)
 	testing.expect_value(t, outbound.status, server.HTTP_Status.Service_Unavailable)
 	testing.expect(t, outbound.deferred.poll == nil)
-	view, error := budget.snapshot(root)
+	view, error := async.budget_snapshot(root)
 	testing.expect_value(t, error, .None)
 	testing.expect_value(t, view.used.jobs, 0)
 	testing.expect_value(t, view.used.bytes, 0)

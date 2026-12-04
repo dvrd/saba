@@ -5,7 +5,6 @@ import rt "base:runtime"
 import "core:sync"
 import "core:testing"
 import "core:time"
-import owned "shared:async/owned"
 
 // What an HTTP/2 connection waits for wakes its task by itself. The task used
 // to be polled every millisecond while a stream was open, and that polling
@@ -79,12 +78,12 @@ waiting_yielder_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 		producer.left -= 1
 		return .Yield
 	}
-	chunk, error := owned.copy_bounded(transmute([]u8)string("yielded"), 7, io.backing_allocator)
+	chunk, error := async.owned_copy_bounded(transmute([]u8)string("yielded"), 7, io.backing_allocator)
 	if error != nil {
 		return .Failed
 	}
 	if stream_submit(io, &chunk) != .Accepted {
-		owned.destroy(&chunk)
+		async.owned_destroy(&chunk)
 		return .Failed
 	}
 	producer.sent = true

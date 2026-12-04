@@ -4,10 +4,7 @@ import http3 "shared:async/http/v3"
 import http "shared:async/http"
 import rt "base:runtime"
 import "core:mem"
-import budget "shared:async/budget"
 import "core:net"
-import "shared:async/tls"
-import "shared:async/quic"
 import "core:strings"
 import "core:strconv"
 import "core:sync"
@@ -79,19 +76,19 @@ Http3_Config :: struct {
 	no_continue:             bool,
 	early_request_policy:    proc(_: rawptr, _: ^Request) -> bool,
 	early_request_data:      rawptr,
-	reset:                   ^quic.Reset_Secrets,
+	reset:                   ^async.QUIC_Reset_Secrets,
 	enable_connect_protocol: bool,
-	tickets:                 ^tls.Server_Ticket_Config,
+	tickets:                 ^async.Server_Ticket_Config,
 	disable_tickets:         bool,
 	ecn:                     bool,
-	client_auth:             ^tls.Client_Auth_Config,
+	client_auth:             ^async.Client_Auth_Config,
 	qpack:                   http3.Qpack_Config,
-	retry:                   ^quic.Retry_Tokens,
+	retry:                   ^async.QUIC_Retry_Tokens,
 	enabled:                 bool,
 	endpoint:                net.Endpoint,
 	// Borrowed until the listener closes. One of this slice and get_certificate.
-	certificates:            []^tls.Certificate,
-	get_certificate:         tls.Get_Certificate,
+	certificates:            []^async.Certificate,
+	get_certificate:         async.Get_Certificate,
 	get_certificate_user:    rawptr,
 	handler:                 Handler,
 	handler_data:            rawptr,
@@ -470,7 +467,7 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 
 	if !start_connection_resources(task) {
 		finish_operation_resources(task)
-		budget.release_scope(&task.resource_connection)
+		async.budget_release_scope(&task.resource_connection)
 		free(state, rt.heap_allocator())
 		return nil
 	}
@@ -479,7 +476,7 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 	allocator := mem.dynamic_arena_allocator(&task.arena)
 	task.request = {
 		resources          = task.resource_operation,
-		backing_allocator  = budget.allocator(task.resource_binding),
+		backing_allocator  = async.budget_allocator(task.resource_binding),
 		allocator          = allocator,
 		method             = wire.method,
 		path               = wire.target,
@@ -491,9 +488,10 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 		has_content_length = true,
 	}
 
-	headers, he := make([]Header, len(wire.headers) + 1, allocator)
+	headers, he := make([]Header, len(wire.headers) + 2, allocator)
+	cookie, has_cookie, cookie_ok := cookie_crumbs_join(wire.headers, allocator)
 
-	if he != nil {
+	if he != nil || !cookie_ok {
 		state.failed = true
 	} else {
 		count := 0
@@ -505,12 +503,22 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 				continue
 			}
 
+			// Cookie crumbs arrive as one joined field below.
+			if field.name == "cookie" {
+				continue
+			}
+
 			headers[count] = {field.name, field.value}
 			count += 1
 		}
 
 		if wire.authority != "" {
 			headers[count] = {"host", wire.authority}
+			count += 1
+		}
+
+		if has_cookie {
+			headers[count] = {"cookie", cookie}
 			count += 1
 		}
 
@@ -541,7 +549,7 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 	if !begin_request_context(task) {
 		mem.dynamic_arena_destroy(&task.arena)
 		finish_operation_resources(task)
-		budget.release_scope(&task.resource_connection)
+		async.budget_release_scope(&task.resource_connection)
 		free(state, rt.heap_allocator())
 		return nil
 	}
@@ -1361,6 +1369,7 @@ http3_coding_prepare_job :: proc(task: ^Connection_Task, response: ^Response) ->
 
 	prepared.original = response.body
 	prepared.source = body
+	prepared.limit = runtime_coding_limit(task.runtime)
 	prepared.request = {
 		allocator          = allocator,
 		backing_allocator  = heap,

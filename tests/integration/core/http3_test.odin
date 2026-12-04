@@ -2,9 +2,6 @@ package saba_core
 
 import http3 "shared:async/http/v3"
 import async "shared:async"
-import owned "shared:async/owned"
-import budget "shared:async/budget"
-import "shared:async/tls"
 import "core:net"
 import "core:testing"
 import "core:sync"
@@ -77,13 +74,13 @@ h3_probe_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
 	if probe.nexts > (3 if probe.wait_next else 2) {
 		return .Done
 	}
-	chunk, error := owned.copy_bounded(transmute([]u8)string("abc"), 3, io.backing_allocator)
+	chunk, error := async.owned_copy_bounded(transmute([]u8)string("abc"), 3, io.backing_allocator)
 	if error != nil {
 		return .Failed
 	}
 
 	if stream_submit(io, &chunk) != .Accepted {
-		owned.destroy(&chunk)
+		async.owned_destroy(&chunk)
 		return .Failed
 	}
 
@@ -131,7 +128,7 @@ h3_unit_init :: proc(runtime: ^Server_Runtime, owner: ^Http3, probe: ^H3_Probe) 
 }
 h3_unit_destroy :: proc(runtime: ^Server_Runtime) {
 	_ = async.destroy(&runtime.executor)
-	budget.release_scope(&runtime.resources)
+	async.budget_release_scope(&runtime.resources)
 }
 @(test)
 http3_handler_preserves_request_response_and_disposes_upgrade :: proc(t: ^testing.T) {
@@ -243,8 +240,8 @@ H3_Server_Fixture :: struct {
 http3_serve_status_cookies_and_concurrent_clients :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 60 * time.Second)
 	store := https80_make_certificate(t)
-	defer tls.certificate_destroy(store)
-	store_slot := [1]^tls.Certificate{store}
+	defer async.certificate_destroy(store)
+	store_slot := [1]^async.Certificate{store}
 	probe: H3_Probe
 	probe.wait_next = true
 	fixture: H3_Server_Fixture

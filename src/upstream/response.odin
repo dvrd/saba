@@ -4,7 +4,6 @@ import server "../core"
 import "core:net"
 import "core:mem"
 import "core:sync"
-import budget "shared:async/budget"
 import "core:time"
 import async "shared:async"
 import surf "shared:surf"
@@ -41,7 +40,7 @@ State :: struct {
 	dispatcher: ^Dispatcher,
 	handle:     surf.Request_Handle,
 	build:      Build,
-	lease:      budget.Lease,
+	lease:      async.Budget_Lease,
 	wake:       async.Signal,
 	complete:   bool,
 	abandoned:  bool,
@@ -187,10 +186,10 @@ response :: proc(
 	if remaining > 0 {
 		deadline = time.tick_add(time.tick_now(), remaining)
 	}
-	lease: budget.Lease
-	if request.resources != (budget.Scope{}) {
-		cause: budget.Scope_Error
-		lease, cause = budget.reserve(
+	lease: async.Budget_Lease
+	if request.resources != (async.Budget_Scope{}) {
+		cause: async.Budget_Scope_Error
+		lease, cause = async.budget_reserve(
 			request.resources,
 			{jobs = 1, bytes = size_of(State)},
 			.Running,
@@ -201,7 +200,7 @@ response :: proc(
 	}
 	state, err := new(State, d.allocator)
 	if err != nil {
-		budget.release(&lease)
+		async.budget_release(&lease)
 		return {status = .Service_Unavailable}
 	}
 	state.dispatcher, state.build, state.lease = d, build, lease
@@ -254,7 +253,7 @@ failure_status :: proc(error: surf.Client_Error) -> server.HTTP_Status {
 
 @(private)
 dispose :: proc(state: ^State) {
-	budget.release(&state.lease)
+	async.budget_release(&state.lease)
 	free(state, state.dispatcher.allocator)
 }
 

@@ -11,10 +11,9 @@
 // prints RESULT with its counters.
 package main
 
+import async "shared:async"
 import core "shared:saba/core"
 import ws "shared:saba/websocket"
-import codec "shared:async/websocket"
-import tls "shared:async/tls"
 import rt "base:runtime"
 import "core:fmt"
 import "core:log"
@@ -28,10 +27,10 @@ State :: struct {
 	control:                                 core.Server_Control,
 	config:                                  core.Server,
 	tls_config:                              core.TLS_Config,
-	certificate:                             ^tls.Certificate,
-	slot:                                    [1]^tls.Certificate,
-	auth:                                    tls.Client_Auth_Config,
-	roots:                                   tls.Cert_Pool,
+	certificate:                             ^async.Certificate,
+	slot:                                    [1]^async.Certificate,
+	auth:                                    async.Client_Auth_Config,
+	roots:                                   async.Cert_Pool,
 	opened, dropped, messages, http, resets: u64,
 }
 Peer :: struct {
@@ -52,7 +51,7 @@ opened :: proc(data: rawptr, io: ^ws.IO) {
 	assert(ws.subprotocol(io) == "chat.v2")
 	sync.atomic_add(&peer.state.opened, 1)
 }
-message :: proc(data: rawptr, io: ^ws.IO, opcode: codec.Opcode, payload: []u8) {
+message :: proc(data: rawptr, io: ^ws.IO, opcode: async.WS_Opcode, payload: []u8) {
 	peer := cast(^Peer)data
 	sync.atomic_add(&peer.state.messages, 1)
 	assert(ws.send(io, opcode, payload) == .Accepted)
@@ -116,11 +115,11 @@ server :: proc(cert_path, key_path: string, root_path: string = "") {
 	key, ke := os.read_entire_file(key_path, context.allocator)
 	assert(ke == nil)
 	defer delete(key)
-	certificate, e := tls.certificate_from_pem(cert, key, context.allocator)
+	certificate, e := async.certificate_from_pem(cert, key, context.allocator)
 	assert(e == nil)
 	state.certificate = certificate
 	state.slot[0] = certificate
-	defer tls.certificate_destroy(state.certificate)
+	defer async.certificate_destroy(state.certificate)
 	state.tls_config = {
 		certificates      = state.slot[:],
 		handshake_timeout = 10 * time.Second, // not under test; generous for a loaded machine
@@ -128,7 +127,7 @@ server :: proc(cert_path, key_path: string, root_path: string = "") {
 	}
 
 	if root_path != "" {
-		added, failure := tls.cert_pool_load_file(&state.roots, root_path)
+		added, failure := async.cert_pool_load_file(&state.roots, root_path)
 		assert(added && failure == nil)
 		state.auth = {
 			client_auth = .Require_And_Verify_Client_Cert,
@@ -138,7 +137,7 @@ server :: proc(cert_path, key_path: string, root_path: string = "") {
 		state.tls_config.client_auth = &state.auth
 	}
 
-	defer tls.cert_pool_destroy(&state.roots)
+	defer async.cert_pool_destroy(&state.roots)
 	state.config = {
 		port = 0,
 		workers = 2,

@@ -5,7 +5,6 @@ import rt "base:runtime"
 import "core:fmt"
 import "core:mem"
 import "core:net"
-import owned "shared:async/owned"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -403,13 +402,13 @@ resource_next :: proc(p: rawptr, io: ^server.Stream_IO) -> server.Stream_Step {
 	if producer.sequence == 256 {
 		return .Done
 	}
-	chunk, error := owned.allocate(64 * mem.Kilobyte, io.backing_allocator)
+	chunk, error := async.owned_allocate(64 * mem.Kilobyte, io.backing_allocator)
 	if error != nil {
 		return .Failed
 	}
 
 	if server.stream_submit(io, &chunk) != .Accepted {
-		owned.destroy(&chunk)
+		async.owned_destroy(&chunk)
 		return .Failed
 	}
 

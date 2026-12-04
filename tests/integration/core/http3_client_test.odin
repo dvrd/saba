@@ -1,6 +1,6 @@
 package saba_core
 
-import "shared:async/tls"
+import async "shared:async"
 import "core:fmt"
 import "core:net"
 import "core:sync"
@@ -32,10 +32,10 @@ h3_test_client_start :: proc(client: ^H3_Test_Client) {
 }
 
 h3_test_client_run :: proc(client: ^H3_Test_Client) {
-	roots: tls.Cert_Pool
-	defer tls.cert_pool_destroy(&roots)
+	roots: async.Cert_Pool
+	defer async.cert_pool_destroy(&roots)
 	if !client.untrusted {
-		added, failure := tls.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
+		added, failure := async.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
 		assert(added && failure == nil)
 	}
 	client.result = http3.client_exchange_request(

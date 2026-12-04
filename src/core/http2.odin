@@ -4,11 +4,8 @@ import h2 "shared:async/http/v2"
 import "core:mem"
 import "core:strings"
 import "core:sync"
-import budget "shared:async/budget"
 import "core:time"
 import async "shared:async"
-import hpack "shared:async/http/hpack"
-import owned "shared:async/owned"
 import "core:net"
 import http "shared:async/http"
 import "core:strconv"
@@ -190,7 +187,7 @@ h2_stream_allowance :: proc(task: ^Connection_Task) -> int {
 		return configured
 	}
 
-	view, error := budget.snapshot(task.resource_connection)
+	view, error := async.budget_snapshot(task.resource_connection)
 	if error != .None || view.limits.streams == 0 {
 		return 0
 	}
@@ -336,7 +333,7 @@ h2_shutdown :: proc(task: ^Connection_Task) {
 		return
 	}
 	error := h2.connection_shutdown_begin(&session.engine)
-	if error == nil || error == h2.HTTP2_Error.Closed || error == budget.Scope_Error.Closed {
+	if error == nil || error == h2.HTTP2_Error.Closed || error == async.Budget_Scope_Error.Closed {
 		session.shutdown = true
 	}
 }
@@ -428,8 +425,16 @@ h2_pump_events :: proc(task: ^Connection_Task) -> bool {
 				request := h2_request_find(task, value.stream)
 
 				if request != nil && request.receiving {
-					h2_request_trailers(request, value.summary.fields)
-					h2_request_complete(&request.task)
+					if value.oversized {
+						// The engine decoded and dropped a trailer section over
+						// the header list limits: the request is answered 431,
+						// not served without them (RFC 9113 section 10.5.1).
+						observe_failure(&request.task, .Protocol_Error)
+						_ = h2_request_emergency(&request.task, .Request_Header_Fields_Too_Large)
+					} else {
+						h2_request_trailers(request, value.summary.fields)
+						h2_request_complete(&request.task)
+					}
 				}
 			} else if value.kind == .Request {
 				opened: bool
@@ -909,7 +914,7 @@ h2_pump_engine :: proc(task: ^Connection_Task) {
 
 // The send pool or a budget scope is full. The caller retries; the stream stays.
 h2_limited :: proc(error: h2.Error) -> bool {
-	return error == h2.HTTP2_Error.Limit_Exceeded || error == budget.Scope_Error.Limit_Exceeded
+	return error == h2.HTTP2_Error.Limit_Exceeded || error == async.Budget_Scope_Error.Limit_Exceeded
 }
 
 // A connection ends on the engine's own refusal, other than a full send pool
@@ -921,7 +926,7 @@ h2_connection_fatal :: proc(error: h2.Error) -> bool {
 		return cause != .None && cause != .Limit_Exceeded && cause != .Closed
 	case h2.Error_Code:
 		return true
-	case mem.Allocator_Error, budget.Scope_Error:
+	case mem.Allocator_Error, async.Budget_Scope_Error:
 		return false
 	}
 
@@ -1275,7 +1280,7 @@ h2_upgrade_open :: proc(parent: ^Connection_Task, event: h2.Headers_Event) -> bo
 	}
 
 	if scope_managed(parent.resource_connection) {
-		retained, e := budget.retain_scope(parent.resource_connection)
+		retained, e := async.budget_retain_scope(parent.resource_connection)
 
 		if e != .None {
 			free(stream, session.allocator)
@@ -1465,7 +1470,7 @@ h2_upgrade_write :: proc(data: rawptr, source: []u8, deadline: async.Deadline) -
 		return 0, {}
 	}
 
-	chunk, e := owned.copy_bounded(source[:amount], H2_SEND_CHUNK_BYTES, connection_storage_allocator(&stream.connection))
+	chunk, e := async.owned_copy_bounded(source[:amount], H2_SEND_CHUNK_BYTES, connection_storage_allocator(&stream.connection))
 
 	if e != nil {
 		return 0, mem.Allocator_Error.Out_Of_Memory
@@ -1474,7 +1479,7 @@ h2_upgrade_write :: proc(data: rawptr, source: []u8, deadline: async.Deadline) -
 	error := h2.connection_send_data(&stream.parent.http2.engine, stream.handle, &chunk, false)
 
 	if error != nil {
-		owned.destroy(&chunk)
+		async.owned_destroy(&chunk)
 		return 0, .Pending if h2_limited(error) else .Handle_Closed
 	}
 
@@ -1545,7 +1550,7 @@ h2_append_lower :: proc(scratch: []u8, used: ^int, name: string) -> string {
 // protocol skips. Values lose the SP and HTAB at either end. False means the
 // field table or name scratch is full, or a name or value is not a field.
 h2_append_response_fields :: proc(
-	fields: []hpack.Field,
+	fields: []async.Hpack_Field,
 	count: ^int,
 	names: []u8,
 	used: ^int,
@@ -1583,7 +1588,7 @@ h2_upgrade_headers :: proc(stream: ^H2_Upgrade) -> bool {
 		return true
 	}
 
-	fields: [H2_FIELD_CAP]hpack.Field
+	fields: [H2_FIELD_CAP]async.Hpack_Field
 	names: [H2_NAME_SCRATCH]u8
 	date_text: [http.DATE_LENGTH]u8
 	used := 0
@@ -1711,7 +1716,7 @@ h2_upgrade_pump :: proc(parent: ^Connection_Task) -> bool {
 		}
 
 		if stream.app_done && !stream.fin_sent {
-			empty, allocation := owned.allocate(0, connection_storage_allocator(&stream.connection))
+			empty, allocation := async.owned_allocate(0, connection_storage_allocator(&stream.connection))
 
 			if allocation != nil {
 				continue
@@ -1720,12 +1725,12 @@ h2_upgrade_pump :: proc(parent: ^Connection_Task) -> bool {
 			e := h2.connection_send_data(&parent.http2.engine, stream.handle, &empty, true)
 
 			if h2_limited(e) {
-				owned.destroy(&empty)
+				async.owned_destroy(&empty)
 				continue
 			}
 
 			if e != nil {
-				owned.destroy(&empty)
+				async.owned_destroy(&empty)
 			}
 
 			stream.fin_sent = e == nil
@@ -1784,7 +1789,7 @@ H2_Request :: struct {
 	response:                                                          Response,
 }
 h2_request_allocator :: proc(task: ^Connection_Task) -> mem.Allocator {
-	allocator := budget.allocator(task.resource_binding)
+	allocator := async.budget_allocator(task.resource_binding)
 
 	if allocator.procedure == nil {
 		allocator = connection_storage_allocator(task)
@@ -1868,7 +1873,7 @@ h2_request_open :: proc(parent: ^Connection_Task, event: h2.Headers_Event) -> bo
 	}
 
 	if scope_managed(parent.resource_connection) {
-		retained, e := budget.retain_scope(parent.resource_connection)
+		retained, e := async.budget_retain_scope(parent.resource_connection)
 
 		if e != .None {
 			free(request, session.allocator)
@@ -1900,7 +1905,7 @@ h2_request_open :: proc(parent: ^Connection_Task, event: h2.Headers_Event) -> bo
 		observe_start(task)
 	}
 
-	if !h2_request_decode(task, event.summary, event.end_stream) {
+	if !h2_request_decode(task, event.summary, event.end_stream, event.oversized) {
 		_ = h2.connection_reset(&session.engine, event.stream, .Cancel)
 		h2_request_release(request, false, .Failed)
 	}
@@ -1986,7 +1991,7 @@ h2_queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 
 	prepared := response
 	plain := prepared.body
-	content_coding_prepare(&task.request, &prepared)
+	content_coding_prepare(&task.request, &prepared, runtime_coding_limit(task.runtime))
 	if !charge_replaced_body(task, plain, prepared.body) {
 		return h2_request_emergency(task, .Service_Unavailable)
 	}
@@ -2031,7 +2036,7 @@ h2_queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 
 	return true
 }
-h2_request_trailers :: proc(request: ^H2_Request, fields: []hpack.Field) {
+h2_request_trailers :: proc(request: ^H2_Request, fields: []async.Hpack_Field) {
 	task := &request.task
 	allocator := mem.dynamic_arena_allocator(&task.arena)
 	trailers, e := make([]Header, len(fields), allocator)
@@ -2106,7 +2111,7 @@ h2_request_data :: proc(request: ^H2_Request, value: h2.Data_Event) {
 }
 // Headers are copied by the engine before these bounded stack buffers expire.
 h2_request_headers :: proc(request: ^H2_Request, trailers: bool) -> h2.Error {
-	fields: [H2_FIELD_CAP]hpack.Field
+	fields: [H2_FIELD_CAP]async.Hpack_Field
 	names: [H2_NAME_SCRATCH]u8
 	date_text: [http.DATE_LENGTH]u8
 	used, count := 0, 0
@@ -2287,7 +2292,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 
 	if len(source) > 0 {
 		amount := min(len(source), H2_SEND_CHUNK_BYTES)
-		chunk, e := owned.copy_bounded(source[:amount], H2_SEND_CHUNK_BYTES, request.parent.http2.allocator)
+		chunk, e := async.owned_copy_bounded(source[:amount], H2_SEND_CHUNK_BYTES, request.parent.http2.allocator)
 
 		if e != nil {
 			request.failed = true
@@ -2297,7 +2302,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 		error := h2.connection_send_data(engine, request.handle, &chunk, false)
 
 		if error != nil {
-			owned.destroy(&chunk)
+			async.owned_destroy(&chunk)
 
 			if !h2_limited(error) {
 				request.failed = true
@@ -2341,7 +2346,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 			return false
 		}
 	} else {
-		empty, allocation := owned.copy_bounded(nil, 0, request.parent.http2.allocator)
+		empty, allocation := async.owned_copy_bounded(nil, 0, request.parent.http2.allocator)
 
 		if allocation != nil {
 			request.failed = true
@@ -2352,7 +2357,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 		error := h2.connection_send_data(engine, request.handle, &empty, true)
 
 		if error != nil {
-			owned.destroy(&empty)
+			async.owned_destroy(&empty)
 
 			if !h2_limited(error) {
 				request.failed = true
@@ -2449,7 +2454,9 @@ h2_requests_finish :: proc(parent: ^Connection_Task) -> bool {
 
 	return released
 }
-h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, end_stream: bool) -> bool {
+// oversized: the engine decoded and dropped a head over the header list
+// limits, so summary is empty and the request is answered 431.
+h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, end_stream: bool, oversized := false) -> bool {
 	session := task.http2_request
 	session.body_open = !end_stream
 
@@ -2482,7 +2489,7 @@ h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, en
 	has_host := false
 
 	for field in summary.fields {
-		if len(field.name) == 0 || field.name[0] == ':' {
+		if len(field.name) == 0 || field.name[0] == ':' || field.name == "cookie" {
 			continue
 		}
 		if strings.equal_fold(field.name, "host") {
@@ -2492,6 +2499,17 @@ h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, en
 	}
 
 	if !has_host && authority != "" {
+		regular += 1
+	}
+
+	cookie, has_cookie, cookie_ok := cookie_crumbs_join(summary.fields, allocator)
+
+	if !cookie_ok {
+		session.failed = true
+		return false
+	}
+
+	if has_cookie {
 		regular += 1
 	}
 
@@ -2510,7 +2528,7 @@ h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, en
 	index := 0
 
 	for field in summary.fields {
-		if len(field.name) == 0 || field.name[0] == ':' {
+		if len(field.name) == 0 || field.name[0] == ':' || field.name == "cookie" {
 			continue
 		}
 		name, name_ok := h2_clone(field.name, allocator)
@@ -2527,6 +2545,11 @@ h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, en
 
 	if !has_host && authority != "" {
 		headers[index] = {"host", authority}
+		index += 1
+	}
+
+	if has_cookie {
+		headers[index] = {"cookie", cookie}
 		index += 1
 	}
 
@@ -2557,6 +2580,11 @@ h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, en
 
 	expected := 0
 	have_length := false
+
+	if oversized {
+		observe_failure(task, .Protocol_Error)
+		return h2_request_emergency(task, .Request_Header_Fields_Too_Large)
+	}
 
 	if !h2_target_valid(path) {
 		observe_failure(task, .Protocol_Error)

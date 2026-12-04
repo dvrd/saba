@@ -6,7 +6,6 @@ import "core:mem"
 import "core:net"
 import "core:os"
 import "core:strings"
-import budget "shared:async/budget"
 import "core:sync"
 import "core:testing"
 import "core:thread"
@@ -165,7 +164,7 @@ declared_body_length_reserves_no_storage_until_bytes_arrive :: proc(t: ^testing.
 
 		testing.expect_value(t, fixture.task.body_target, H1_BODY_LIMIT)
 		testing.expect(t, len(fixture.task.request.body) <= REQUEST_BODY_INITIAL)
-		view, error := budget.snapshot(fixture.runtime.resources)
+		view, error := async.budget_snapshot(fixture.runtime.resources)
 		assert(error == .None)
 		testing.expect(t, view.used.bytes < 256 * mem.Kilobyte, "an announced body must not be charged before it is sent")
 	}
@@ -186,7 +185,7 @@ declared_body_length_reserves_no_storage_until_bytes_arrive :: proc(t: ^testing.
 
 	testing.expect_value(t, len(fixture.task.request.body), H1_BODY_LIMIT)
 	testing.expect_value(t, request_body_grow(&fixture.task), Body_Growth.Full)
-	grown, _ := budget.snapshot(fixture.runtime.resources)
+	grown, _ := async.budget_snapshot(fixture.runtime.resources)
 	testing.expect(t, grown.used.bytes >= u64(H1_BODY_LIMIT))
 	// The storage was charged once at every step: growing never held the
 	// outgrown block beside the new one.
@@ -198,7 +197,7 @@ declared_body_length_reserves_no_storage_until_bytes_arrive :: proc(t: ^testing.
 		grown.peak.bytes,
 	)
 	release_request_body(&fixture.task)
-	released, _ := budget.snapshot(fixture.runtime.resources)
+	released, _ := async.budget_snapshot(fixture.runtime.resources)
 	testing.expect(t, released.used.bytes < 256 * mem.Kilobyte, "outgrown body storage is returned with the request")
 }
 

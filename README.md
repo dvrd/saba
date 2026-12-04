@@ -97,6 +97,17 @@ dependencies, not sibling working copies. `--shared PATH` (or
   body is copied into the request first. All of it counts against the
   request's budget until the request ends: stream what is larger. A final
   response carries `Date` unless the handler set one.
+- **Request heads look the same on every protocol.** HTTP/2 and HTTP/3
+  clients may split a Cookie field into one field per crumb; a handler sees
+  them joined with `; ` as one `cookie` header, as over HTTP/1.1. A head or
+  trailer section over the header limit is answered 431 on every protocol,
+  and the handler does not run.
+- **Response compression.** A response the client accepts gzip or Brotli for
+  is compressed when that makes it smaller, buffered or streamed. Each encoder
+  holds up to a few MiB while it runs, so `max_encoders` caps how many run at
+  once across the server (16 unless set; negative turns the cap off). A
+  response that finds every place taken is sent uncompressed, with `Vary:
+  Accept-Encoding` as usual.
 - **Deprecated blocking helpers.** The facade's `read_connection`,
   `write_connection` and `send_response` block the calling worker on the raw
   socket and fail on TLS connections. Return a `Response` instead.

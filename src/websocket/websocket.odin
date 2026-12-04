@@ -4,7 +4,6 @@ import "core:time"
 import core "../core"
 import codec "shared:async/websocket"
 import "core:mem"
-import budget "shared:async/budget"
 import async "shared:async"
 import "core:unicode/utf8"
 import rt "base:runtime"
@@ -86,7 +85,7 @@ config_normalize :: proc(config: Config) -> (Config, Error) {
 }
 
 new_session :: proc(
-	scope: budget.Scope,
+	scope: async.Budget_Scope,
 	config: Config,
 	app: Application,
 	backing: mem.Allocator,
@@ -101,7 +100,7 @@ new_session :: proc(
 	if !scope_managed(scope) {
 		return nil, {kind = .Invalid_Context}
 	}
-	binding, binding_error := budget.create(scope, {backing = backing})
+	binding, binding_error := async.budget_binding_create(scope, {backing = backing})
 	if binding_error != nil {
 		failure := Error {
 			kind = .Budget_Rejected,
@@ -113,10 +112,10 @@ new_session :: proc(
 		}
 		return nil, failure
 	}
-	allocator := budget.allocator(binding)
+	allocator := async.budget_allocator(binding)
 	session, allocation := new(Session, allocator)
 	if allocation != nil {
-		budget.binding_release(&binding)
+		async.budget_binding_release(&binding)
 		return nil, {kind = .Allocation_Failed, allocation = allocation}
 	}
 	resolved.check_origin, resolved.select_subprotocol, resolved.policy_data = nil, nil, nil
@@ -182,7 +181,7 @@ drop_session :: proc(data: rawptr) {
 	binding, allocator := session.binding, session.allocator
 	mem.zero(session, size_of(Session))
 	free(session, allocator)
-	budget.binding_release(&binding)
+	async.budget_binding_release(&binding)
 
 	if owned {
 		if app.on_close != nil {
@@ -772,7 +771,7 @@ Error :: struct {
 	kind:       Error_Kind,
 	status:     core.HTTP_Status,
 	allocation: mem.Allocator_Error,
-	budget:     budget.Error,
+	budget:     async.Budget_Error,
 	upgrade:    codec.Upgrade_Error,
 }
 Send_Result :: enum {
@@ -825,7 +824,7 @@ Session :: struct {
 	config:                                                      Config,
 	app:                                                         Application,
 	allocator:                                                   mem.Allocator,
-	binding:                                                     budget.Binding,
+	binding:                                                     async.Budget_Binding,
 	request_context:                                             core.Request_Context,
 	owns_app, opened, dropped, writable_wanted:                  bool,
 	protocol:                                                    string,
@@ -1289,7 +1288,7 @@ write_step :: proc(session: ^Session, io: ^IO) -> Step {
 }
 
 // A scope is managed when it names a live budget node. Replace with
-// budget.managed once core:sync/budget exports it.
-scope_managed :: proc(scope: budget.Scope) -> bool {
-	return budget.same_scope(scope, scope)
+// async.budget_managed once core:sync/budget exports it.
+scope_managed :: proc(scope: async.Budget_Scope) -> bool {
+	return async.budget_same_scope(scope, scope)
 }

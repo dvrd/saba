@@ -97,7 +97,8 @@ dependencies, not sibling working copies. `--shared PATH` (or
   body is copied into the request first. All of it counts against the
   request's budget until the request ends: stream what is larger. A final
   response carries `Date` unless the handler set one.
-- **Request heads look the same on every protocol.** HTTP/2 and HTTP/3
+- **Request heads look the same on every protocol.** Each protocol takes a
+  request head of up to 16 KiB (`REQUEST_HEADER_LIMIT`). HTTP/2 and HTTP/3
   clients may split a Cookie field into one field per crumb; a handler sees
   them joined with `; ` as one `cookie` header, as over HTTP/1.1. A head or
   trailer section over the header limit is answered 431 on every protocol,
@@ -120,10 +121,10 @@ dependencies, not sibling working copies. `--shared PATH` (or
   connections; `resources.global_limits` (256 MiB unless set) bounds what
   they and their requests hold together, and a connection it has no room for
   is refused. An idle connection holds nothing of that budget on plain
-  HTTP/1.1, about 25 KiB over TLS and about 128 KiB on HTTP/2, plus under
+  HTTP/1.1, about 25 KiB over TLS and about 153 KiB on HTTP/2, plus under
   1 KiB for each further stream an HTTP/2 connection has had open at once.
   The default budget therefore has room for about 10500 idle TLS connections
-  or 2000 idle HTTP/2 connections: raise `global_limits` for more.
+  or 1700 idle HTTP/2 connections: raise `global_limits` for more.
 - **`backlog`** sets the listen queue length. Zero keeps 128; the kernel may
   clamp larger values.
 - **`dedicated_poller`** (off by default) runs the reactor on its own thread,

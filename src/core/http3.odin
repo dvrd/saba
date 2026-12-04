@@ -27,9 +27,9 @@ Http3_Config :: struct {
 	// Connection table size. Zero selects the library table (32).
 	max_connections:         int,
 	// Bounds of one request's field section. Zero selects the HTTP/1 field
-	// count (REQUEST_HEADER_COUNT_LIMIT) and the larger of the HTTP/1 header
-	// block (REQUEST_HEADER_LIMIT) and the library default. A request over
-	// either is answered 431.
+	// count (REQUEST_HEADER_COUNT_LIMIT) and the request head bound the other
+	// protocols take (REQUEST_HEADER_LIMIT, 16 KiB). A request over either is
+	// answered 431.
 	max_request_fields:      int,
 	max_request_field_bytes: int,
 	// Connections one address may hold at once. Zero selects

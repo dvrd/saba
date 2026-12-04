@@ -9,8 +9,9 @@ import "core:time"
 // What an HTTP/2 connection may hold once it has served one stream and gone
 // quiet, TLS included. The server's whole budget divided by this is how many
 // idle HTTP/2 connections it can hold, so growth here is growth of every
-// deployment's memory. Measured: 131630 bytes.
-H2I_IDLE_BYTES :: 140 * mem.Kilobyte
+// deployment's memory. Measured: 156238 bytes, 24 KiB of it the HPACK
+// buffers sized for a 16 KiB request head (131630 with the 8 KiB head).
+H2I_IDLE_BYTES :: 164 * mem.Kilobyte
 // What each further stream it has had open at once adds and keeps. A record's
 // send ring stays short once the stream is idle. Eight streams added 5844
 // bytes.

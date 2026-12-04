@@ -46,7 +46,8 @@ request_corpus_matches_shared_parser :: proc(t: ^testing.T) {
 @(test)
 local_header_limits_and_response_rules_are_preserved :: proc(t: ^testing.T) {
 	header_storage: [128]server.Header
-	large := make([]u8, 9000)
+	// One octet past the request head bound.
+	large := make([]u8, server.REQUEST_HEADER_LIMIT + 1)
 	defer delete(large)
 	for &c in large {
 		c = 'x'

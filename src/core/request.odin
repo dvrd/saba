@@ -12,7 +12,10 @@ import "core:mem"
 _ :: json
 _ :: log
 
-REQUEST_HEADER_LIMIT :: 8192
+// One request head (request line and fields, or an HTTP/2 header list): 16
+// KiB on every protocol, async's default, so a head one protocol serves the
+// others serve too.
+REQUEST_HEADER_LIMIT :: async.H1_DEFAULT_HEAD_BYTES
 REQUEST_HEADER_COUNT_LIMIT :: 128
 REQUEST_BODY_LIMIT :: 4096
 

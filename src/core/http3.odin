@@ -751,7 +751,9 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 	}
 
 	// A final response carries Date unless the handler set one. A section that
-	// is already full keeps the handler's fields and leaves Date off.
+	// is already full keeps the handler's fields and leaves Date off only when
+	// no length is sent (204, 304 or an unknown length); otherwise the
+	// reservation above already made such a response a 500.
 	if representable && code >= 200 && count < HTTP3_RESPONSE_FIELDS {
 		dated := false
 		for i in 0 ..< count {

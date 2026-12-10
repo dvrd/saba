@@ -56,8 +56,8 @@ h3_semantics_handler :: proc(data: rawptr, _: ^Connection, request: ^Request) ->
 		return {status = .Forbidden, upgrade = {data = probe, resume = h3_semantics_resume, drop = h3_semantics_drop}}
 	case "/refuse":
 		return {status = .Forbidden, body = transmute([]u8)string("no")}
-	case "/fields-63", "/fields-64":
-		headers := make([]Header, 63 if request.path == "/fields-63" else 64, request.allocator)
+	case "/fields-61", "/fields-62":
+		headers := make([]Header, 61 if request.path == "/fields-61" else 62, request.allocator)
 		for &header in headers {
 			header = {"x-filler", "value"}
 		}
@@ -228,8 +228,9 @@ http3_response_trailers_are_lowercased_and_head_keeps_the_length :: proc(t: ^tes
 }
 
 // A response field section holds :status and at most 63 other fields, the
-// most the wire layer sends. 63 are delivered; 64 become an ordinary 500
-// rather than a section the wire layer would reset the stream over.
+// most the wire layer sends. A body adds Content-Length and Date, so a
+// handler may set 61: 63 are delivered. 62 become an ordinary 500 rather
+// than a section the wire layer would reset the stream over.
 @(test)
 http3_response_field_count_boundary_is_63 :: proc(t: ^testing.T) {
 	runtime: Server_Runtime
@@ -238,14 +239,14 @@ http3_response_field_count_boundary_is_63 :: proc(t: ^testing.T) {
 	h3_semantics_init(&runtime, &owner, &probe)
 	defer h3_unit_destroy(&runtime)
 
-	for target in ([]string{"/fields-63", "/fields-64"}) {
+	for target in ([]string{"/fields-61", "/fields-62"}) {
 		request := http3.Server_Request {
 			method = "GET",
 			target = target,
 		}
 		response, status := h3_semantics_poll(&owner, &request)
 		testing.expect_value(t, status, http3.Response_Status.Ready)
-		if target == "/fields-63" {
+		if target == "/fields-61" {
 			testing.expect_value(t, response.status, 200)
 			testing.expect_value(t, len(response.headers), 63)
 			testing.expect_value(t, string(response.body), "fields")

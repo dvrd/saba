@@ -99,7 +99,8 @@ http3_yielding_producer_is_asked_again_at_once :: proc(t: ^testing.T) {
 	if !testing.expect(t, port > 0) {
 		return
 	}
-	roots := h3_limits_roots()
+	roots: async.Cert_Pool
+	h3_limits_roots(&roots)
 	defer async.cert_pool_destroy(&roots)
 	pool := new(http3.Pool)
 	defer {
@@ -172,7 +173,8 @@ http3_deferred_response_wakes_the_listener :: proc(t: ^testing.T) {
 	if !testing.expect(t, port > 0) {
 		return
 	}
-	roots := h3_limits_roots()
+	roots: async.Cert_Pool
+	h3_limits_roots(&roots)
 	defer async.cert_pool_destroy(&roots)
 	pool := new(http3.Pool)
 	defer {

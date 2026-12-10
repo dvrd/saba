@@ -38,6 +38,7 @@ The other notes in [docs/](docs/) record UI work and measurements.
 
 ```sh
 task test                          # every suite
+task vet                           # strict vet of every package
 task test -- unit                  # one kind: unit, integration, e2e, interop, browser, javascript
 task test -- integration/core      # one suite
 task test -- --help
@@ -306,6 +307,9 @@ below.
   and an edit to them needs a new binary. Development still watches
   `hot_reload_directory` (`web` when empty), which must exist; to edit while
   the server runs, point the mounts at directories in development.
+  In development the reload client is added before `</head>` of each identity
+  HTML response; a fragment without a head, or a compressed body, is served
+  unchanged.
 
 ## Branches and releases
 

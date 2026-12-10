@@ -41,7 +41,7 @@ REQUESTS :: [?]Request_Case {
 	{"legacy duplicate Host", "GET / HTTP/1.0\r\nHost: a.example\r\nHost: a.example\r\n\r\n", 400},
 	{"legacy transfer coding", "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n", 400},
 	{"unsupported version", "GET / HTTP/2.0\r\nHost: example.com\r\n\r\n", 505},
-	{"unsupported minor version", "GET / HTTP/1.2\r\nHost: example.com\r\n\r\n", 505},
+	{"minor version above 1 served as 1.1", "GET / HTTP/1.2\r\nHost: example.com\r\n\r\n", 0},
 	{"malformed version", "GET / HTTP/1.10\r\nHost: example.com\r\n\r\n", 400},
 	{"lowercase version", "GET / http/1.1\r\nHost: example.com\r\n\r\n", 400},
 	{"leading empty line", "\r\nGET / HTTP/1.1\r\nHost: example.com\r\n\r\n", 0},

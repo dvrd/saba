@@ -98,7 +98,7 @@ export function createReadPartition(load, {
     }
   }
   function waitFor(state) {
-    return new Promise((resolve, reject) => {
+    return new Promise(resolve => {
       const check = () => {
         try {
           const now = untrack(state);
@@ -107,7 +107,8 @@ export function createReadPartition(load, {
           resolve(now);
         } catch (error) {
           waiters.delete(check);
-          reject(error);
+          report(error);
+          resolve(Object.freeze({status: "error", error}));
         }
       };
       waiters.add(check);
@@ -384,7 +385,8 @@ export function createReadPartition(load, {
       },
       // Read the first page again and drop the rest.
       refresh() {
-        if (released || disposed) return settled();
+        // While suspended there is nothing to read; restoration reads every page again.
+        if (released || disposed || untrack(paused)) return settled();
         hush(() => {
           const kept = capture(true);
           for (const page of pages.splice(0)) page.handle.release();
@@ -400,8 +402,9 @@ export function createReadPartition(load, {
         if (released || disposed || !nextCursor) return settled();
         hush(() => {
           const path = untrack(walk);
+          if (path.top.status === "suspended") return;
           for (const page of pages.splice(path.kept)) page.handle.release();
-          if (path.denied || path.top.value === undefined || path.top.status === "suspended") return;
+          if (path.denied || path.top.value === undefined) return;
           if (path.more === moreAvailable) {
             const cursor = cursorAfter(path.values.at(-1));
             pages.push({cursor, handle: read([...key, cursor], scope.signal)});

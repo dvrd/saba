@@ -7,6 +7,7 @@ import "core:time"
 import rt "base:runtime"
 import "core:mem"
 import "core:strconv"
+import "core:strings"
 import async "shared:async"
 
 RESPONSE_HEADER_LIMIT :: 8192
@@ -251,6 +252,8 @@ Stream_IO :: struct {
 	max_chunk_bytes:      int,
 	_exchange:            ^async.Exchange_Body,
 	_deadline:            async.Deadline,
+	// What stream_wait armed, once it did.
+	_wait:                async.Deadline,
 	_submitted, _waiting: bool,
 }
 
@@ -283,6 +286,7 @@ stream_wait :: proc(io: ^Stream_IO, deadline: async.Deadline) -> async.Error {
 	error := async.sleep_until_earlier(io.runtime, bounded)
 	if error == .Pending {
 		io._waiting = true
+		io._wait = bounded
 	}
 
 	return async.error_from_runtime(error)
@@ -315,6 +319,8 @@ Response_Stream_State :: struct {
 	prefix:                     [32]u8,
 	chunked, pending, terminal: bool,
 	max_chunk_bytes:            int,
+	// Until when the producer waits, after it returned .Waiting; zero otherwise.
+	wait:                       async.Deadline,
 }
 
 drop_response_stream :: proc(task: ^Connection_Task) {
@@ -359,6 +365,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 	   task.upgrade.resume != nil ||
 	   task.upgrade.drop != nil {
 		if producer.drop != nil {
+			context.allocator = request_default_allocator(task)
 			producer.drop(producer.data)
 		}
 		observe_failure(task, .Protocol_Error)
@@ -373,6 +380,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 
 	if error != nil || state == nil {
 		if producer.drop != nil {
+			context.allocator = request_default_allocator(task)
 			producer.drop(producer.data)
 		}
 		if resource_pressure(task) {
@@ -455,51 +463,93 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 		content_length = producer.content_length,
 	}
 
+	// HTTP/2 and HTTP/3 frame the body themselves: the fields their buffered
+	// responses drop are dropped here too, and no HTTP/1 head is encoded.
+	multiplexed := task.request.version == "HTTP/2" || task.request.version == "HTTP/3"
+	if multiplexed {
+		arena := mem.dynamic_arena_allocator(&task.arena)
+		fields, fe := make([]Header, len(response.headers), arena)
+		kept := 0
+
+		for header in response.headers {
+			if fe != nil {
+				break
+			}
+			lower: string
+			lower, fe = strings.to_lower(header.name, arena)
+			if fe != nil {
+				break
+			}
+			if lower == "content-length" || http.response_header_forbidden_h2_h3(lower) {
+				continue
+			}
+			fields[kept] = header
+			kept += 1
+		}
+
+		if fe != nil {
+			if resource_pressure(task) {
+				drop_response_stream(task)
+				return resource_reject(task)
+			}
+
+			observe_failure(task, .Allocation_Error)
+			return false
+		}
+
+		head.headers = fields[:kept]
+	}
+
 	if async.exchange_respond(&state.exchange, head) != nil {
 		if resource_pressure(task) {
 			drop_response_stream(task)
 			return resource_reject(task)
 		}
 
-		stream_head_fault(task, response.headers, content_length = producer.content_length)
+		stream_head_fault(task, head.headers, content_length = producer.content_length)
 		return false
 	}
 
-	stored, _ := async.exchange_head(&state.exchange)
-	buffer, ae := make([]u8, RESPONSE_HEADER_LIMIT, mem.dynamic_arena_allocator(&task.arena))
-
-	if ae != nil {
-		if resource_pressure(task) {
-			drop_response_stream(task)
-			return resource_reject(task)
-		}
-
-		observe_failure(task, .Allocation_Error)
-		return false
-	}
-
-	task.reuse_after_write = !response.close_connection && response_can_reuse(task, status)
-	profile: http1.Response_Profile = .Close
-	if task.reuse_after_write {
-		profile = .Keep_Alive
-	}
 	// An HTTP/1.0 peer cannot read chunked framing: a body of unknown length is
 	// delimited by closing the connection, which request_wants_close ensures.
 	legacy := task.request.version == HTTP_VERSION_1_0 && producer.content_length < 0
-	n: int
-	e: http.Error
-	date_text: [http.DATE_LENGTH]u8
-	date_value := http.date_format(date_text[:], time.now())
+	n := 0
+	buffer: []u8
 
-	if legacy {
-		n, e = http1.response_head_encode_profile(buffer, stored, .Close, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
-	} else {
-		n, e = http1.response_stream_head_encode(buffer, stored, profile, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
-	}
+	if !multiplexed {
+		stored, _ := async.exchange_head(&state.exchange)
+		ae: mem.Allocator_Error
+		buffer, ae = make([]u8, RESPONSE_HEADER_LIMIT, mem.dynamic_arena_allocator(&task.arena))
 
-	if e != nil {
-		stream_head_fault(task, stored.headers, profile, stored.content_length)
-		return false
+		if ae != nil {
+			if resource_pressure(task) {
+				drop_response_stream(task)
+				return resource_reject(task)
+			}
+
+			observe_failure(task, .Allocation_Error)
+			return false
+		}
+
+		task.reuse_after_write = !response.close_connection && response_can_reuse(task, status)
+		profile: http1.Response_Profile = .Close
+		if task.reuse_after_write {
+			profile = .Keep_Alive
+		}
+		e: http.Error
+		date_text: [http.DATE_LENGTH]u8
+		date_value := http.date_format(date_text[:], time.now())
+
+		if legacy {
+			n, e = http1.response_head_encode_profile(buffer, stored, .Close, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
+		} else {
+			n, e = http1.response_stream_head_encode(buffer, stored, profile, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
+		}
+
+		if e != nil {
+			stream_head_fault(task, stored.headers, profile, stored.content_length)
+			return false
+		}
 	}
 
 	state.chunked = producer.content_length < 0 && !legacy
@@ -511,7 +561,10 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 		state.terminal = true
 	}
 
-	task.output = {buffer[:n], nil, nil}
+	task.output = {}
+	if !multiplexed {
+		task.output[0] = buffer[:n]
+	}
 	task.finish_after_write = true
 	if task.observed {
 		task.event.status = status
@@ -583,6 +636,26 @@ stream_interrupted :: proc(task: ^Connection_Task) -> bool {
 	return false
 }
 
+// Whether the producer still waits for the deadline it gave stream_wait. One
+// task takes turns for every stream of an HTTP/2 or HTTP/3 connection, and
+// must not ask this producer for more before then. The runtime clears timers
+// before each turn, so the wait is armed again. A stream whose budget or
+// request has ended is not held: produce_stream ends it.
+stream_still_waiting :: proc(task: ^Connection_Task) -> bool {
+	state := task.streaming
+	if state.wait == {} {
+		return false
+	}
+	if !deadline_expired(state.expires) && !request_cancelled(task.request.cancellation) {
+		runtime := &task.runtime.executor
+		if !async.deadline_expired(runtime, state.wait) && async.sleep_until_earlier(runtime, state.wait) == .Pending {
+			return true
+		}
+	}
+	state.wait = {}
+	return false
+}
+
 produce_stream :: proc(task: ^Connection_Task) -> async.Resume_Result {
 	state := task.streaming
 	if stream_interrupted(task) {
@@ -613,6 +686,7 @@ produce_stream :: proc(task: ^Connection_Task) -> async.Resume_Result {
 			observe_failure(task, .Protocol_Error)
 			return .Done
 		}
+		state.wait = io._wait
 
 		return .Waiting
 	case .Yield:

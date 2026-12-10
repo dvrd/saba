@@ -55,11 +55,10 @@ h3_limits_start :: proc(fixture: ^H3_Limits_Server) -> (^thread.Thread, int) {
 	return worker, endpoint.port if ready else 0
 }
 
-h3_limits_roots :: proc() -> async.Cert_Pool {
-	roots: async.Cert_Pool
-	added, failure := async.cert_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem"))
+// The pool's roots point into the pool itself, so it must not be copied.
+h3_limits_roots :: proc(roots: ^async.Cert_Pool) {
+	added, failure := async.cert_pool_parse(roots, #load("../../tests/fixtures/tls/localhost.pem"))
 	assert(added && failure == nil)
-	return roots
 }
 
 h3_limits_exchange :: proc(
@@ -103,7 +102,8 @@ http3_serves_requests_within_the_http1_field_limits :: proc(t: ^testing.T) {
 		return
 	}
 
-	roots := h3_limits_roots()
+	roots: async.Cert_Pool
+	h3_limits_roots(&roots)
 	defer async.cert_pool_destroy(&roots)
 
 	// Forty ordinary fields, as a browser sends with client hints and a few
@@ -161,7 +161,8 @@ http3_refuses_connections_beyond_the_per_address_limit :: proc(t: ^testing.T) {
 		return
 	}
 
-	roots := h3_limits_roots()
+	roots: async.Cert_Pool
+	h3_limits_roots(&roots)
 	defer async.cert_pool_destroy(&roots)
 
 	// Each pool holds its own connection, all from 127.0.0.1.
@@ -206,7 +207,8 @@ h3_limits_isolated_exchange :: proc(port: int, timeout: time.Duration) -> int {
 		timeout = timeout,
 	}
 	worker := thread.create_and_start_with_poly_data(&isolated, proc(i: ^Isolated) {
-		roots := h3_limits_roots()
+		roots: async.Cert_Pool
+		h3_limits_roots(&roots)
 		defer async.cert_pool_destroy(&roots)
 		pool := new(http3.Pool)
 		defer {

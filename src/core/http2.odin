@@ -1546,6 +1546,16 @@ h2_append_lower :: proc(scratch: []u8, used: ^int, name: string) -> string {
 	return string(scratch[start:used^])
 }
 
+// Response fields sent never indexed (RFC 7541 section 7.1): no HPACK or QPACK
+// table keeps them. Names are lowercase.
+response_field_sensitive :: proc(lower: string) -> bool {
+	switch lower {
+	case "set-cookie", "cookie", "authorization", "proxy-authorization":
+		return true
+	}
+	return false
+}
+
 // Appends the lowercased headers as HPACK fields, without the fields this
 // protocol skips. Values lose the SP and HTAB at either end. False means the
 // field table or name scratch is full, or a name or value is not a field.
@@ -1555,7 +1565,6 @@ h2_append_response_fields :: proc(
 	names: []u8,
 	used: ^int,
 	headers: []Header,
-	never_index_set_cookie: bool,
 	trailers := false,
 ) -> bool {
 	for header in headers {
@@ -1576,7 +1585,7 @@ h2_append_response_fields :: proc(
 			return false
 		}
 
-		fields[count^] = {lower, value, never_index_set_cookie && lower == "set-cookie"}
+		fields[count^] = {lower, value, response_field_sensitive(lower)}
 		count^ += 1
 	}
 
@@ -1596,7 +1605,7 @@ h2_upgrade_headers :: proc(stream: ^H2_Upgrade) -> bool {
 	status := h2_status_digits(stream.response.status)
 	fields[0] = {":status", string(status[:]), false}
 
-	if !h2_append_response_fields(fields[:], &count, names[:], &used, stream.response.headers, true) {
+	if !h2_append_response_fields(fields[:], &count, names[:], &used, stream.response.headers) {
 		// The response cannot be represented: answer 500 and never start the tunnel.
 		drop_upgrade(&stream.connection)
 		discard_request_response(&stream.connection, &stream.response)
@@ -1993,6 +2002,7 @@ h2_queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 	plain := prepared.body
 	content_coding_prepare(&task.request, &prepared, runtime_coding_limit(task.runtime))
 	if !charge_replaced_body(task, plain, prepared.body) {
+		discard_request_response(task, &prepared)
 		return h2_request_emergency(task, .Service_Unavailable)
 	}
 	if prepared.upgrade.resume != nil ||
@@ -2130,7 +2140,7 @@ h2_request_headers :: proc(request: ^H2_Request, trailers: bool) -> h2.Error {
 		headers = request.response.trailers
 	}
 
-	if !h2_append_response_fields(fields[:], &count, names[:], &used, headers, false, trailers) {
+	if !h2_append_response_fields(fields[:], &count, names[:], &used, headers, trailers) {
 		if trailers {
 			// Unrepresentable trailers are dropped; the caller then ends with DATA.
 			request.response.trailers = nil
@@ -2260,7 +2270,8 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 	if !done && task.streaming != nil {
 		stream := task.streaming
 
-		if !stream.pending && !stream.terminal {
+		// Its timer wakes the connection: the stream is not counted as yielded.
+		if !stream.pending && !stream.terminal && !stream_still_waiting(task) {
 			step := produce_stream(task)
 
 			if step == .Done {

@@ -7,7 +7,6 @@ import "core:net"
 import "core:os"
 import "core:path/filepath"
 import "core:path/slashpath"
-import "core:encoding/json"
 import "core:strings"
 import jsx "../jsx"
 import "core:mem"
@@ -198,7 +197,7 @@ Module_Mount :: struct {
 	// Mount-relative files or directories that are not browser modules, for
 	// example "server" or "tools/build.js". They are neither compiled nor served.
 	exclude:   []string,
-	// A JSX module that fails to compile is logged and left out instead of
+	// A JSX module that fails to read or compile is logged and left out instead of
 	// failing every mount. Pair it with Template_Build.isolate_page_failures,
 	// so a page that imports the module answers 503 and the rest still serves.
 	isolate_failures: bool,
@@ -576,6 +575,16 @@ compile_module_directory :: proc(
 					log.errorf("Module %s exceeds the limit of %d bytes", resolved, l.max_file_bytes)
 				}
 				return false
+			}
+			// A JSX source that cannot be read fails only the pages that import
+			// it, as one that cannot compile does.
+			if is_jsx && cache.mount.isolate_failures && (read.kind == .Open_Failed || read.kind == .Read_Failed || read.kind == .Size_Changed) {
+				log.errorf("Could not read module %s: %v %v; the module is left out", resolved, read.kind, read.io)
+				if cache.left_out == nil {
+					cache.left_out = make(map[string]bool, allocator)
+				}
+				cache.left_out[strings.clone(url, allocator)] = true
+				continue
 			}
 			log.errorf("Could not read module %s: %v %v", resolved, read.kind, read.io)
 			return false

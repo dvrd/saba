@@ -12,11 +12,11 @@ import "core:time"
 
 SERVER :: "tests/fixtures/apps/http3_trailers"
 
-// POST /trailers with a Host header that disagrees with :authority (Saba
-// takes :authority) and the body.
+// POST /trailers with the body. The client sends no Host header: :authority
+// stands in for it. A Host that disagrees with :authority is refused at the
+// HTTP/3 field check (RFC 9114 section 4.3.1), before Saba sees the request.
 post :: proc(cl: ^peer.Client, body: string, trailer: peer.Field) -> ^peer.Stream {
 	headers := []peer.Field {
-		{"host", "evil.invalid"},
 		{"content-length", fmt.tprintf("%d", len(body))},
 	}
 	trailers := []peer.Field{trailer}

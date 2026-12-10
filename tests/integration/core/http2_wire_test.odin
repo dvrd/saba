@@ -119,6 +119,8 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 		return waiting_later(&state.gate, H2W_PATIENCE - time.Second)
 	case "/yields":
 		return waiting_yields()
+	case "/waits":
+		return stream_wait_probe_response(&h2_stream_wait_probe)
 	case "/default":
 		return rm_default(conn)
 	case "/refuse":
@@ -181,6 +183,24 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 		headers[3] = {"Upgrade", "h2c"}
 		headers[4] = {"X-Kept", "yes"}
 		return {status = .OK, headers = headers, body = transmute([]u8)string("hop")}
+	case "/hop-stream":
+		headers := make([]Header, 5, request.allocator)
+		headers[0] = {"Connection", "close"}
+		headers[1] = {"Keep-Alive", "timeout=5"}
+		headers[2] = {"Transfer-Encoding", "chunked"}
+		headers[3] = {"Upgrade", "h2c"}
+		headers[4] = {"X-Kept", "yes"}
+		return {
+			status = .OK,
+			headers = headers,
+			stream = {data = new(bool, request.allocator), next = h2w_hop_stream_next, content_length = 10},
+		}
+	case "/cookie":
+		headers := make([]Header, 3, request.allocator)
+		headers[0] = {"Set-Cookie", "session=abc; HttpOnly"}
+		headers[1] = {"Authorization", "Bearer token"}
+		headers[2] = {"X-Plain", "yes"}
+		return {status = .OK, headers = headers, body = transmute([]u8)string("ok")}
 	case "/redirect-tunnel":
 		return {status = .Found, upgrade = {data = state, resume = h2w_tunnel, drop = proc(_: rawptr) {}}}
 	case "/trailer-echo":
@@ -193,6 +213,24 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 	}
 
 	return {status = .OK, body = transmute([]u8)string("ok")}
+}
+
+// Writes "hop-stream" once, then ends. data points at a bool in the request heap.
+h2w_hop_stream_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
+	sent := cast(^bool)data
+	if sent^ {
+		return .Done
+	}
+	sent^ = true
+	chunk, error := async.owned_copy_bounded(transmute([]u8)string("hop-stream"), 10, io.backing_allocator)
+	if error != nil {
+		return .Failed
+	}
+	if stream_submit(io, &chunk) != .Accepted {
+		async.owned_destroy(&chunk)
+		return .Failed
+	}
+	return .Chunk
 }
 
 h2w_body_limit :: proc(request: ^Request) -> int {

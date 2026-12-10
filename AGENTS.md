@@ -7,6 +7,7 @@ Saba is an Odin HTTP/1.1, HTTP/2 and HTTP/3 server and a build-time JSX UI. It b
 - Compiler: set `ODIN` to the dvrd fork. On this machine that is `/Users/kakurega/dev/oss/Odin/odin` when that binary exists.
 - Dependencies: `krs install --frozen` from `.krs/packages.json`. Do not edit that lock unless the operator asked.
 - Tests: `ODIN=... task test -- <selector> -- -define:ODIN_TEST_THREADS=1`
+- Vet: `ODIN=... task vet` checks every package with the strict flags suite programs use (seconds). Run it before committing Odin changes.
 - Selectors are kinds or suite paths: `unit/core`, `integration/core`, `e2e/ui_store`, `browser`, `javascript`. There is no `--package ui`.
 - `WEBTOOLS_SHARED` or `task test -- --shared PATH` uses an existing collection.
 - Browser suite: Chromium, plus Firefox and WebKit through Playwright. `SABA_CHROME`, `SABA_NODE`.
@@ -19,7 +20,7 @@ Saba is an Odin HTTP/1.1, HTTP/2 and HTTP/3 server and a build-time JSX UI. It b
 - A final response carries Date unless the handler set one.
 - HTTP/3 zero on retry, request-idle, response min-rate, and unproductive frames means the engine default. Negative turns that limit off.
 - Upstream refuses non-global-unicast addresses unless the application sets another policy.
-- aws v0.6.0 does not typecheck against this lock (`parse_error.kind`). Do not patch aws, surf, or the lock to hide that.
+- aws and surf are pinned by the lock; do not patch them inside this repository. Report a dependency fault instead.
 - Operator truth is README.md and tests/README.md. docs/WEBTOOLS_DISTRIBUTION.md and parts of docs/system.html and docs/SABA_UI_ROADMAP.md can lag.
 
 ## Git

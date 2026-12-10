@@ -46,6 +46,7 @@ black-box and imports `shared:saba/...` like an application.
 
 ```sh
 task test                                # every suite
+task vet                                 # every Saba package with the suite programs' -vet flags
 task test -- unit                        # one kind
 task test -- integration/core e2e        # suites and kinds
 task test -- unit/core -- -define:ODIN_TEST_NAMES=saba_core.<test>
@@ -64,6 +65,8 @@ Optional tools, each skipped with a notice when missing:
 - Node (`SABA_NODE`) and Chrome or Chromium (`SABA_CHROME`) for `browser/` and
   `javascript/`; Firefox and WebKit through the Playwright package in
   `browser/driver`, which `task test` installs with `npm ci`.
+  `SABA_REQUIRE_NODE=1` (set in CI) turns a missing Node into a failure, and
+  the JavaScript suite fails if Node ran no tests.
 - pkg-config with libcurl, OpenSSL, ngtcp2 and nghttp3 for `interop/`. On
   macOS: `brew install curl openssl@4 libngtcp2 libnghttp3`. Elsewhere,
   the distribution's development packages for libcurl, OpenSSL 3.5 or later,

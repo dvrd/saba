@@ -1291,6 +1291,8 @@ Http3_Coding_State :: struct {
 	work:    async.Offload_Work,
 	stream:  Response_Stream,
 	upgrade: Upgrade,
+	// The server's count of submitted jobs; see Server_Runtime.http3_coding_jobs.
+	jobs:    ^int,
 	started: bool,
 }
 
@@ -1324,8 +1326,13 @@ http3_coding_drop_prepared :: proc(data: rawptr) {
 		prepared.response.stream.drop(prepared.response.stream.data)
 	}
 
+	outstanding := prepared.outstanding
 	mem.dynamic_arena_destroy(&prepared.arena)
 	free(prepared, rt.heap_allocator())
+	// Last: once it reaches zero, serve may free the runtime the limit lives in.
+	if outstanding != nil {
+		sync.atomic_sub(outstanding, 1)
+	}
 }
 
 @(private = "file")
@@ -1440,6 +1447,9 @@ http3_coding_begin :: proc(owner: ^Http3, state: ^Http3_Request, response: ^Resp
 		return false
 	}
 
+	if task.runtime != nil {
+		coding.jobs = &task.runtime.http3_coding_jobs
+	}
 	coding.work = {
 		data = prepared,
 		run  = http3_coding_run,
@@ -1484,6 +1494,12 @@ http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> asy
 		wake = http3_coding_wake,
 		drop = http3_coding_drop_notice,
 	}
+	// Counted before the pool can dispose of it, uncounted if it is refused.
+	prepared := cast(^Content_Coding_Prepared)state.work.data
+	if state.jobs != nil {
+		prepared.outstanding = state.jobs
+		sync.atomic_add(state.jobs, 1)
+	}
 	// Unmanaged: the worker must not reserve on the request budget. The owner
 	// charges the plain body after the encoded bytes are installed.
 	handle, admission := async.offload_submit_scoped(
@@ -1495,6 +1511,10 @@ http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> asy
 		0,
 	)
 	if admission != .None {
+		if prepared.outstanding != nil {
+			sync.atomic_sub(prepared.outstanding, 1)
+			prepared.outstanding = nil
+		}
 		http3_coding_drop_notice(notice)
 		return admission
 	}

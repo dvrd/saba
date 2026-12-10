@@ -879,6 +879,9 @@ Content_Coding_Prepared :: struct {
 	original:    []u8,
 	// The server's encoder limit, nil for none.
 	limit:       ^async.Coding_Limit,
+	// The submitting server's count of jobs in the pool, decremented when the
+	// job is disposed of. nil when not submitted.
+	outstanding: ^int,
 	transferred: bool,
 }
 

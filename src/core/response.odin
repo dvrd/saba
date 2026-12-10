@@ -252,6 +252,8 @@ Stream_IO :: struct {
 	max_chunk_bytes:      int,
 	_exchange:            ^async.Exchange_Body,
 	_deadline:            async.Deadline,
+	// What stream_wait armed, once it did.
+	_wait:                async.Deadline,
 	_submitted, _waiting: bool,
 }
 
@@ -284,6 +286,7 @@ stream_wait :: proc(io: ^Stream_IO, deadline: async.Deadline) -> async.Error {
 	error := async.sleep_until_earlier(io.runtime, bounded)
 	if error == .Pending {
 		io._waiting = true
+		io._wait = bounded
 	}
 
 	return async.error_from_runtime(error)
@@ -316,6 +319,8 @@ Response_Stream_State :: struct {
 	prefix:                     [32]u8,
 	chunked, pending, terminal: bool,
 	max_chunk_bytes:            int,
+	// Until when the producer waits, after it returned .Waiting; zero otherwise.
+	wait:                       async.Deadline,
 }
 
 drop_response_stream :: proc(task: ^Connection_Task) {
@@ -631,6 +636,26 @@ stream_interrupted :: proc(task: ^Connection_Task) -> bool {
 	return false
 }
 
+// Whether the producer still waits for the deadline it gave stream_wait. One
+// task takes turns for every stream of an HTTP/2 or HTTP/3 connection, and
+// must not ask this producer for more before then. The runtime clears timers
+// before each turn, so the wait is armed again. A stream whose budget or
+// request has ended is not held: produce_stream ends it.
+stream_still_waiting :: proc(task: ^Connection_Task) -> bool {
+	state := task.streaming
+	if state.wait == {} {
+		return false
+	}
+	if !deadline_expired(state.expires) && !request_cancelled(task.request.cancellation) {
+		runtime := &task.runtime.executor
+		if !async.deadline_expired(runtime, state.wait) && async.sleep_until_earlier(runtime, state.wait) == .Pending {
+			return true
+		}
+	}
+	state.wait = {}
+	return false
+}
+
 produce_stream :: proc(task: ^Connection_Task) -> async.Resume_Result {
 	state := task.streaming
 	if stream_interrupted(task) {
@@ -661,6 +686,7 @@ produce_stream :: proc(task: ^Connection_Task) -> async.Resume_Result {
 			observe_failure(task, .Protocol_Error)
 			return .Done
 		}
+		state.wait = io._wait
 
 		return .Waiting
 	case .Yield:

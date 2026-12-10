@@ -2270,7 +2270,8 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 	if !done && task.streaming != nil {
 		stream := task.streaming
 
-		if !stream.pending && !stream.terminal {
+		// Its timer wakes the connection: the stream is not counted as yielded.
+		if !stream.pending && !stream.terminal && !stream_still_waiting(task) {
 			step := produce_stream(task)
 
 			if step == .Done {

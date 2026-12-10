@@ -77,10 +77,12 @@ expect_fresh :: proc(t: ^testing.T, port: int, loc := #caller_location) {
 
 // After a request, neither side sends anything: the connection ends on the
 // negotiated idle timeout, silently (no CONNECTION_CLOSE from Saba), and the
-// slot is free again.
+// slot is free again. Request idling is off (mode "transport-idle"): with the
+// default, its limit equals the idle timeout and Saba may GOAWAY and close
+// first.
 @(test)
 idle_expiry :: proc(t: ^testing.T) {
-	server, ok := start(t, "idle")
+	server, ok := start(t, "transport-idle")
 	if !ok {
 		return
 	}
@@ -134,13 +136,13 @@ one_slot :: proc(t: ^testing.T) {
 
 // Authenticated PINGs every quarter of the idle timeout keep the connection
 // open for 1.4 times that timeout; a second request is then served on it.
-// That holds only where request idling is off (mode "idle-pings",
+// That holds only where request idling is off (mode "transport-idle",
 // request_idle_timeout = -1): PINGs are not request activity, so with the
 // default the connection is closed at the limit despite them (see
 // idle_closes_despite_pings).
 @(test)
 authenticated_activity :: proc(t: ^testing.T) {
-	server, ok := start(t, "idle-pings")
+	server, ok := start(t, "transport-idle")
 	if !ok {
 		return
 	}

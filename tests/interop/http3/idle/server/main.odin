@@ -3,11 +3,12 @@
 // the handler never answers. It prints READY <port>, serves until stdin has a
 // byte or closes, and prints RESULT calls=<handled> drops=<dropped pending>.
 //
-//	server idle|idle-pings|request-budget|pending <certificate.pem> <key.pem>
+//	server idle|transport-idle|request-budget|pending <certificate.pem> <key.pem>
 //
-// idle: a negotiated idle timeout of 400ms. idle-pings: the same, with the
-// request-idle limit off, so PINGs keep a connection with no open request. request-budget: the same, with a
-// 50ms pending-handler budget. pending: a 5s idle timeout and a 200ms
+// idle: a negotiated idle timeout of 400ms. transport-idle: the same, with the
+// request-idle limit off, so only the transport idle timeout ends a connection
+// (PINGs keep it). request-budget: the same as idle, with a 50ms
+// pending-handler budget. pending: a 5s idle timeout and a 200ms
 // pending-handler budget, which closes the connection when it runs out.
 package main
 
@@ -84,7 +85,7 @@ main :: proc() {
 
 	switch mode {
 	case "idle":
-	case "idle-pings":
+	case "transport-idle":
 		state.server.http3.request_idle_timeout = -1
 	case "request-budget":
 		state.server.http3.request_timeout = 50 * time.Millisecond

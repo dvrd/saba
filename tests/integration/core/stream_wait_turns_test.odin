@@ -137,3 +137,50 @@ http3_waiting_producer_is_not_asked_before_its_deadline :: proc(t: ^testing.T) {
 	testing.expect_value(t, h3_test_body(&result), "waited")
 	stream_wait_probe_expect(t, &fixture.probe)
 }
+
+// The probe behind /waits on the HTTP/2 wire fixture.
+h2_stream_wait_probe: Stream_Wait_Probe
+
+// The peer acknowledges the server's SETTINGS and sends a PING while the
+// producer waits: each brings the connection a turn.
+@(test)
+h2_waiting_producer_is_not_asked_before_its_deadline :: proc(t: ^testing.T) {
+	h2_stream_wait_probe = {}
+	state := H2W_Server {
+		idle     = H2W_PATIENCE,
+		response = H2W_PATIENCE - time.Second,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		wire: [dynamic]u8
+		defer delete(wire)
+		h2w_get(&wire, 1, "/waits")
+		if !testing.expect(t, h2w_preface(peer) && h2w_send(peer, wire[:])) {
+			return
+		}
+		body: [dynamic]u8
+		defer delete(body)
+		pinged := false
+		for {
+			frame, ok := h2w_next(peer, true)
+			if !testing.expect(t, ok && frame.kind != 7 && frame.kind != 3, "the waiting producer never finished") {
+				return
+			}
+			if frame.stream == 1 && frame.kind == 1 && !pinged {
+				pinged = true
+				ping := [17]u8{0, 0, 8, 6, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8}
+				if !testing.expect(t, h2w_send(peer, ping[:])) {
+					return
+				}
+			}
+			if frame.stream != 1 || frame.kind != 0 {
+				continue
+			}
+			append(&body, ..frame.payload)
+			if frame.flags & 1 != 0 {
+				break
+			}
+		}
+		testing.expect_value(t, string(body[:]), "waited")
+		stream_wait_probe_expect(t, &h2_stream_wait_probe)
+	})
+}

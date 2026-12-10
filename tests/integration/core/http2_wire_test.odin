@@ -119,6 +119,8 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 		return waiting_later(&state.gate, H2W_PATIENCE - time.Second)
 	case "/yields":
 		return waiting_yields()
+	case "/waits":
+		return stream_wait_probe_response(&h2_stream_wait_probe)
 	case "/default":
 		return rm_default(conn)
 	case "/refuse":

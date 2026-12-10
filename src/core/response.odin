@@ -7,6 +7,7 @@ import "core:time"
 import rt "base:runtime"
 import "core:mem"
 import "core:strconv"
+import "core:strings"
 import async "shared:async"
 
 RESPONSE_HEADER_LIMIT :: 8192
@@ -359,6 +360,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 	   task.upgrade.resume != nil ||
 	   task.upgrade.drop != nil {
 		if producer.drop != nil {
+			context.allocator = request_default_allocator(task)
 			producer.drop(producer.data)
 		}
 		observe_failure(task, .Protocol_Error)
@@ -373,6 +375,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 
 	if error != nil || state == nil {
 		if producer.drop != nil {
+			context.allocator = request_default_allocator(task)
 			producer.drop(producer.data)
 		}
 		if resource_pressure(task) {
@@ -455,51 +458,93 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 		content_length = producer.content_length,
 	}
 
+	// HTTP/2 and HTTP/3 frame the body themselves: the fields their buffered
+	// responses drop are dropped here too, and no HTTP/1 head is encoded.
+	multiplexed := task.request.version == "HTTP/2" || task.request.version == "HTTP/3"
+	if multiplexed {
+		arena := mem.dynamic_arena_allocator(&task.arena)
+		fields, fe := make([]Header, len(response.headers), arena)
+		kept := 0
+
+		for header in response.headers {
+			if fe != nil {
+				break
+			}
+			lower: string
+			lower, fe = strings.to_lower(header.name, arena)
+			if fe != nil {
+				break
+			}
+			if lower == "content-length" || http.response_header_forbidden_h2_h3(lower) {
+				continue
+			}
+			fields[kept] = header
+			kept += 1
+		}
+
+		if fe != nil {
+			if resource_pressure(task) {
+				drop_response_stream(task)
+				return resource_reject(task)
+			}
+
+			observe_failure(task, .Allocation_Error)
+			return false
+		}
+
+		head.headers = fields[:kept]
+	}
+
 	if async.exchange_respond(&state.exchange, head) != nil {
 		if resource_pressure(task) {
 			drop_response_stream(task)
 			return resource_reject(task)
 		}
 
-		stream_head_fault(task, response.headers, content_length = producer.content_length)
+		stream_head_fault(task, head.headers, content_length = producer.content_length)
 		return false
 	}
 
-	stored, _ := async.exchange_head(&state.exchange)
-	buffer, ae := make([]u8, RESPONSE_HEADER_LIMIT, mem.dynamic_arena_allocator(&task.arena))
-
-	if ae != nil {
-		if resource_pressure(task) {
-			drop_response_stream(task)
-			return resource_reject(task)
-		}
-
-		observe_failure(task, .Allocation_Error)
-		return false
-	}
-
-	task.reuse_after_write = !response.close_connection && response_can_reuse(task, status)
-	profile: http1.Response_Profile = .Close
-	if task.reuse_after_write {
-		profile = .Keep_Alive
-	}
 	// An HTTP/1.0 peer cannot read chunked framing: a body of unknown length is
 	// delimited by closing the connection, which request_wants_close ensures.
 	legacy := task.request.version == HTTP_VERSION_1_0 && producer.content_length < 0
-	n: int
-	e: http.Error
-	date_text: [http.DATE_LENGTH]u8
-	date_value := http.date_format(date_text[:], time.now())
+	n := 0
+	buffer: []u8
 
-	if legacy {
-		n, e = http1.response_head_encode_profile(buffer, stored, .Close, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
-	} else {
-		n, e = http1.response_stream_head_encode(buffer, stored, profile, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
-	}
+	if !multiplexed {
+		stored, _ := async.exchange_head(&state.exchange)
+		ae: mem.Allocator_Error
+		buffer, ae = make([]u8, RESPONSE_HEADER_LIMIT, mem.dynamic_arena_allocator(&task.arena))
 
-	if e != nil {
-		stream_head_fault(task, stored.headers, profile, stored.content_length)
-		return false
+		if ae != nil {
+			if resource_pressure(task) {
+				drop_response_stream(task)
+				return resource_reject(task)
+			}
+
+			observe_failure(task, .Allocation_Error)
+			return false
+		}
+
+		task.reuse_after_write = !response.close_connection && response_can_reuse(task, status)
+		profile: http1.Response_Profile = .Close
+		if task.reuse_after_write {
+			profile = .Keep_Alive
+		}
+		e: http.Error
+		date_text: [http.DATE_LENGTH]u8
+		date_value := http.date_format(date_text[:], time.now())
+
+		if legacy {
+			n, e = http1.response_head_encode_profile(buffer, stored, .Close, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
+		} else {
+			n, e = http1.response_stream_head_encode(buffer, stored, profile, method, max_bytes = RESPONSE_HEADER_LIMIT, date = date_value)
+		}
+
+		if e != nil {
+			stream_head_fault(task, stored.headers, profile, stored.content_length)
+			return false
+		}
 	}
 
 	state.chunked = producer.content_length < 0 && !legacy
@@ -511,7 +556,10 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 		state.terminal = true
 	}
 
-	task.output = {buffer[:n], nil, nil}
+	task.output = {}
+	if !multiplexed {
+		task.output[0] = buffer[:n]
+	}
 	task.finish_after_write = true
 	if task.observed {
 		task.event.status = status

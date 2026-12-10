@@ -17,6 +17,24 @@ h3_fields_empty_stream_next :: proc(_: rawptr, _: ^Stream_IO) -> Stream_Step {
 	return .Done
 }
 
+// Writes "hop-stream" once, then ends. data points at a bool in the request heap.
+h3_fields_hop_stream_next :: proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {
+	sent := cast(^bool)data
+	if sent^ {
+		return .Done
+	}
+	sent^ = true
+	chunk, error := async.owned_copy_bounded(transmute([]u8)string("hop-stream"), 10, io.backing_allocator)
+	if error != nil {
+		return .Failed
+	}
+	if stream_submit(io, &chunk) != .Accepted {
+		async.owned_destroy(&chunk)
+		return .Failed
+	}
+	return .Chunk
+}
+
 h3_fields_handler :: proc(_: rawptr, _: ^Connection, request: ^Request) -> Response {
 	switch request.path {
 	case "/hop":
@@ -27,6 +45,18 @@ h3_fields_handler :: proc(_: rawptr, _: ^Connection, request: ^Request) -> Respo
 		headers[3] = {"Upgrade", "h2c"}
 		headers[4] = {"X-Kept", "yes"}
 		return {status = .OK, headers = headers, body = transmute([]u8)string("hop-filtered")}
+	case "/hop-stream":
+		headers := make([]Header, 5, request.allocator)
+		headers[0] = {"Connection", "close"}
+		headers[1] = {"Keep-Alive", "timeout=5"}
+		headers[2] = {"Transfer-Encoding", "chunked"}
+		headers[3] = {"Upgrade", "h2c"}
+		headers[4] = {"X-Kept", "yes"}
+		return {
+			status = .OK,
+			headers = headers,
+			stream = {data = new(bool, request.allocator), next = h3_fields_hop_stream_next, content_length = 10},
+		}
 	case "/flood":
 		headers := make([]Header, 80, request.allocator)
 		for &header in headers {
@@ -114,6 +144,12 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 	testing.expect_value(t, h3_test_body(&hop), "hop-filtered")
 	// Only x-kept survives beside whatever the transport adds itself.
 	testing.expect(t, hop.header_count >= 1 && hop.header_count <= 3)
+
+	// A streamed response drops the same fields its buffered form drops.
+	hop_stream := exchange(endpoint, &roots, "/hop-stream")
+	testing.expect(t, hop_stream.error == .None, h3_test_error(&hop_stream))
+	testing.expect_value(t, hop_stream.status, 200)
+	testing.expect_value(t, h3_test_body(&hop_stream), "hop-stream")
 
 	length := exchange(endpoint, &roots, "/length")
 	testing.expect(t, length.error == .None, h3_test_error(&length))

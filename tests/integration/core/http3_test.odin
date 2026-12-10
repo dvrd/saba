@@ -168,10 +168,12 @@ http3_handler_preserves_request_response_and_disposes_upgrade :: proc(t: ^testin
 		testing.expect_value(t, response.status, status)
 
 		if target == "/redirect" {
-			testing.expect_value(t, len(response.headers), 4)
+			testing.expect_value(t, len(response.headers), 5)
 			testing.expect_value(t, response.headers[1].name, "set-cookie")
 			testing.expect_value(t, response.headers[2].name, "set-cookie")
-			testing.expect_value(t, response.headers[3].name, "date")
+			testing.expect_value(t, response.headers[3].name, "content-length")
+			testing.expect_value(t, response.headers[3].value, "0")
+			testing.expect_value(t, response.headers[4].name, "date")
 		}
 
 		http3_release(&owner, &request)

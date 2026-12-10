@@ -706,7 +706,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		headers[count] = {
 			name          = name,
 			value         = value,
-			never_indexed = name == "set-cookie" || name == "authorization",
+			never_indexed = response_field_sensitive(name),
 		}
 		count += 1
 	}
@@ -751,7 +751,9 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 	}
 
 	// A final response carries Date unless the handler set one. A section that
-	// is already full keeps the handler's fields and leaves Date off.
+	// is already full keeps the handler's fields and leaves Date off only when
+	// no length is sent (204, 304 or an unknown length); otherwise the
+	// reservation above already made such a response a 500.
 	if representable && code >= 200 && count < HTTP3_RESPONSE_FIELDS {
 		dated := false
 		for i in 0 ..< count {
@@ -1226,6 +1228,21 @@ http3_coding_pool_start :: proc() {
 	http3_coding_pool_ready = async.offload_init(&http3_coding_pool, {workers = 1, capacity = 16}) == .None
 }
 
+// For tests: a submit refused as if the queue were full.
+@(private)
+http3_coding_refuse_for_test: bool
+// For tests: runs on the coding worker before each job, to hold it there.
+@(private)
+http3_coding_hold_for_test: proc()
+
+@(private = "file")
+http3_coding_run :: proc(data: rawptr, ctx: async.Offload_Work_Context) -> bool {
+	if http3_coding_hold_for_test != nil {
+		http3_coding_hold_for_test()
+	}
+	return content_coding_worker_run(data, ctx)
+}
+
 // Coding runs on the offload pool, never on this listener. The worker calls
 // content_coding_prepare; the owner installs the result and charges the plain body.
 @(private = "file")
@@ -1268,10 +1285,16 @@ http3_coding_follow :: proc(owner: ^Http3, state: ^Http3_Request, response: ^Res
 	return http3_coding_begin(owner, state, response)
 }
 
+// The owner keeps the handler's stream and upgrade here: the job holds no
+// application callback, so whatever thread disposes of it runs none.
 @(private = "file")
 Http3_Coding_State :: struct {
 	handle:  async.Offload_Handle,
 	work:    async.Offload_Work,
+	stream:  Response_Stream,
+	upgrade: Upgrade,
+	// The server's count of submitted jobs; see Server_Runtime.http3_coding_jobs.
+	jobs:    ^int,
 	started: bool,
 }
 
@@ -1299,17 +1322,19 @@ http3_coding_drop_prepared :: proc(data: rawptr) {
 		return
 	}
 
-	if !prepared.transferred {
-		if prepared.response.stream.drop != nil {
-			prepared.response.stream.drop(prepared.response.stream.data)
-		}
-		if prepared.response.upgrade.drop != nil {
-			prepared.response.upgrade.drop(prepared.response.upgrade.data)
-		}
+	// A stream the worker wrapped is freed here; its inner drop is nil, so no
+	// application code runs on this thread.
+	if !prepared.transferred && prepared.response.stream.drop != nil {
+		prepared.response.stream.drop(prepared.response.stream.data)
 	}
 
+	outstanding := prepared.outstanding
 	mem.dynamic_arena_destroy(&prepared.arena)
 	free(prepared, rt.heap_allocator())
+	// Last: once it reaches zero, serve may free the runtime the limit lives in.
+	if outstanding != nil {
+		sync.atomic_sub(outstanding, 1)
+	}
 }
 
 @(private = "file")
@@ -1326,11 +1351,26 @@ http3_coding_drop :: proc(data: rawptr) {
 		state.work.drop(state.work.data)
 	}
 
+	// Under drop_deferred: the request's allocator is set and its heap is live.
+	if state.stream.drop != nil {
+		state.stream.drop(state.stream.data)
+	}
+	if state.upgrade.drop != nil {
+		state.upgrade.drop(state.upgrade.data)
+	}
+
 	free(state, rt.heap_allocator())
 }
 
 @(private = "file")
-http3_coding_prepare_job :: proc(task: ^Connection_Task, response: ^Response) -> (^Content_Coding_Prepared, bool) {
+http3_coding_prepare_job :: proc(
+	task: ^Connection_Task,
+	response: ^Response,
+	state: ^Http3_Coding_State,
+) -> (
+	^Content_Coding_Prepared,
+	bool,
+) {
 	prepared, alloc_error := new(Content_Coding_Prepared, rt.heap_allocator())
 	if alloc_error != nil || prepared == nil {
 		return nil, false
@@ -1381,6 +1421,12 @@ http3_coding_prepare_job :: proc(task: ^Connection_Task, response: ^Response) ->
 	prepared.response.trailers = trailers
 	prepared.response.body = body
 	prepared.response.deferred = {}
+	// The worker may wrap the stream but never drops it: the owner keeps the
+	// callbacks in state and takes them back when the job ends, whatever way.
+	prepared.response.stream.drop = nil
+	prepared.response.upgrade = {}
+	state.stream = response.stream
+	state.upgrade = response.upgrade
 	response.stream = {}
 	response.upgrade = {}
 	response.deferred = {}
@@ -1390,21 +1436,25 @@ http3_coding_prepare_job :: proc(task: ^Connection_Task, response: ^Response) ->
 @(private = "file")
 http3_coding_begin :: proc(owner: ^Http3, state: ^Http3_Request, response: ^Response) -> bool {
 	task := &state.connection
-	prepared, ok := http3_coding_prepare_job(task, response)
-	if !ok {
+	coding, alloc_error := new(Http3_Coding_State, rt.heap_allocator())
+	if alloc_error != nil || coding == nil {
 		discard_request_response(task, response)
 		return false
 	}
 
-	coding, alloc_error := new(Http3_Coding_State, rt.heap_allocator())
-	if alloc_error != nil || coding == nil {
-		http3_coding_drop_prepared(prepared)
+	prepared, ok := http3_coding_prepare_job(task, response, coding)
+	if !ok {
+		free(coding, rt.heap_allocator())
+		discard_request_response(task, response)
 		return false
 	}
 
+	if task.runtime != nil {
+		coding.jobs = &task.runtime.http3_coding_jobs
+	}
 	coding.work = {
 		data = prepared,
-		run  = content_coding_worker_run,
+		run  = http3_coding_run,
 		drop = http3_coding_drop_prepared,
 	}
 	wrapper := Response {
@@ -1425,6 +1475,10 @@ http3_coding_begin :: proc(owner: ^Http3, state: ^Http3_Request, response: ^Resp
 
 @(private = "file")
 http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> async.Offload_Error {
+	if http3_coding_refuse_for_test {
+		return .Full
+	}
+
 	notice, alloc_error := new(Http3_Coding_Notice, rt.heap_allocator())
 	if alloc_error != nil || notice == nil {
 		return .Allocation_Failed
@@ -1442,6 +1496,12 @@ http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> asy
 		wake = http3_coding_wake,
 		drop = http3_coding_drop_notice,
 	}
+	// Counted before the pool can dispose of it, uncounted if it is refused.
+	prepared := cast(^Content_Coding_Prepared)state.work.data
+	if state.jobs != nil {
+		prepared.outstanding = state.jobs
+		sync.atomic_add(state.jobs, 1)
+	}
 	// Unmanaged: the worker must not reserve on the request budget. The owner
 	// charges the plain body after the encoded bytes are installed.
 	handle, admission := async.offload_submit_scoped(
@@ -1453,6 +1513,10 @@ http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> asy
 		0,
 	)
 	if admission != .None {
+		if prepared.outstanding != nil {
+			sync.atomic_sub(prepared.outstanding, 1)
+			prepared.outstanding = nil
+		}
 		http3_coding_drop_notice(notice)
 		return admission
 	}
@@ -1463,7 +1527,14 @@ http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> asy
 }
 
 @(private = "file")
-http3_coding_install :: proc(prepared: ^Content_Coding_Prepared, allocator: mem.Allocator) -> (Response, bool) {
+http3_coding_install :: proc(
+	state: ^Http3_Coding_State,
+	prepared: ^Content_Coding_Prepared,
+	allocator: mem.Allocator,
+) -> (
+	Response,
+	bool,
+) {
 	headers, headers_ok := clone_headers(prepared.response.headers, allocator)
 	trailers, trailers_ok := clone_headers(prepared.response.trailers, allocator)
 	if !headers_ok || !trailers_ok {
@@ -1486,10 +1557,59 @@ http3_coding_install :: proc(prepared: ^Content_Coding_Prepared, allocator: mem.
 		result.body = prepared.original
 	}
 
+	// The handler's callbacks go back to the response. A stream the worker
+	// wrapped gets its inner drop back; one it left as is keeps what the worker
+	// set (HEAD's length) and gets its drop back.
+	if result.stream.next == coding_next {
+		(cast(^Coding_Stream)result.stream.data).inner = state.stream
+	} else {
+		result.stream.drop = state.stream.drop
+	}
+	result.upgrade = state.upgrade
+	state.stream = {}
+	state.upgrade = {}
 	prepared.response.stream = {}
 	prepared.response.upgrade = {}
 	prepared.transferred = true
 	return result, true
+}
+
+// A job the pool refused: the response goes out as the handler made it, with
+// the Vary content_coding_prepare adds when its encoder limit refuses one. The
+// job was never submitted, so http3_coding_drop frees it.
+@(private = "file")
+http3_coding_plain :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> (Response, Deferred_Step) {
+	prepared := cast(^Content_Coding_Prepared)state.work.data
+	if prepared == nil {
+		return {}, .Failed
+	}
+
+	headers, headers_ok := clone_headers(prepared.response.headers, io.allocator)
+	trailers, trailers_ok := clone_headers(prepared.response.trailers, io.allocator)
+	if !headers_ok || !trailers_ok {
+		return {}, .Failed
+	}
+
+	if !vary_lists_encoding(headers) {
+		varied, error := make([]Header, len(headers) + 1, io.allocator)
+		if error != nil {
+			return {}, .Failed
+		}
+		copy(varied, headers)
+		varied[len(headers)] = {"Vary", "Accept-Encoding"}
+		headers = varied
+	}
+
+	result := prepared.response
+	result.headers = headers
+	result.trailers = trailers
+	result.body = prepared.original
+	result.stream = state.stream
+	result.upgrade = state.upgrade
+	result.deferred = {}
+	state.stream = {}
+	state.upgrade = {}
+	return result, .Ready
 }
 
 @(private = "file")
@@ -1501,7 +1621,7 @@ http3_coding_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred
 			if error == .Expired {
 				return {status = .Gateway_Timeout, close_connection = true}, .Ready
 			}
-			return {status = .Service_Unavailable}, .Ready
+			return http3_coding_plain(state, io)
 		}
 	}
 
@@ -1518,7 +1638,7 @@ http3_coding_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred
 		if prepared == nil {
 			return {}, .Failed
 		}
-		response, ok := http3_coding_install(prepared, io.allocator)
+		response, ok := http3_coding_install(state, prepared, io.allocator)
 		if !ok {
 			discard_response(&response)
 			return {}, .Failed

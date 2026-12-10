@@ -319,6 +319,9 @@ Server_Runtime :: struct {
 	next_request_id:                         u64,
 	keep_alive_mutex:                        sync.Mutex,
 	keep_alive_idle_tasks:                   ^Connection_Task,
+	// HTTP/3 coding jobs submitted and not yet disposed of. Atomic: the pool
+	// disposes of a job on whichever thread lets it go last.
+	http3_coding_jobs:                       int,
 }
 
 // The encoder limit a response of this server counts against; nil when
@@ -418,7 +421,23 @@ serve :: proc(config: Server) -> bool {
 		return false
 	}
 
-	defer free(runtime)
+	runtime_kept := false
+	defer if !runtime_kept {
+		free(runtime)
+	}
+	// Runs after every other teardown. The HTTP/3 coding pool is process-wide
+	// and disposes of an abandoned job when its worker is done with it; the
+	// job counts against this runtime's coding limit until then.
+	defer {
+		until := time.tick_add(time.tick_now(), 10 * time.Second)
+		for sync.atomic_load(&runtime.http3_coding_jobs) != 0 && time.tick_diff(time.tick_now(), until) > 0 {
+			time.sleep(time.Millisecond)
+		}
+		if sync.atomic_load(&runtime.http3_coding_jobs) != 0 {
+			log.warn("HTTP/3 coding jobs outlived the server; its runtime is kept")
+			runtime_kept = true
+		}
+	}
 	cancellation, ce := new(Server_Cancellation, rt.heap_allocator())
 	if ce != nil || cancellation == nil {
 		return false

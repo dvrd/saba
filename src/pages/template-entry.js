@@ -1,12 +1,18 @@
 // A literal import may outlive the deployment's asset retention period.
 export function unavailable(error) {
-  const recovery = document.querySelector("[data-saba-recover]");
-  if (recovery) recovery.hidden = false;
+  reveal(document.querySelector("[data-saba-recover]"));
   throw error;
 }
 
+// The served style keeps the link invisible for a while; a failure shows it now.
+function reveal(recovery) {
+  if (!recovery) return;
+  recovery.hidden = false;
+  recovery.style.animation = "none";
+}
+
 export function startPage(generation, route, locale, attach) {
-  const host = document.getElementById("app");
+  const host = document.querySelector("[data-saba-host]");
   const recovery = document.querySelector("[data-saba-recover]");
   if (!host || host.dataset.generation !== generation || host.dataset.route !== route ||
       document.documentElement.lang !== locale || !recovery) throw new Error("Incompatible page document.");
@@ -25,7 +31,7 @@ export function startPage(generation, route, locale, attach) {
   } catch (error) {
     // The static document stays as served. It is no longer waiting for anything.
     host.removeAttribute("aria-busy");
-    recovery.hidden = false;
+    reveal(recovery);
     throw error;
   }
   host.inert = false;

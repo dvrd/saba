@@ -602,7 +602,7 @@ refused_builds_name_their_reason :: proc(t: ^testing.T) {
 				"vary",
 				proc(f: ^Delivery_Fixture) {
 					f.mount.templates.pages[0].revalidate = true
-					f.mount.templates.pages[0].language = proc(_: ^core.Request) -> string {return "en"}
+					f.mount.templates.pages[0].language = proc(_: rawptr, _: ^core.Request) -> string {return "en"}
 				},
 				"requires Vary",
 			},

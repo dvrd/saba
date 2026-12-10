@@ -215,6 +215,19 @@ below.
   off. Generations loaded this way live until `release_build`, which the
   facade calls; an application that prepares pages itself calls it once no
   request can reach the build.
+- **Page host.** A compiled page attaches to `<div id="app">` inside body.
+  With `Compiled_Page.host = .Body` it attaches to body itself, so the page's
+  root nodes are body's children. The startup script finds the host by its
+  `data-saba-host` attribute.
+- **Page hooks.** `language` and `authorize` receive `Compiled_Page.data`
+  before the request, as a core handler receives its `handler_data`.
+- **Recovery link.** The served document carries a reload link with the
+  variant's `recovery_label`, so a reader still has a way out when the entry
+  script never loads. It stays invisible for four seconds and shows at once if
+  startup fails. A page that starts in time hides it before it shows.
+- **Text holes.** A value the compiler can't prove is text is drawn between two
+  comment markers, so the element's `firstChild` is a comment. Write
+  `` {`${x}`} `` when the hole must be a single text node.
 - **Development source maps.** In development a module compiled from JSX ends
   with `//# sourceMappingURL=<module>.js.map`, and that URL serves a map
   whose file and source names are relative to it and which embeds the JSX

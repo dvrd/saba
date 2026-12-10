@@ -30,15 +30,30 @@ Template_Variant :: struct {
 	recovery_label:          string,
 }
 
+// Where a compiled page attaches. Element serves <div id="app"> inside body;
+// Body attaches to body itself, so the page's root nodes are body's children.
+Page_Host :: enum {
+	Element,
+	Body,
+}
+
 Compiled_Page :: struct {
 	// Example: /items/[id]. A literal route such as /items/new takes precedence.
 	path:       string,
 	variants:   []Template_Variant, // first is the default
-	language:   proc(request: ^Request) -> string,
-	authorize:  proc(request: ^Request) -> (denial: Response, allowed: bool),
+	// Both hooks receive data, as a core handler does.
+	language:   proc(data: rawptr, request: ^Request) -> string,
+	authorize:  proc(data: rawptr, request: ^Request) -> (denial: Response, allowed: bool),
+	data:       rawptr,
 	revalidate: bool, // false means no-store, even with a matching validator
 	vary:       string, // headers the application uses to select the representation
+	host:       Page_Host,
 }
+
+// The recovery link is in the document before any script runs, so it still
+// works when the entry never loads. It stays invisible for RECOVERY_DELAY
+// unless startup fails first; a page that starts in time never shows it.
+RECOVERY_STYLE :: `<style>@keyframes saba-recover{from{visibility:hidden}to{visibility:visible}}[data-saba-recover]{animation:saba-recover 0s 4s both}</style>`
 
 Template_Build :: struct {
 	pages:               []Compiled_Page,
@@ -352,14 +367,21 @@ prepare_templates :: proc(
 				log.errorf("Could not link compiled page %s (%s)", page.path, variant.language)
 				return false
 			}
+			host_open, host_close := `<body><div id="app" data-saba-host `, `</div>`
+			if page.host == .Body {
+				host_open, host_close = `<body data-saba-host `, ``
+			}
 			document := fmt.aprintf(
-				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s</head><body><div id="app" data-saba-pending aria-busy="true" data-generation="%s" data-route="%s">%s</div><a data-saba-recover href="">%s</a><script type="module" src="%s"></script></body></html>`,
+				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s</head>%sdata-saba-pending aria-busy="true" data-generation="%s" data-route="%s">%s%s<a data-saba-recover href="">%s</a><script type="module" src="%s"></script></body></html>`,
 				page_attribute(variant.language, allocator),
 				page_attribute(template.title, allocator),
+				RECOVERY_STYLE,
 				preload_tags(&linker, start),
+				host_open,
 				placeholder,
 				page_attribute(pattern, allocator),
 				template.html,
+				host_close,
 				page_attribute(variant.recovery_label, allocator),
 				page_attribute(build_asset_url(prefix, start, allocator), allocator),
 			)
@@ -940,14 +962,14 @@ serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bo
 
 serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {
 	if authorize := doc.config.authorize; authorize != nil {
-		denial, allowed := authorize(request)
+		denial, allowed := authorize(doc.config.data, request)
 		if !allowed {
 			return denial
 		}
 	}
 	lang := doc.config.variants[0].language
 	if select_language := doc.config.language; select_language != nil {
-		if selected := select_language(request); selected in doc.variants {
+		if selected := select_language(doc.config.data, request); selected in doc.variants {
 			lang = selected
 		}
 	}

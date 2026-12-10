@@ -1056,7 +1056,9 @@ queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 	plain := prepared.body
 	content_coding_prepare(&task.request, &prepared, runtime_coding_limit(task.runtime))
 	if !charge_replaced_body(task, plain, prepared.body) {
-		return resource_reject(task, resource_failure_status(prepared.status))
+		status := prepared.status
+		discard_request_response(task, &prepared)
+		return resource_reject(task, resource_failure_status(status))
 	}
 	task.upgrade = prepared.upgrade
 	if stream_present(prepared.stream) {

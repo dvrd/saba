@@ -359,6 +359,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 	   task.upgrade.resume != nil ||
 	   task.upgrade.drop != nil {
 		if producer.drop != nil {
+			context.allocator = request_default_allocator(task)
 			producer.drop(producer.data)
 		}
 		observe_failure(task, .Protocol_Error)
@@ -373,6 +374,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 
 	if error != nil || state == nil {
 		if producer.drop != nil {
+			context.allocator = request_default_allocator(task)
 			producer.drop(producer.data)
 		}
 		if resource_pressure(task) {

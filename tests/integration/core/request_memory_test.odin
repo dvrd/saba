@@ -6,6 +6,7 @@ import "core:mem"
 import "core:net"
 import "core:strconv"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -31,6 +32,13 @@ RM_Server :: struct {
 RM_Later :: struct {
 	note: string,
 }
+
+RM_Stream :: struct {
+	expected: mem.Allocator,
+}
+
+rm_stream_drop_ran: bool
+rm_stream_drop_ours: bool
 
 RM_Session :: struct {
 	greeting: string,
@@ -65,6 +73,23 @@ rm_handler :: proc(_: rawptr, conn: ^Connection, request: ^Request) -> Response 
 		body := make([]u8, 16)
 		text := strconv.write_int(body, i64(request_heap_bytes(conn._task)), 10)
 		return {status = .OK, body = transmute([]u8)text}
+	case "/stream-with-body":
+		state := new(RM_Stream)
+		state.expected = context.allocator
+		return {
+			status = .OK,
+			body = transmute([]u8)string("x"),
+			stream = {
+				data = state,
+				next = proc(data: rawptr, io: ^Stream_IO) -> Stream_Step {return .Done},
+				drop = proc(data: rawptr) {
+					state := cast(^RM_Stream)data
+					ours := context.allocator.procedure == state.expected.procedure && context.allocator.data == state.expected.data
+					sync.atomic_store(&rm_stream_drop_ours, ours)
+					sync.atomic_store(&rm_stream_drop_ran, true)
+				},
+			},
+		}
 	case "/later":
 		// State for the poll and the drop, with no allocator named anywhere.
 		state := new(RM_Later)
@@ -258,6 +283,35 @@ deferred_state_from_the_default_allocator_is_the_requests :: proc(t: ^testing.T)
 	status, body := rm_exchange(socket, "/held")
 	testing.expect_value(t, status, 200)
 	testing.expect_value(t, body, "0")
+}
+
+// A response the server refuses still runs its stream drop with the request's
+// heap, as every other callback of the request runs.
+@(test)
+refused_stream_drop_runs_with_the_requests_heap :: proc(t: ^testing.T) {
+	sync.atomic_store(&rm_stream_drop_ran, false)
+	sync.atomic_store(&rm_stream_drop_ours, false)
+	fixture: RM_Server
+	endpoint, ready := rm_start(&fixture)
+	defer rm_stop(&fixture)
+	if !testing.expect(t, ready) {
+		return
+	}
+	socket, dialed := rm_dial(t, endpoint)
+	if !dialed {
+		return
+	}
+	defer net.close(socket)
+
+	rm_exchange(socket, "/stream-with-body")
+	until := time.tick_add(time.tick_now(), 5 * time.Second)
+	for !sync.atomic_load(&rm_stream_drop_ran) && time.tick_diff(time.tick_now(), until) > 0 {
+		time.sleep(time.Millisecond)
+	}
+	if !testing.expect(t, sync.atomic_load(&rm_stream_drop_ran), "the stream drop did not run") {
+		return
+	}
+	testing.expect(t, sync.atomic_load(&rm_stream_drop_ours), "the stream drop ran with another allocator than the request's")
 }
 
 // An upgrade releases the request's own storage as soon as it is established.

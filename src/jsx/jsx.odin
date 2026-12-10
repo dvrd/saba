@@ -408,11 +408,12 @@ transform_jsx :: proc(
 compile_page_template :: proc(
 	source, file: string,
 	allocator := context.allocator,
+	source_map: ^Source_Map = nil,
 ) -> (
 	Page_Template,
 	JSX_Error,
 ) {
-	return compile_module(source, file, true, allocator)
+	return compile_module(source, file, true, allocator, nil, source_map)
 }
 
 compile_module :: proc(

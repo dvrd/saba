@@ -252,8 +252,13 @@ below.
 - **Development source maps.** In development a module compiled from JSX ends
   with `//# sourceMappingURL=<module>.js.map`, and that URL serves a map
   whose file and source names are relative to it and which embeds the JSX
-  source. Production never serves or advertises a map, and compiled page
-  templates have no maps yet.
+  source. Module mounts never serve a map in production.
+- **Release source maps.** With `Template_Build.source_maps`, each module of a
+  build generation compiled from JSX, the page included, ends with
+  `//# sourceMappingURL=<module>.js.map`, and the generation serves that map
+  with the JSX source embedded. Turn it on only where the source may be
+  public. Lines map exactly; on a line whose import the build rewrote,
+  columns after the import are off by the length the URL grew.
 
 ## Branches and releases
 

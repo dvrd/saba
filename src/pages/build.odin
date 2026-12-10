@@ -11,6 +11,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:log"
 import "core:mem"
+import "core:net"
 import "core:os"
 import "core:path/slashpath"
 import "core:slice"
@@ -95,6 +96,12 @@ Template_Build :: struct {
 	// fails. A configuration error (path, language, label, module URL,
 	// limits) fails the build either way.
 	isolate_page_failures: bool,
+	// Each module compiled from JSX, including the page itself, ends with a
+	// sourceMappingURL naming <module>.js.map in the same generation. The map
+	// embeds the JSX source, so turn this on only where the source may be
+	// public. Lines map exactly; on a line whose import specifier the build
+	// rewrote, columns after the specifier are off by the URL's growth.
+	source_maps:         bool,
 }
 
 // How long superseded generations stay in archive_directory. Each build applies
@@ -266,11 +273,15 @@ prepare_templates :: proc(
 		same_origin = config.externals,
 		startup   = make(map[string][]string),
 	}
+	source_maps := make(map[string]string)
 	for mount in mounts {
 		for key, rep in mount.files {
 			url := fmt.aprintf("%s%s", mount.mount.prefix, key)
 			if url not_in linker.input {
 				linker.input[url] = string(rep.body)
+				if config.source_maps {
+					mount_source_map(&source_maps, mount, key, url, l.max_file_bytes, allocator)
+				}
 			}
 		}
 	}
@@ -413,10 +424,12 @@ prepare_templates :: proc(
 				if content_failed(config.isolate_page_failures, &failed) {continue}
 				return false
 			}
+			view_map: jsx.Source_Map
 			template, diagnostic := jsx.compile_page_template(
 				string(source),
 				variant.source_file,
 				allocator,
+				&view_map if config.source_maps else nil,
 			)
 			if diagnostic.message != "" || !template.supported {
 				log.errorf(
@@ -438,6 +451,11 @@ prepare_templates :: proc(
 				return false
 			}
 			linker.input[view] = template.javascript
+			if config.source_maps {
+				if document, ok := modules.source_map_document(view_map, string(source), view, variant.source_file, allocator); ok {
+					source_maps[view] = document
+				}
+			}
 			linker.input[start] = fmt.aprintf(
 				"import {{startPage}} from '/__saba/template-entry.js';\nimport {{__sabaAttach}} from %s;\nstartPage(%s,%s,%s,__sabaAttach);",
 				js_literal(view, allocator),
@@ -483,6 +501,21 @@ prepare_templates :: proc(
 			failed_pages[pattern] = true
 		}
 		configs[pattern] = page
+	}
+
+	// A failed page's view never reached the output, so its map is skipped too.
+	for key, document in source_maps {
+		output, linked := linker.output[key]
+		map_key := fmt.aprintf("%s%s", key, modules.SOURCE_MAP_SUFFIX)
+		if !linked || map_key in linker.output {
+			continue
+		}
+		linker.output[key] = fmt.aprintf(
+			"%s\n//# sourceMappingURL=%s\n",
+			output,
+			net.percent_encode(slashpath.base(map_key), allocator),
+		)
+		linker.output[map_key] = document
 	}
 
 	// Name the generation after everything it will serve, in a stable order.
@@ -592,6 +625,33 @@ prepare_templates :: proc(
 
 // A linked file keeps the type its extension names; modules are JavaScript.
 ISOLATED_SUFFIX :: "; the route answers 503"
+
+// A mount module compiled from JSX gets the map of that compilation. The JSX
+// is read again from the mount; a module written as JavaScript gets none.
+mount_source_map :: proc(
+	maps: ^map[string]string,
+	mount: modules.Module_Cache,
+	key, url: string,
+	max_bytes: int,
+	allocator: mem.Allocator,
+) {
+	if !strings.has_suffix(key, ".js") {
+		return
+	}
+	relative := fmt.tprintf("%s.jsx", key[:len(key) - len(".js")])
+	path := fmt.tprintf("%s/%s", mount.mount.directory, relative)
+	source, read := assets.read_limited(path, max_bytes, allocator)
+	if read.kind != .None {
+		return
+	}
+	compiled: jsx.Source_Map
+	if _, error := jsx.transform_jsx(string(source), path, allocator, &compiled); error.message != "" {
+		return
+	}
+	if document, ok := modules.source_map_document(compiled, string(source), url, relative, allocator); ok {
+		maps[url] = document
+	}
+}
 
 Linker_Keys :: struct {
 	input, output: map[string]bool,

@@ -200,3 +200,65 @@ a_broken_page_answers_503_on_its_own :: proc(t: ^testing.T) {
 	_, configured := delivery_prepare(fixture, allocator)
 	testing.expect(t, !configured, "a configuration error was isolated")
 }
+
+// With source_maps a release names a map for the page and each JSX module, and
+// the map carries the JSX source. Plain JavaScript gets none.
+@(test)
+source_maps_ship_with_the_generation :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+
+	delivery_write(
+		fmt.tprintf("%s/data.js", fixture.work),
+		"import {Badge} from './badge.js'; export const extra = () => 'ready'; export {Badge}",
+	)
+	delivery_write(fmt.tprintf("%s/badge.jsx", fixture.work), "export function Badge() {\n  return <b>badge</b>;\n}")
+	cache, ok := delivery_prepare(fixture, allocator)
+	if !testing.expect(t, ok, "prepare failed") {
+		return
+	}
+	for key, rep in cache.build.files {
+		if !strings.contains(key, cache.build.id) {
+			continue
+		}
+		testing.expectf(t, !strings.has_suffix(key, ".map") && !strings.contains(string(rep.body), "sourceMappingURL"), "%s has a map without source_maps", key)
+	}
+
+	fixture.mount.templates.source_maps = true
+	mapped, mapped_ok := delivery_prepare(fixture, allocator)
+	if !testing.expect(t, mapped_ok, "prepare with maps failed") {
+		return
+	}
+	testing.expect(t, mapped.build.id != cache.build.id)
+	found := map[string]bool{}
+	defer delete(found)
+	for key, rep in mapped.build.files {
+		// The archive also holds the generation prepared above.
+		if !strings.contains(key, mapped.build.id) {
+			continue
+		}
+		body := string(rep.body)
+		switch {
+		case strings.has_suffix(key, ".saba-view-0-0.js"):
+			testing.expect(t, strings.has_suffix(body, "\n//# sourceMappingURL=.saba-view-0-0.js.map\n"))
+			found["view"] = true
+		case strings.has_suffix(key, ".saba-view-0-0.js.map"):
+			testing.expect(t, strings.contains(body, `"sources":["page.jsx"]`) && strings.contains(body, "export default function App"))
+			found["view map"] = true
+		case strings.has_suffix(key, "/badge.js"):
+			testing.expect(t, strings.has_suffix(body, "\n//# sourceMappingURL=badge.js.map\n"))
+			found["badge"] = true
+		case strings.has_suffix(key, "/badge.js.map"):
+			testing.expect(t, strings.contains(body, `"sources":["badge.jsx"]`) && strings.contains(body, "return <b>badge</b>"))
+			testing.expect_value(t, rep.content_type, "application/json")
+			found["badge map"] = true
+		case strings.has_suffix(key, "/data.js"):
+			testing.expect(t, !strings.contains(body, "sourceMappingURL"), "plain JavaScript got a map")
+		}
+	}
+	testing.expectf(t, len(found) == 4, "missing maps: %v", found)
+}

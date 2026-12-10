@@ -502,6 +502,11 @@ prepare_module_mounts :: proc(
 			return nil, false
 		}
 	}
+	if encode {
+		for &cache in prepared {
+			assets.add_variants(&cache.files, l, &counts, allocator)
+		}
+	}
 	return prepared, true
 }
 
@@ -730,25 +735,12 @@ store_module :: proc(
 		return false
 	}
 
-	extra := 0
-	if encode {
-		cache.files[key], extra = assets.prepare_encoded_representation(
-			transmute([]u8)output,
-			"text/javascript; charset=utf-8",
-			allocator,
-			remaining - len(output),
-		)
-	} else {
-		cache.files[key] = assets.prepare_representation(
-			transmute([]u8)output,
-			"text/javascript; charset=utf-8",
-		)
-		stored := cache.files[key]
-		stored.prepared = true
-		cache.files[key] = stored
-	}
+	// Variants wait until every module is counted (assets.add_variants).
+	stored := assets.prepare_representation(transmute([]u8)output, "text/javascript; charset=utf-8")
+	stored.prepared = true
+	cache.files[key] = stored
 	counts.files += 1
-	counts.bytes += len(output) + extra
+	counts.bytes += len(output)
 	return true
 }
 

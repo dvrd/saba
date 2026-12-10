@@ -170,3 +170,48 @@ module_left_out_under_isolation_keeps_its_url :: proc(t: ^testing.T) {
 		testing.expectf(t, !collided, "%v prepared", files)
 	}
 }
+
+// Compressed variants only use bytes left after every module is counted.
+@(test)
+module_mounts_count_every_module_before_any_variant :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	body := strings.repeat("export const answer = 42; // Saba serves modules\n", 80, allocator)
+	names := []string{"a.js", "b.js", "c.js", "d.js", "e.js", "f.js"}
+	files := make([]assets.Embedded_File, len(names), allocator)
+
+	for name, index in names {
+		files[index] = {name, transmute([]u8)body}
+	}
+
+	exact := len(names) * len(body)
+	caches, ok := prepare_module_mounts({{files = files, prefix = "/m/"}}, false, allocator, {max_total_bytes = exact})
+	testing.expect(t, ok)
+
+	if !ok {
+		return
+	}
+
+	testing.expect_value(t, len(caches[0].files), len(names))
+
+	for _, file in caches[0].files {
+		testing.expect(t, file.prepared)
+		testing.expect(t, file.brotli.body == nil && file.gzip.body == nil)
+	}
+
+	// With room for one more file's variants, the first key in sorted order takes them.
+	unlimited, unlimited_ok := prepare_module_mounts({{files = files, prefix = "/m/"}}, false, allocator)
+	testing.expect(t, unlimited_ok)
+	first := unlimited[0].files["a.js"]
+	variants := len(first.brotli.body) + len(first.gzip.body)
+	testing.expect(t, variants > 0)
+	roomy, roomy_ok := prepare_module_mounts({{files = files, prefix = "/m/"}}, false, allocator, {max_total_bytes = exact + variants})
+	testing.expect(t, roomy_ok)
+
+	for key, file in roomy[0].files {
+		kept := file.brotli.body != nil || file.gzip.body != nil
+		testing.expect_value(t, kept, key == "a.js")
+	}
+}

@@ -12,3 +12,6 @@
 # Python loopback harness imports
 __pycache__/
 
+
+# Advisor plans are working notes, never committed.
+plans/

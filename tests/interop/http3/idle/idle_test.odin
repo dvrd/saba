@@ -77,10 +77,12 @@ expect_fresh :: proc(t: ^testing.T, port: int, loc := #caller_location) {
 
 // After a request, neither side sends anything: the connection ends on the
 // negotiated idle timeout, silently (no CONNECTION_CLOSE from Saba), and the
-// slot is free again.
+// slot is free again. Request idling is off (mode "transport-idle"): with the
+// default, its limit equals the idle timeout and Saba may GOAWAY and close
+// first.
 @(test)
 idle_expiry :: proc(t: ^testing.T) {
-	server, ok := start(t, "idle")
+	server, ok := start(t, "transport-idle")
 	if !ok {
 		return
 	}
@@ -134,9 +136,13 @@ one_slot :: proc(t: ^testing.T) {
 
 // Authenticated PINGs every quarter of the idle timeout keep the connection
 // open for 1.4 times that timeout; a second request is then served on it.
+// That holds only where request idling is off (mode "transport-idle",
+// request_idle_timeout = -1): PINGs are not request activity, so with the
+// default the connection is closed at the limit despite them (see
+// idle_closes_despite_pings).
 @(test)
 authenticated_activity :: proc(t: ^testing.T) {
-	server, ok := start(t, "idle")
+	server, ok := start(t, "transport-idle")
 	if !ok {
 		return
 	}
@@ -165,6 +171,46 @@ authenticated_activity :: proc(t: ^testing.T) {
 	expect_ok(t, &cl, "after the pings")
 	peer.close(&cl)
 	testing.expect_value(t, peer.stop(t, &server), "RESULT calls=2 drops=0")
+}
+
+// With the default request-idle limit, PINGs do not keep a connection that has
+// no open request: Saba sends GOAWAY at the limit and then closes it with
+// H3_NO_ERROR, before the PINGs would have carried it 1.4 times the timeout.
+@(test)
+idle_closes_despite_pings :: proc(t: ^testing.T) {
+	server, ok := start(t, "idle")
+	if !ok {
+		return
+	}
+	defer peer.stop(t, &server)
+	cl: peer.Client
+	defer peer.destroy(&cl)
+	if !open(t, &cl, server.port) || !expect_ok(t, &cl, "first") {
+		return
+	}
+	ngtcp2.conn_set_keep_alive_timeout(cl.conn, ngtcp2.Duration(IDLE / 4))
+	started := time.tick_now()
+	peer.run(
+		cl = &cl,
+		timeout = 8 * time.Second,
+		done = proc(cl: ^peer.Client, _: rawptr) -> bool {return cl.closed},
+	)
+	elapsed := time.tick_since(started)
+	close, closed := cl.peer_close.?
+	testing.expectf(
+		t,
+		closed && close.type == .Application && close.error_code == nghttp3.H3_NO_ERROR,
+		"want a close with H3_NO_ERROR: %s",
+		peer.describe(&cl),
+	)
+	testing.expectf(t, len(cl.goaways) > 0, "no GOAWAY: %s", peer.describe(&cl))
+	testing.expectf(
+		t,
+		IDLE / 2 < elapsed && elapsed < 2 * IDLE + time.Second,
+		"closed after %v",
+		elapsed,
+	)
+	testing.expect_value(t, peer.stop(t, &server), "RESULT calls=1 drops=0")
 }
 
 Forger :: struct {

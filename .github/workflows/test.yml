@@ -89,6 +89,17 @@ jobs:
         working-directory: krs
         run: KRS_INSTALL_DIR=/usr/local/bin task install
 
+      # krs installs a locked tag from its repository store, which starts empty
+      # on a runner: cache every repository the lock names before installing.
+      - name: Fetch the locked dependencies
+        working-directory: saba
+        run: |
+          set -eu
+          python3 -c 'import json; [print(p["source"].removeprefix("https://github.com/").removesuffix(".git")) for p in json.load(open(".krs/packages.json"))["packages"]]' |
+          while read -r repo; do
+            krs fetch "$repo"
+          done
+
       - name: Install Node
         uses: actions/setup-node@v7
         with:

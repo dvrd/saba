@@ -880,6 +880,11 @@ http3_stream_next :: proc(data: rawptr, dst: []u8) -> (int, http3.Stream_Status)
 		return 0, .Failed
 	}
 
+	// Its timer wakes the listener: no further turn is asked for.
+	if !stream.pending && !stream.terminal && stream_still_waiting(task) {
+		return 0, .Pending
+	}
+
 	if !stream.pending && !stream.terminal {
 		result := produce_stream(task)
 

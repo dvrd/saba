@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 90
     env:
       ODIN: ${{ github.workspace }}/Odin/odin
+      SABA_REQUIRE_NODE: "1"
     steps:
       - name: Checkout Saba
         uses: actions/checkout@v7
@@ -99,4 +100,4 @@ jobs:
 
       - name: Run the suites that compile
         working-directory: saba
-        run: task test -- unit/core unit/assets unit/modules unit/pages unit/websocket unit/jsx unit/distribution unit/offload integration/core integration/upstream integration/offload integration/development integration/application javascript -- -define:ODIN_TEST_THREADS=1
+        run: task test -- unit/core unit/application unit/saba unit/s3 unit/assets unit/modules unit/pages unit/websocket unit/jsx unit/distribution unit/offload integration/core integration/upstream integration/offload integration/development integration/application integration/saba integration/s3 javascript -- -define:ODIN_TEST_THREADS=1

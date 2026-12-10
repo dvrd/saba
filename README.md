@@ -274,6 +274,38 @@ below.
   resolves with the first state that is not pending or refreshing,
   including `closed` and `suspended`, so it never waits on a released read.
   `select`, `refresh` and `more` return the same promise. It never rejects.
+- **Files held in memory.** An application that carries its web files in its
+  binary hands them to Saba instead of a directory, so nothing has to ship
+  beside the executable. `Asset_Mount.files` and `Module_Mount.files` take a
+  `[]Embedded_File` (a name relative to the mount, `/`-separated, and its
+  bytes), the type `#load_directory` yields, in place of `directory`. Legacy
+  pages take `Page_Mount.files` in place of `directory` and
+  `Page_Mount.shell_source` in place of `shell`, and a compiled page's
+  `Template_Variant.source` holds the JSX text in place of `source_file`
+  (`#load("ui/en.jsx", string)`). Each mount names exactly one of the two;
+  both or neither refuses the server at startup.
+
+  ```odin
+  web := #load_directory("web")
+  config.assets = {{files = web, prefix = "/assets/"}}
+  config.modules = {{files = web, prefix = "/ui/"}}
+  ```
+
+  `#load_directory` reads one directory level, so a nested tree is the
+  concatenation of several lists with their names prefixed (`img/logo.svg`).
+  In-memory files go through what a directory's files go through: the same
+  limits, content types, JSX compile, exclusions, encodings and validators,
+  so a request gets the same bytes and ETag. Hidden names (a `.DS_Store`
+  that `#load_directory` picked up) and `.jsx` sources in an asset mount are
+  skipped, as in a directory. A name no directory could hold (empty,
+  absolute, a trailing slash, an empty, `.` or `..` segment, a backslash, a
+  colon or a control character) or a name given twice refuses the mount.
+  Saba borrows the bytes, so they must outlive the server, as
+  `#load_directory` data does. Development serves in-memory files from the
+  build made at startup: modules are compiled once and have no source maps,
+  and an edit to them needs a new binary. Development still watches
+  `hot_reload_directory` (`web` when empty), which must exist; to edit while
+  the server runs, point the mounts at directories in development.
 
 ## Branches and releases
 

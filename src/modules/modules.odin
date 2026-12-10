@@ -215,6 +215,12 @@ Module_Mount :: struct {
 	// failing every mount. Pair it with Template_Build.isolate_page_failures,
 	// so a page that imports the module answers 503 and the rest still serves.
 	isolate_failures: bool,
+	// Instead of directory, modules the application holds in memory, named as
+	// for an asset mount (see assets.Asset_Mount.files) and borrowed for the
+	// server's lifetime. They are compiled at startup in development as well,
+	// and served from that build: nothing on disk can change them, and
+	// development serves no source maps for them.
+	files:            []assets.Embedded_File,
 }
 
 module_excluded :: proc(exclude: []string, relative: string) -> bool {
@@ -252,29 +258,37 @@ Module_Cache :: struct {
 }
 
 serve_prepared_modules :: proc(request: ^Request, mounts: []Module_Cache, development: bool) -> (Response, bool) {
-	for mount in mounts {
-		if development {
+	for &mount in mounts {
+		if development && mount.mount.directory != "" {
 			if response, matched := serve_modules(request, mount.mount.directory, mount.mount.prefix, true, mount.mount.exclude); matched {
 				return response, true
 			}
 			continue
 		}
 
-		relative, invalid, matched := module_request(request, mount.mount.prefix)
-		if !matched {
-			continue
+		if response, matched := prepared_module_response(request, &mount); matched {
+			return response, true
 		}
-		if invalid {
-			return not_found(request), true
-		}
-		prepared, found := mount.files[relative]
-		if !found {
-			return not_found(request), true
-		}
-		return assets.prepared_representation_response(request, &prepared), true
 	}
 
 	return {}, false
+}
+
+// A module from the startup build: every production mount, and a development
+// mount of files held in memory.
+prepared_module_response :: proc(request: ^Request, mount: ^Module_Cache) -> (Response, bool) {
+	relative, invalid, matched := module_request(request, mount.mount.prefix)
+	if !matched {
+		return {}, false
+	}
+	if invalid {
+		return not_found(request), true
+	}
+	prepared, found := mount.files[relative]
+	if !found {
+		return not_found(request), true
+	}
+	return assets.prepared_representation_response(request, &prepared), true
 }
 
 // maps also matches `<module>.js.map`, which only the development route serves.
@@ -444,18 +458,28 @@ prepare_module_mounts :: proc(
 			return nil, false
 		}
 
-		root, error := root_directory(mount.directory, allocator)
-
-		if error != nil {
-			log.errorf("Could not resolve module directory %s: %v", mount.directory, error)
+		in_memory := len(mount.files) > 0
+		if (mount.directory == "") != in_memory {
+			log.errorf("Module mount %s needs a directory or in-memory files, not both or neither", prefix)
 			return nil, false
 		}
 
-		info, stat_error := os.stat(root, allocator)
+		root: string
+		if !in_memory {
+			error: os.Error
+			root, error = root_directory(mount.directory, allocator)
 
-		if stat_error != nil || info.type != .Directory {
-			log.errorf("Module directory is unavailable: %s", mount.directory)
-			return nil, false
+			if error != nil {
+				log.errorf("Could not resolve module directory %s: %v", mount.directory, error)
+				return nil, false
+			}
+
+			info, stat_error := os.stat(root, allocator)
+
+			if stat_error != nil || info.type != .Directory {
+				log.errorf("Module directory is unavailable: %s", mount.directory)
+				return nil, false
+			}
 		}
 
 		owned_prefix, clone_error := strings.clone(prefix, allocator)
@@ -478,9 +502,14 @@ prepare_module_mounts :: proc(
 			directory        = root,
 			prefix           = owned_prefix,
 			exclude          = exclude,
+			files            = mount.files,
 			isolate_failures = mount.isolate_failures,
 		}
-		if !development && !compile_module_directory(&prepared[index], allocator, l, &counts, encode) {
+		if in_memory {
+			if !compile_module_files(&prepared[index], allocator, l, &counts, encode) {
+				return nil, false
+			}
+		} else if !development && !compile_module_directory(&prepared[index], allocator, l, &counts, encode) {
 			return nil, false
 		}
 	}
@@ -562,60 +591,9 @@ compile_module_directory :: proc(
 			return false
 		}
 
-		output := string(source)
-
-		if is_jsx {
-			javascript, transform_error := transform_jsx(output, resolved, allocator)
-
-			if transform_error.message != "" {
-				log.errorf(
-					"%s:%d:%d: %s%s",
-					transform_error.file,
-					transform_error.line,
-					transform_error.column,
-					transform_error.message,
-					"; the module is left out" if cache.mount.isolate_failures else "",
-				)
-				if cache.mount.isolate_failures {
-					continue
-				}
-				return false
-			}
-
-			output = javascript
-		}
-
-		if len(output) > remaining {
-			log.errorf("Module mounts exceed the limit of %d retained bytes at %s", l.max_total_bytes, resolved)
+		if !store_module(cache, url, string(source), resolved, is_jsx, l, counts, encode, allocator) {
 			return false
 		}
-
-		key, key_error := strings.clone(url, allocator)
-
-		if key_error != nil {
-			log.error("Could not copy module URL")
-			return false
-		}
-
-		extra := 0
-		if encode {
-			cache.files[key], extra = assets.prepare_encoded_representation(
-				transmute([]u8)output,
-				"text/javascript; charset=utf-8",
-				allocator,
-				remaining - len(output),
-			)
-		} else {
-			cache.files[key] = assets.prepare_representation(
-				transmute([]u8)output,
-				"text/javascript; charset=utf-8",
-			)
-			stored := cache.files[key]
-			stored.prepared = true
-			cache.files[key] = stored
-		}
-		counts.files += 1
-		counts.bytes += len(output) + extra
 	}
 
 	if path, error := os.walker_error(&walker); error != nil {
@@ -623,6 +601,148 @@ compile_module_directory :: proc(
 		return false
 	}
 
+	return true
+}
+
+// The in-memory twin of compile_module_directory: the same filter, exclusions,
+// collisions, limits, JSX compile and encodings. A name no directory walk could
+// yield refuses the mount (see assets.embedded_name); hidden names are skipped.
+// Plain JavaScript is served from the application's bytes, not a copy.
+compile_module_files :: proc(
+	cache: ^Module_Cache,
+	allocator: mem.Allocator,
+	limits := assets.Asset_Limits{},
+	counts: ^assets.Asset_Counts = nil,
+	encode := true,
+) -> bool {
+	l, limits_valid := assets.normalize_limits(limits)
+	if !limits_valid {
+		log.error("Module limits are invalid")
+		return false
+	}
+	local: assets.Asset_Counts
+	counts := counts
+	if counts == nil {
+		counts = &local
+	}
+	cache.files = make(map[string]assets.Prepared_Representation, allocator)
+
+	for file in cache.mount.files {
+		counts.entries += 1
+		if counts.entries > l.max_entries {
+			log.errorf("Module mount %s exceeds the limit of %d entries", cache.mount.prefix, l.max_entries)
+			return false
+		}
+		relative := file.name
+		skip, valid := assets.embedded_name(relative)
+		if !valid {
+			log.errorf("In-memory module name %q is not a path inside its mount", relative)
+			return false
+		}
+		is_jsx := strings.has_suffix(relative, ".jsx")
+		if skip ||
+		   (!is_jsx && !strings.has_suffix(relative, ".js")) ||
+		   module_excluded(cache.mount.exclude, relative) {
+			continue
+		}
+
+		url := relative
+		if is_jsx {
+			url = fmt.aprintf("%s.js", relative[:len(relative) - 4], allocator = allocator)
+		}
+
+		if _, collision := cache.files[url]; collision {
+			log.errorf("Module %s is given more than once, or JSX output collides with JavaScript", url)
+			return false
+		}
+
+		if counts.files == l.max_files {
+			log.errorf("Module mounts exceed the limit of %d files at %s", l.max_files, relative)
+			return false
+		}
+		remaining := l.max_total_bytes - counts.bytes
+		if len(file.data) > l.max_file_bytes || len(file.data) > remaining {
+			if len(file.data) > remaining && remaining < l.max_file_bytes {
+				log.errorf("Module mounts exceed the limit of %d retained bytes at %s", l.max_total_bytes, relative)
+			} else {
+				log.errorf("Module %s exceeds the limit of %d bytes", relative, l.max_file_bytes)
+			}
+			return false
+		}
+
+		if !store_module(cache, url, string(file.data), relative, is_jsx, l, counts, encode, allocator) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Compiles one admitted source when it is JSX and keeps its representation.
+// name is where a diagnostic says the source came from.
+@(private)
+store_module :: proc(
+	cache: ^Module_Cache,
+	url, source, name: string,
+	is_jsx: bool,
+	l: assets.Asset_Limits,
+	counts: ^assets.Asset_Counts,
+	encode: bool,
+	allocator: mem.Allocator,
+) -> bool {
+	remaining := l.max_total_bytes - counts.bytes
+	output := source
+
+	if is_jsx {
+		javascript, transform_error := transform_jsx(output, name, allocator)
+
+		if transform_error.message != "" {
+			log.errorf(
+				"%s:%d:%d: %s%s",
+				transform_error.file,
+				transform_error.line,
+				transform_error.column,
+				transform_error.message,
+				"; the module is left out" if cache.mount.isolate_failures else "",
+			)
+			// Left out, the module fails only the pages that import it.
+			return cache.mount.isolate_failures
+		}
+
+		output = javascript
+	}
+
+	if len(output) > remaining {
+		log.errorf("Module mounts exceed the limit of %d retained bytes at %s", l.max_total_bytes, name)
+		return false
+	}
+
+	key, key_error := strings.clone(url, allocator)
+
+	if key_error != nil {
+		log.error("Could not copy module URL")
+		return false
+	}
+
+	extra := 0
+	if encode {
+		cache.files[key], extra = assets.prepare_encoded_representation(
+			transmute([]u8)output,
+			"text/javascript; charset=utf-8",
+			allocator,
+			remaining - len(output),
+		)
+	} else {
+		cache.files[key] = assets.prepare_representation(
+			transmute([]u8)output,
+			"text/javascript; charset=utf-8",
+		)
+		stored := cache.files[key]
+		stored.prepared = true
+		cache.files[key] = stored
+	}
+	counts.files += 1
+	counts.bytes += len(output) + extra
 	return true
 }
 

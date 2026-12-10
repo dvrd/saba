@@ -26,7 +26,14 @@ serve_development_modules :: proc(
 	Response,
 	bool,
 ) {
-	for mount in mounts {
+	for &mount in mounts {
+		// Files held in memory were compiled at startup; there is nothing to read.
+		if mount.mount.directory == "" {
+			if response, matched := prepared_module_response(request, &mount); matched {
+				return response, true
+			}
+			continue
+		}
 		relative, invalid, matched := module_request(request, mount.mount.prefix, true)
 		if !matched {
 			continue

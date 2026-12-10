@@ -23,7 +23,7 @@ asset_exact_global_limits_and_legacy_callable :: proc(t: ^testing.T) {
 	defer os.remove_all(directory)
 	asset_test_write(directory, "one.txt", "1234")
 	asset_test_write(directory, "empty.txt", "")
-	mounts := []Asset_Mount{{directory, ""}}
+	mounts := []Asset_Mount{{directory = directory}}
 	legacy: proc(_: []Asset_Mount, _: mem.Allocator) -> ([]Asset_Cache, bool) = prepare_assets
 	old, ok := legacy(mounts, context.allocator)
 	assert(ok)
@@ -57,7 +57,7 @@ asset_exact_global_limits_and_legacy_callable :: proc(t: ^testing.T) {
 		testing.expect(t, output == nil)
 	}
 
-	multi := []Asset_Mount{{directory, "/a/"}, {directory, "/b/"}}
+	multi := []Asset_Mount{{directory = directory, prefix = "/a/"}, {directory = directory, prefix = "/b/"}}
 	output, failure := prepare_assets_bounded(multi, {max_mounts = 1}, context.allocator)
 	testing.expect_value(t, failure.kind, .Mount_Limit)
 	testing.expect(t, output == nil)
@@ -134,7 +134,7 @@ asset_all_retained_allocation_failures_release_every_owner :: proc(t: ^testing.T
 	}
 
 	allocator := mem.Allocator{asset_test_allocate, &state}
-	caches, error := prepare_assets_bounded({{directory, ""}}, {}, allocator)
+	caches, error := prepare_assets_bounded({{directory = directory}}, {}, allocator)
 	assert(error.kind == .None)
 	calls := state.calls
 	destroy_assets(&caches, allocator)
@@ -147,7 +147,7 @@ asset_all_retained_allocation_failures_release_every_owner :: proc(t: ^testing.T
 			fail_at = index,
 		}
 
-		result, failure := prepare_assets_bounded({{directory, ""}}, {}, allocator)
+		result, failure := prepare_assets_bounded({{directory = directory}}, {}, allocator)
 		testing.expect_value(t, failure.kind, .Allocation_Failed)
 		testing.expect(t, result == nil)
 		destroy_assets(&result, allocator)
@@ -167,7 +167,7 @@ asset_preallocation_caps_and_changed_file_cleanup :: proc(t: ^testing.T) {
 	}
 
 	allocator := mem.Allocator{asset_test_allocate, &state}
-	result, error := prepare_assets_bounded({{directory, ""}}, {max_file_bytes = 16}, allocator)
+	result, error := prepare_assets_bounded({{directory = directory}}, {max_file_bytes = 16}, allocator)
 	testing.expect_value(t, error.kind, .File_Bytes)
 	testing.expect(t, result == nil)
 	testing.expect_value(t, state.live, 0)
@@ -185,7 +185,7 @@ asset_preallocation_caps_and_changed_file_cleanup :: proc(t: ^testing.T) {
 			replacement = item.value,
 			mutate_size = 17,
 		}
-		output, failure := prepare_assets_bounded({{directory, ""}}, {max_file_bytes = 17}, allocator)
+		output, failure := prepare_assets_bounded({{directory = directory}}, {max_file_bytes = 17}, allocator)
 		testing.expect(t, state.mutated)
 		testing.expect_value(t, failure.kind, item.kind)
 		testing.expect(t, output == nil)
@@ -200,7 +200,7 @@ asset_development_reads_remain_bounded_and_paths_stay_private :: proc(t: ^testin
 	defer os.remove_all(directory)
 	asset_test_write(directory, "ok.txt", "tiny")
 	asset_test_write(directory, "private.jsx", "hidden")
-	caches, error := prepare_assets_bounded({{directory, ""}}, {max_file_bytes = 4}, context.allocator)
+	caches, error := prepare_assets_bounded({{directory = directory}}, {max_file_bytes = 4}, context.allocator)
 	assert(error.kind == .None)
 	defer destroy_assets(&caches, context.allocator)
 	testing.expect_value(t, len(caches[0].files), 1)
@@ -236,16 +236,16 @@ asset_bad_mounts_and_exhausted_total_accept_only_empty_files :: proc(t: ^testing
 	defer os.remove_all(directory)
 	asset_test_write(directory, "one", "a")
 	asset_test_write(directory, "two", "b")
-	output, failure := prepare_assets_bounded({{directory, ""}}, {max_total_bytes = 1}, context.allocator)
+	output, failure := prepare_assets_bounded({{directory = directory}}, {max_total_bytes = 1}, context.allocator)
 	testing.expect_value(t, failure.kind, .Total_Bytes)
 	testing.expect(t, output == nil)
 
 	for mount in ([]Asset_Mount {
-			{"", ""},
-			{directory, "/../"},
-			{directory, "relative/"},
-			{directory, "/bad"},
-			{"/nonexistent-saba-test-path", ""},
+			{},
+			{directory = directory, prefix = "/../"},
+			{directory = directory, prefix = "relative/"},
+			{directory = directory, prefix = "/bad"},
+			{directory = "/nonexistent-saba-test-path", prefix = ""},
 		}) {
 		result, error := prepare_assets_bounded({mount}, {}, context.allocator)
 		testing.expect(t, error.kind != .None && result == nil)

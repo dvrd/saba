@@ -29,6 +29,9 @@ Template_Variant :: struct {
 	// against module_url as for any other application module.
 	source_file, module_url: string,
 	recovery_label:          string,
+	// Instead of source_file, the JSX text itself, for example from #load.
+	// Exactly one of the two. Development rebuilds see the same text.
+	source:                  string,
 	// HTML added to this variant's head, after the build's and the page's.
 	head:                    string,
 	// JSON embedded in this variant's document and passed to the page as
@@ -408,33 +411,36 @@ prepare_templates :: proc(
 				safe, _ := strings.replace_all(variant.data, "<", `\u003c`)
 				data_script = fmt.aprintf(`<script type="application/json" data-saba-data>%s</script>`, safe)
 			}
+			if (variant.source_file == "") == (variant.source == "") {
+				log.errorf(
+					"Template variant %s (%s) needs a source_file or a source, not both or neither",
+					variant.module_url,
+					variant.language,
+				)
+				return false
+			}
 			if failed {
 				continue
 			}
-			source, read := assets.read_limited(variant.source_file, l.max_file_bytes, allocator)
-			if read.kind != .None {
-				log.errorf(
-					"Cannot read %s (limit %d bytes): %v %v%s",
-					variant.source_file,
-					l.max_file_bytes,
-					read.kind,
-					read.io,
-					ISOLATED_SUFFIX if config.isolate_page_failures else "",
-				)
+			source, name, read := variant_source(variant, l.max_file_bytes, allocator)
+			if !read {
+				if config.isolate_page_failures {
+					log.errorf("Compiled page %s (%s)%s", page.path, variant.language, ISOLATED_SUFFIX)
+				}
 				if content_failed(config.isolate_page_failures, &failed) {continue}
 				return false
 			}
 			view_map: jsx.Source_Map
 			template, diagnostic := jsx.compile_page_template(
-				string(source),
-				variant.source_file,
+				source,
+				name,
 				allocator,
 				&view_map if config.source_maps else nil,
 			)
 			if diagnostic.message != "" || !template.supported {
 				log.errorf(
 					"Cannot compile template %s: %s%s",
-					variant.source_file,
+					name,
 					diagnostic.message,
 					ISOLATED_SUFFIX if config.isolate_page_failures else "",
 				)
@@ -452,7 +458,7 @@ prepare_templates :: proc(
 			}
 			linker.input[view] = template.javascript
 			if config.source_maps {
-				if document, ok := modules.source_map_document(view_map, string(source), view, variant.source_file, allocator); ok {
+				if document, ok := modules.source_map_document(view_map, source, view, name, allocator); ok {
 					source_maps[view] = document
 				}
 			}
@@ -639,10 +645,26 @@ mount_source_map :: proc(
 		return
 	}
 	relative := fmt.tprintf("%s.jsx", key[:len(key) - len(".js")])
-	path := fmt.tprintf("%s/%s", mount.mount.directory, relative)
-	source, read := assets.read_limited(path, max_bytes, allocator)
-	if read.kind != .None {
-		return
+	path := relative
+	source: []u8
+	if len(mount.mount.files) > 0 {
+		found := false
+		for file in mount.mount.files {
+			if file.name == relative {
+				source, found = file.data, true
+				break
+			}
+		}
+		if !found {
+			return
+		}
+	} else {
+		path = fmt.tprintf("%s/%s", mount.mount.directory, relative)
+		read: assets.Read_Error
+		source, read = assets.read_limited(path, max_bytes, allocator)
+		if read.kind != .None {
+			return
+		}
 	}
 	compiled: jsx.Source_Map
 	if _, error := jsx.transform_jsx(string(source), path, allocator, &compiled); error.message != "" {

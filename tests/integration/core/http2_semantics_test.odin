@@ -283,6 +283,62 @@ h2_connection_specific_response_headers_are_dropped :: proc(t: ^testing.T) {
 	})
 }
 
+// A streamed response drops the same connection-specific fields as a buffered
+// one: the stream is answered, not reset.
+@(test)
+h2_streamed_connection_specific_response_headers_are_dropped :: proc(t: ^testing.T) {
+	state := H2W_Server {
+		idle = H2W_PATIENCE,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		decoder: H2W_Decoder
+		h2w_decoder_init(&decoder)
+		defer h2w_decoder_destroy(&decoder)
+		wire: [dynamic]u8
+		defer delete(wire)
+		h2w_get(&wire, 1, "/hop-stream")
+		if !testing.expect(t, h2w_preface(peer) && h2w_send(peer, wire[:])) {
+			return
+		}
+		headers, body := false, 0
+		for {
+			frame, ok := h2w_next(peer, true)
+			if !testing.expect(t, ok && frame.kind != 7, "connection ended before the response") {
+				return
+			}
+			if frame.stream != 1 {
+				continue
+			}
+			if !testing.expect(t, frame.kind != 3, "a streamed response with connection-specific headers was reset") {
+				return
+			}
+			if frame.kind == 1 {
+				fields, decoded := h2w_decode(&decoder, frame)
+				if !testing.expect(t, decoded, "undecodable response field section") {
+					return
+				}
+				headers = true
+				status, _ := h2w_field(fields, ":status")
+				testing.expect_value(t, status, "200")
+				kept, _ := h2w_field(fields, "x-kept")
+				testing.expect_value(t, kept, "yes")
+				for name in ([]string{"connection", "keep-alive", "transfer-encoding", "upgrade"}) {
+					_, present := h2w_field(fields, name)
+					testing.expectf(t, !present, "%s reached the HTTP/2 response", name)
+				}
+			}
+			if frame.kind == 0 {
+				body += len(frame.payload)
+			}
+			if frame.kind <= 1 && frame.flags & 1 != 0 {
+				break
+			}
+		}
+		testing.expect(t, headers, "no response field section")
+		testing.expect_value(t, body, 10)
+	})
+}
+
 // An extended CONNECT the server cannot take is refused before any handler
 // runs: one that ends its stream at once, and one whose target no handler
 // expects (an empty :path, which the engine admits for a non-HTTP scheme).

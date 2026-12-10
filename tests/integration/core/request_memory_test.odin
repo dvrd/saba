@@ -505,7 +505,8 @@ http3_handlers_run_with_the_requests_heap :: proc(t: ^testing.T) {
 	if !testing.expect(t, port > 0) {
 		return
 	}
-	roots := h3_limits_roots()
+	roots: async.Cert_Pool
+	h3_limits_roots(&roots)
 	defer async.cert_pool_destroy(&roots)
 	pool := new(http3.Pool)
 	defer {

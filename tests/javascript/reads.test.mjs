@@ -548,3 +548,59 @@ test('a denied page closes the whole paged result', async () => {
   assert.equal(list.state().status, 'closed');
   partition.dispose();
 });
+
+test('a suspended followed read keeps its pages for the restoration', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader, {
+    identity: { session: 'a', tenant: 't' },
+    verifyIdentity: async () => ({ session: 'a', tenant: 't' }),
+  });
+  const owner = new AbortController();
+  const list = partition.follow(['search', 'a'], owner.signal, paging);
+  await tick();
+  requests[0].resolve(pageOf(['a1', 'a2'], 'c2'));
+  await tick();
+  const loading = list.more();
+  await tick();
+  requests[1].resolve(pageOf(['a3'], 'c3'));
+  await loading;
+  assert.deepEqual(list.state().value, ['a1', 'a2', 'a3']);
+
+  page.dispatch('pagehide', { persisted: true });
+  const asked = requests.length;
+  list.more();
+  list.refresh();
+  await tick();
+  assert.equal(requests.length, asked, 'nothing is asked for while suspended');
+
+  assert.equal(await partition.restore(), true);
+  const again = key => requests.slice(asked).filter(request => JSON.stringify(request.key) === JSON.stringify(key));
+  assert.equal(again(['search', 'a']).length, 1, 'page 1 is read again');
+  assert.equal(again(['search', 'a', 'c2']).length, 1, 'page 2 is read again');
+  again(['search', 'a'])[0].resolve(pageOf(['a1', 'a2'], 'c2'));
+  again(['search', 'a', 'c2'])[0].resolve(pageOf(['a3'], 'c3'));
+  await tick();
+  assert.deepEqual(list.state().value, ['a1', 'a2', 'a3']);
+  owner.abort();
+  partition.dispose();
+});
+
+test('settled() resolves with an error state when a paging callback throws', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader);
+  const owner = new AbortController();
+  unhandled.length = 0;
+  const list = partition.follow(['search', 'a'], owner.signal, {
+    nextCursor: () => { throw new Error('bad cursor'); },
+  });
+  await tick();
+  requests[0].resolve(pageOf(['a1'], 'c2'));
+  await tick();
+  const result = await list.settled();
+  assert.equal(result.status, 'error');
+  assert.equal(result.error.message, 'bad cursor');
+  await tick();
+  assert.equal(unhandled.length, 0);
+  owner.abort();
+  partition.dispose();
+});

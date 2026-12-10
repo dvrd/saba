@@ -259,6 +259,21 @@ below.
   with the JSX source embedded. Turn it on only where the source may be
   public. Lines map exactly; on a line whose import the build rewrote,
   columns after the import are off by the length the URL grew.
+- **Followed and paged reads.** `partition.follow(key, owner, options)` in
+  `/__saba/reads.js` is a read whose key moves with `select(key)`. With
+  `keepPrevious: true` it keeps showing the value it had, as
+  `{status: "pending", value, previous: true}`, until the new key answers.
+  A denied read, an unverified restoration or a changed identity drops that
+  value, as does a denial of any key it came from. With
+  `nextCursor(page)`, `more()` reads the next page under `[...key, cursor]`
+  and appends it; `join(pages)` turns the pages into one value, and
+  `state().more.status` is `available`, `pending`, `error` or `end`. A page
+  already on its way is not asked for twice, `refresh()` and `select()`
+  start over, and a page for an older query or an older first page is
+  dropped. `settled()`, on a followed read or on a plain `read()` handle,
+  resolves with the first state that is not pending or refreshing,
+  including `closed` and `suspended`, so it never waits on a released read.
+  `select`, `refresh` and `more` return the same promise. It never rejects.
 
 ## Branches and releases
 

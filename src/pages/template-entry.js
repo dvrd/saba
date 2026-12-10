@@ -20,6 +20,15 @@ function deepFreeze(value) {
 }
 
 export function startPage(generation, route, locale, attach) {
+  try {
+    start(generation, route, locale, attach);
+  } catch (error) {
+    reveal(document.querySelector("[data-saba-recover]"));
+    throw error;
+  }
+}
+
+function start(generation, route, locale, attach) {
   const host = document.querySelector("[data-saba-host]");
   const recovery = document.querySelector("[data-saba-recover]");
   if (!host || host.dataset.generation !== generation || host.dataset.route !== route ||
@@ -40,8 +49,8 @@ export function startPage(generation, route, locale, attach) {
     dispose = attach(host, {params: Object.freeze(params), data});
   } catch (error) {
     // The static document stays as served. It is no longer waiting for anything.
+    // reveal runs in startPage.
     host.removeAttribute("aria-busy");
-    reveal(recovery);
     throw error;
   }
   host.inert = false;

@@ -149,3 +149,24 @@ quiet_prepare :: proc(
 	context.logger = log.nil_logger()
 	return prepare_module_mounts(mounts, development, allocator, limits)
 }
+
+// A JSX module left out under isolation still claims its URL, so a JavaScript
+// file of the same name is refused in either order instead of serving stale.
+@(test)
+module_left_out_under_isolation_keeps_its_url :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	text :: proc(value: string) -> []u8 {
+		return transmute([]u8)value
+	}
+	broken := assets.Embedded_File{"foo.jsx", text("export default () => <b>")}
+	stale := assets.Embedded_File{"foo.js", text("export default 'stale'")}
+	alone, prepared := quiet_prepare({{files = {broken}, prefix = "/ui/", isolate_failures = true}}, false, allocator)
+	testing.expect(t, prepared && "foo.js" not_in alone[0].files, "an isolated failure did not leave the module out")
+	for files in ([][]assets.Embedded_File{{broken, stale}, {stale, broken}, {broken, broken}}) {
+		_, collided := quiet_prepare({{files = files, prefix = "/ui/", isolate_failures = true}}, false, allocator)
+		testing.expectf(t, !collided, "%v prepared", files)
+	}
+}

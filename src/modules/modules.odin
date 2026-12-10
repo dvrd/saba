@@ -172,24 +172,11 @@ read_module_map :: proc(request: ^Request, root, relative: string) -> Response {
 		// The module request reports the diagnostic; a map has nothing to describe.
 		return not_found(request)
 	}
-	mappings := compiled.mappings
-	if compiled.version == 0 {
-		// Without JSX the module is the source itself, line for line.
-		mappings = identity_mappings(string(source), request.allocator)
-	}
-	document := Source_Map_Document {
-		version         = 3,
-		file            = slashpath.base(module),
-		sources         = {fmt.tprintf("%s.jsx", slashpath.base(stem))},
-		sources_content = {string(source)},
-		names           = {},
-		mappings        = mappings,
-	}
-	body, marshal_error := json.marshal(document, allocator = request.allocator)
-	if marshal_error != nil {
+	body, ok := source_map_document(compiled, string(source), module, fmt.tprintf("%s.jsx", stem), request.allocator)
+	if !ok {
 		return Response{status = .Internal_Server_Error}
 	}
-	return assets.representation_response(request, body, "application/json; charset=utf-8", true)
+	return assets.representation_response(request, transmute([]u8)body, "application/json; charset=utf-8", true)
 }
 
 @(private)
@@ -253,8 +240,11 @@ module_excluded :: proc(exclude: []string, relative: string) -> bool {
 }
 
 Module_Cache :: struct {
-	mount: Module_Mount,
-	files: map[string]assets.Prepared_Representation,
+	mount:    Module_Mount,
+	files:    map[string]assets.Prepared_Representation,
+	// URLs of JSX modules left out under isolate_failures. They still claim
+	// their URL, so a collision is refused whatever the walk order.
+	left_out: map[string]bool,
 }
 
 serve_prepared_modules :: proc(request: ^Request, mounts: []Module_Cache, development: bool) -> (Response, bool) {
@@ -566,7 +556,7 @@ compile_module_directory :: proc(
 			url = fmt.aprintf("%s.js", relative[:len(relative) - 4], allocator = allocator)
 		}
 
-		if _, collision := cache.files[url]; collision {
+		if _, collision := cache.files[url]; collision || url in cache.left_out {
 			log.errorf("JSX output collides with an existing JavaScript file: %s", url)
 			return false
 		}
@@ -651,7 +641,7 @@ compile_module_files :: proc(
 			url = fmt.aprintf("%s.js", relative[:len(relative) - 4], allocator = allocator)
 		}
 
-		if _, collision := cache.files[url]; collision {
+		if _, collision := cache.files[url]; collision || url in cache.left_out {
 			log.errorf("Module %s is given more than once, or JSX output collides with JavaScript", url)
 			return false
 		}
@@ -706,7 +696,14 @@ store_module :: proc(
 				"; the module is left out" if cache.mount.isolate_failures else "",
 			)
 			// Left out, the module fails only the pages that import it.
-			return cache.mount.isolate_failures
+			if cache.mount.isolate_failures {
+				if cache.left_out == nil {
+					cache.left_out = make(map[string]bool, allocator)
+				}
+				cache.left_out[strings.clone(url, allocator)] = true
+				return true
+			}
+			return false
 		}
 
 		output = javascript

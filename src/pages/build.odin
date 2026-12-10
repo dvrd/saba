@@ -278,12 +278,19 @@ prepare_templates :: proc(
 	}
 	source_maps := make(map[string]string)
 	for mount in mounts {
+		sources: map[string][]u8
+		if config.source_maps && len(mount.mount.files) > 0 {
+			sources = make(map[string][]u8, context.temp_allocator)
+			for file in mount.mount.files {
+				sources[file.name] = file.data
+			}
+		}
 		for key, rep in mount.files {
 			url := fmt.aprintf("%s%s", mount.mount.prefix, key)
 			if url not_in linker.input {
 				linker.input[url] = string(rep.body)
 				if config.source_maps {
-					mount_source_map(&source_maps, mount, key, url, l.max_file_bytes, allocator)
+					mount_source_map(&source_maps, mount, sources, key, url, l.max_file_bytes, allocator)
 				}
 			}
 		}
@@ -355,7 +362,10 @@ prepare_templates :: proc(
 		languages := make(map[string]bool)
 		failed := false
 		pending_before := len(pending)
-		linked_before := linker_keys(&linker)
+		linked_before: Linker_Keys
+		if config.isolate_page_failures {
+			linked_before = linker_keys(&linker)
+		}
 		// A content failure ends this page. With isolation it is logged and the
 		// page's own linker entries are dropped, so the generation never holds
 		// half a page; the remaining variants are still checked for configuration.
@@ -449,7 +459,7 @@ prepare_templates :: proc(
 			}
 			// A virtual sibling preserves the resolution base for relative imports.
 			view := slashpath.join(
-				{slashpath.dir(variant.module_url), fmt.aprintf(".saba-view-%d-%d.js", n, v)},
+				{slashpath.dir(variant.module_url), fmt.aprintf("%s%d-%d.js", GENERATED_VIEW_PREFIX, n, v)},
 			)
 			start := fmt.aprintf("/__saba/entry-%d-%d.js", n, v)
 			if view in linker.input || start in linker.input {
@@ -481,16 +491,18 @@ prepare_templates :: proc(
 			}
 			host_open, host_close := `<body><div id="app" data-saba-host `, `</div>`
 			if page.host == .Body {
+				// The recovery link is inside body, so body is never announced as busy.
 				host_open, host_close = `<body data-saba-host `, ``
 			}
 			document := fmt.aprintf(
-				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s%s</head>%sdata-saba-pending aria-busy="true" data-generation="%s" data-route="%s">%s%s<a data-saba-recover href="">%s</a>%s<script type="module" src="%s"></script></body></html>`,
+				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s%s</head>%sdata-saba-pending%s data-generation="%s" data-route="%s">%s%s<a data-saba-recover href="">%s</a>%s<script type="module" src="%s"></script></body></html>`,
 				page_attribute(variant.language, allocator),
 				page_attribute(template.title, allocator),
 				head,
 				RECOVERY_STYLE,
 				preload_tags(&linker, start),
 				host_open,
+				"" if page.host == .Body else ` aria-busy="true"`,
 				placeholder,
 				page_attribute(pattern, allocator),
 				template.html,
@@ -631,12 +643,14 @@ prepare_templates :: proc(
 
 // A linked file keeps the type its extension names; modules are JavaScript.
 ISOLATED_SUFFIX :: "; the route answers 503"
+GENERATED_VIEW_PREFIX :: ".saba-view-"
 
 // A mount module compiled from JSX gets the map of that compilation. The JSX
 // is read again from the mount; a module written as JavaScript gets none.
 mount_source_map :: proc(
 	maps: ^map[string]string,
 	mount: modules.Module_Cache,
+	sources: map[string][]u8, // an in-memory mount's files by name
 	key, url: string,
 	max_bytes: int,
 	allocator: mem.Allocator,
@@ -648,14 +662,8 @@ mount_source_map :: proc(
 	path := relative
 	source: []u8
 	if len(mount.mount.files) > 0 {
-		found := false
-		for file in mount.mount.files {
-			if file.name == relative {
-				source, found = file.data, true
-				break
-			}
-		}
-		if !found {
+		found: bool
+		if source, found = sources[relative]; !found {
 			return
 		}
 	} else {

@@ -149,6 +149,11 @@ test('the template entry clears every pending marker and reveals recovery on fai
   assert.throws(() => startPage('g1', '/items/:id', 'en', () => { throw new Error('attach failed'); }), /attach failed/);
   assert.equal(failed.recovery.hidden, false);
   assert.equal(failed.recovery.style.animation, 'none', 'a failure shows the link without waiting');
+
+  const mismatched = documentOf({ recover: 'hidden' });
+  assert.throws(() => startPage('g2', '/items/:id', 'en', () => () => {}), /Incompatible page document/);
+  assert.equal(mismatched.recovery.hidden, false);
+  assert.equal(mismatched.recovery.style.animation, 'none', 'a document from another generation shows the link at once');
   assert.equal(failed.app.attributes.has('aria-busy'), false, 'a failed page is not announced as busy forever');
 });
 

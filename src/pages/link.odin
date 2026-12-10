@@ -125,6 +125,11 @@ resolve_alias :: proc(aliases: map[string]string, specifier: string) -> string {
 }
 
 same_origin_external :: proc(externals: []string, path: string) -> bool {
+	// The build generates each page's view beside its module_url. It exists
+	// only in the generation, so no external may claim it.
+	if strings.has_prefix(slashpath.base(path), GENERATED_VIEW_PREFIX) {
+		return false
+	}
 	for external in externals {
 		if path == external || (strings.has_suffix(external, "/") && strings.has_prefix(path, external)) {
 			return true

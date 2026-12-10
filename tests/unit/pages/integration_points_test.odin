@@ -65,7 +65,17 @@ head_and_data_are_declared_per_page :: proc(t: ^testing.T) {
 		"data was not embedded with < escaped",
 	)
 	testing.expect_value(t, strings.count(body, "</script>"), 3)
+	testing.expect(t, strings.contains(body, `data-saba-pending aria-busy="true"`), "#app is announced as busy")
 
+	fixture.mount.templates.pages[0].host = .Body
+	hosted, hosted_ok := delivery_prepare(fixture, allocator)
+	if testing.expect(t, hosted_ok) {
+		hosted_body := string(document(hosted, "/", allocator).body)
+		testing.expect(t, strings.contains(hosted_body, `<body data-saba-host data-saba-pending data-generation=`), "body was announced as busy around its recovery link")
+	}
+	fixture.mount.templates.pages[0].host = .Element
+
+	logger := context.logger
 	context.logger = log.nil_logger() // Each refusal is reported.
 	for refused in ([]string{"<title>x</title>", "<BASE href=/>", `<meta charset="latin1">`, "</head><body>"}) {
 		bad := fixture
@@ -77,9 +87,17 @@ head_and_data_are_declared_per_page :: proc(t: ^testing.T) {
 	bad.mount.templates.head = strings.repeat("x", pages.HEAD_MAX_BYTES + 1, allocator)
 	_, prepared := delivery_prepare(bad, allocator)
 	testing.expect(t, !prepared, "an oversized head was accepted")
-	fixture.mount.templates.pages[0].variants[0].data = `{"open":`
-	_, prepared = delivery_prepare(fixture, allocator)
-	testing.expect(t, !prepared, "invalid JSON data was accepted")
+	for invalid in ([]string{`{"open":`, `{"a":1} {"b":2}`, `{"a":1}x`}) {
+		fixture.mount.templates.pages[0].variants[0].data = invalid
+		_, prepared = delivery_prepare(fixture, allocator)
+		testing.expectf(t, !prepared, "invalid JSON data %q was accepted", invalid)
+	}
+	context.logger = logger
+	for valid in ([]string{`["a","b"]`, `"hola"`, `3`, `true`}) {
+		fixture.mount.templates.pages[0].variants[0].data = valid
+		_, prepared = delivery_prepare(fixture, allocator)
+		testing.expectf(t, prepared, "valid JSON data %q was refused", valid)
+	}
 }
 
 // A prefix alias rewrites a bare specifier; an import that resolves under a
@@ -112,6 +130,16 @@ same_origin_externals_and_prefix_aliases :: proc(t: ^testing.T) {
 	body := string(document(cache, "/", allocator).body)
 	testing.expect(t, !strings.contains(body, "/__mesa/"), "a same-origin external was preloaded")
 	testing.expect(t, strings.contains(body, "/ui/util.js"), "an exact alias did not win over its prefix")
+
+	// An external covering the page's own directory never claims the view the
+	// build generates there.
+	fixture.mount.templates.externals = {"/__mesa/", "/ui/"}
+	delivery_write(fmt.tprintf("%s/data.js", fixture.work), "import {shell} from '@app/shell.js'; export const extra = () => shell")
+	covered, covered_ok := delivery_prepare(fixture, allocator)
+	if testing.expect(t, covered_ok, "prepare with /ui/ external failed") {
+		testing.expect(t, !linked_contains(covered, `from "/ui/.saba-view-`), "the generated view was left external")
+		testing.expect(t, linked_contains(covered, `from "/ui/data.js"`), "a /ui/ application import was bundled")
+	}
 
 	context.logger = log.nil_logger()
 	for refused in ([]string{"__mesa/", "//cdn.example.com/", "/__saba/dom.js", "/x?y"}) {

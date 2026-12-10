@@ -226,3 +226,325 @@ test('without a verifier a restored partition drops its values and reads again',
   assert.equal(requests.length, 2);
   partition.dispose();
 });
+
+// follow(): a read whose key changes, that may keep its previous value and
+// may append cursor pages.
+
+const pageOf = (rows, next = null) => ({ rows, next });
+const paging = { nextCursor: page => page.next, join: pages => pages.flatMap(page => page.rows) };
+
+test('a followed read keeps its previous value while the next key loads and drops a late answer', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader);
+  const owner = new AbortController();
+  const list = partition.follow(['search', 'a'], owner.signal, { keepPrevious: true });
+  await tick();
+  requests[0].resolve(['ada', 'alan']);
+  await tick();
+  assert.deepEqual(list.state().value, ['ada', 'alan']);
+
+  list.select(['search', 'ad']);
+  await tick();
+  assert.equal(requests.length, 2);
+  assert.equal(list.state().status, 'pending');
+  assert.equal(list.state().previous, true);
+  assert.deepEqual(list.state().value, ['ada', 'alan'], 'the list blanked while the filter changed');
+  assert.ok(Object.isFrozen(list.state()));
+
+  // A third key before the second answers keeps the same previous value and
+  // retires the second request.
+  list.select(['search', 'ada']);
+  await tick();
+  assert.ok(requests[1].abort.aborted, 'the superseded key was not cancelled');
+  assert.deepEqual(list.state().value, ['ada', 'alan']);
+  requests[1].resolve(['late']);
+  await tick();
+  assert.deepEqual(list.state().value, ['ada', 'alan'], 'a superseded key published');
+  requests[2].resolve(['ada']);
+  await tick();
+  assert.equal(list.state().status, 'ready');
+  assert.equal(list.state().previous, undefined);
+  assert.deepEqual(list.state().value, ['ada']);
+
+  // Once the new key has answered, a later refresh of it shows its own value.
+  const refreshed = list.refresh();
+  await tick();
+  assert.equal(list.state().status, 'refreshing');
+  assert.deepEqual(list.state().value, ['ada']);
+  requests[3].resolve(['ada', 'adam']);
+  assert.deepEqual((await refreshed).value, ['ada', 'adam']);
+
+  // Without keepPrevious a new key starts empty.
+  const plain = partition.follow(['search', 'b'], owner.signal);
+  await tick();
+  requests[4].resolve(['bob']);
+  await tick();
+  plain.select(['search', 'bo']);
+  assert.equal(plain.state().status, 'pending');
+  assert.equal(plain.state().value, undefined);
+  partition.dispose();
+  assert.equal(list.state().status, 'closed');
+});
+
+test('a previous value is never shown once a read is denied or the identity is doubted', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader);
+  const owner = new AbortController();
+  const list = partition.follow(['search', 'a'], owner.signal, { keepPrevious: true });
+  await tick();
+  requests[0].resolve(['private a']);
+  await tick();
+
+  // The new key is denied: nothing of the previous key stays on screen.
+  list.select(['search', 'ab']);
+  assert.deepEqual(list.state().value, ['private a']);
+  await tick();
+  requests[1].reject(denied(403));
+  await tick();
+  assert.equal(list.state().status, 'forbidden');
+  assert.equal(list.state().value, undefined);
+  list.select(['search', 'abc']);
+  assert.equal(list.state().value, undefined, 'a denied view had no previous value to keep');
+  await tick();
+  requests[2].resolve(['private abc']);
+  await tick();
+
+  // The key the previous value came from is denied to another reader while
+  // the next key loads.
+  const other = partition.read(['search', 'abc'], owner.signal);
+  list.select(['search', 'abcd']);
+  assert.deepEqual(list.state().value, ['private abc']);
+  await tick();
+  other.refresh();
+  await tick();
+  requests[4].reject(denied(404));
+  await tick();
+  assert.equal(other.state().status, 'forbidden');
+  assert.equal(list.state().status, 'pending');
+  assert.equal(list.state().value, undefined, 'a revoked previous value stayed on screen');
+  requests[3].resolve(['abcd']);
+  await tick();
+
+  // A denial elsewhere leaves an unrelated previous value alone.
+  list.select(['search', 'z']);
+  const unrelated = partition.read(['item', '9'], owner.signal);
+  await tick();
+  requests[6].reject(denied(404));
+  await tick();
+  assert.deepEqual(list.state().value, ['abcd']);
+  requests[5].resolve(['z']);
+  await tick();
+
+  // A restored page nobody vouched for drops its previous values too.
+  list.select(['search', 'zz']);
+  page.dispatch('pagehide', { persisted: true });
+  assert.equal(list.state().status, 'suspended');
+  assert.equal(list.state().value, undefined);
+  page.dispatch('pageshow', { persisted: true });
+  await tick();
+  assert.equal(list.state().status, 'pending');
+  assert.equal(list.state().value, undefined, 'an unverified restoration showed the previous value');
+  unrelated.release();
+  partition.dispose();
+});
+
+test('a previous value survives a verified restoration and closes with a changed identity', async () => {
+  const { requests, loader } = heldLoader();
+  let who = { session: 'alice', tenant: 'acme' };
+  const partition = createReadPartition(loader, {
+    identity: { session: 'alice', tenant: 'acme' }, verifyIdentity: async () => who,
+  });
+  const owner = new AbortController();
+  const list = partition.follow(['search', 'a'], owner.signal, { keepPrevious: true });
+  await tick();
+  requests[0].resolve(['alice a']);
+  await tick();
+  list.select(['search', 'ab']);
+  partition.suspend();
+  assert.equal(await partition.restore(), true);
+  assert.equal(list.state().status, 'pending');
+  assert.deepEqual(list.state().value, ['alice a']);
+  partition.suspend();
+  who = { session: 'bob', tenant: 'acme' };
+  assert.equal((await list.settled()).status, 'suspended', 'a suspended read is not waited on');
+  assert.equal(await partition.restore(), false);
+  assert.equal(list.state().status, 'closed');
+  assert.equal(list.state().value, undefined);
+});
+
+test('settled() resolves with the first answer and never waits on a released read', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader);
+  const owner = new AbortController();
+  const handle = partition.read(['item', '1'], owner.signal);
+  const first = handle.settled();
+  await tick();
+  requests[0].resolve('one');
+  const answered = await first;
+  assert.equal(answered.status, 'ready');
+  assert.equal(answered.value, 'one');
+  assert.equal((await handle.settled()).value, 'one', 'a settled read resolves at once');
+
+  // A refresh that fails settles with the error and the confirmed value.
+  handle.refresh();
+  const failing = handle.settled();
+  await tick();
+  requests[1].reject(new Error('offline'));
+  const failed = await failing;
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.value, 'one');
+
+  // Released before its answer: resolves closed.
+  const doomed = partition.read(['item', '2'], owner.signal);
+  const abandoned = doomed.settled();
+  doomed.release();
+  assert.equal((await abandoned).status, 'closed');
+
+  // A followed read waits through a key change for the newest key's answer.
+  const list = partition.follow(['search', 'a'], owner.signal);
+  const waiting = list.settled();
+  await tick();
+  list.select(['search', 'b']);
+  await tick();
+  assert.equal(requests.length, 4, 'a read released before dispatch was loaded');
+  requests[2].resolve('stale');
+  requests[3].resolve('b');
+  const result = await waiting;
+  assert.equal(result.status, 'ready');
+  assert.equal(result.value, 'b');
+
+  // Released, or its partition closed, while waiting: resolves closed.
+  const next = list.select(['search', 'c']);
+  list.release();
+  assert.equal((await next).status, 'closed');
+  const loose = partition.follow(['search', 'd'], owner.signal);
+  const orphan = loose.settled();
+  partition.dispose();
+  assert.equal((await orphan).status, 'closed');
+  assert.equal((await loose.select(['search', 'e'])).status, 'closed');
+  assert.equal(unhandled.length, 0);
+});
+
+test('paged reads append pages, never ask twice and drop a page for an older query', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader);
+  const owner = new AbortController();
+  const list = partition.follow(['search', 'a'], owner.signal, paging);
+  await tick();
+  requests[0].resolve(pageOf(['a1', 'a2'], 'c2'));
+  await tick();
+  assert.deepEqual(list.state().value, ['a1', 'a2']);
+  assert.equal(list.state().more.status, 'available');
+
+  const loading = list.more();
+  list.more();
+  await tick();
+  assert.equal(requests.length, 2, 'a load-more in flight was asked for twice');
+  assert.deepEqual(requests[1].key, ['search', 'a', 'c2']);
+  assert.equal(list.state().status, 'ready');
+  assert.equal(list.state().more.status, 'pending');
+  assert.deepEqual(list.state().value, ['a1', 'a2'], 'the loaded rows stayed while the next page loaded');
+  requests[1].resolve(pageOf(['a3'], 'c3'));
+  const appended = await loading;
+  assert.deepEqual(appended.value, ['a1', 'a2', 'a3']);
+  assert.equal(appended.more.status, 'available');
+
+  // A page that fails is reported on more and asked for again.
+  list.more();
+  await tick();
+  requests[2].reject(new Error('offline'));
+  await tick();
+  assert.equal(list.state().status, 'ready');
+  assert.equal(list.state().more.status, 'error');
+  assert.deepEqual(list.state().value, ['a1', 'a2', 'a3']);
+  list.more();
+  await tick();
+  assert.deepEqual(requests[3].key, ['search', 'a', 'c3']);
+  requests[3].resolve(pageOf(['a4']));
+  await tick();
+  assert.deepEqual(list.state().value, ['a1', 'a2', 'a3', 'a4']);
+  assert.equal(list.state().more.status, 'end');
+  list.more();
+  await tick();
+  assert.equal(requests.length, 4, 'the last page asked for more');
+
+  // The query changes while a page is loading: the late page is dropped.
+  const changed = partition.follow(['search', 'b'], owner.signal, paging);
+  await tick();
+  requests[4].resolve(pageOf(['b1'], 'b2'));
+  await tick();
+  changed.more();
+  await tick();
+  changed.select(['search', 'bo']);
+  await tick();
+  assert.ok(requests[5].abort.aborted, 'the old query\'s page was not cancelled');
+  requests[5].resolve(pageOf(['b2 for the old query'], 'b3'));
+  requests[6].resolve(pageOf(['bo1'], 'o2'));
+  await tick();
+  assert.deepEqual(changed.state().value, ['bo1']);
+  changed.more();
+  await tick();
+  assert.deepEqual(requests[7].key, ['search', 'bo', 'o2']);
+  partition.dispose();
+});
+
+test('a paged refresh starts over and a first page that moved drops the pages after it', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader);
+  const owner = new AbortController();
+  const list = partition.follow(['search', 'a'], owner.signal, { ...paging, keepPrevious: true });
+  await tick();
+  requests[0].resolve(pageOf(['a1'], 'c2'));
+  await tick();
+  list.more();
+  await tick();
+  requests[1].resolve(pageOf(['a2'], 'c3'));
+  await tick();
+  assert.deepEqual(list.state().value, ['a1', 'a2']);
+
+  const refreshed = list.refresh();
+  await tick();
+  assert.equal(requests.length, 3);
+  assert.equal(list.state().status, 'refreshing');
+  assert.deepEqual(list.state().value, ['a1', 'a2'], 'a forced refresh shrank the list before its answer');
+  requests[2].resolve(pageOf(['new a1'], 'n2'));
+  const fresh = await refreshed;
+  assert.deepEqual(fresh.value, ['new a1'], 'the refresh kept a page of the older result');
+  assert.equal(fresh.more.status, 'available');
+
+  // The family is invalidated: page two now continues a cursor that moved.
+  list.more();
+  await tick();
+  assert.deepEqual(requests[3].key, ['search', 'a', 'n2']);
+  requests[3].resolve(pageOf(['new a2'], 'n3'));
+  await tick();
+  const invalidated = partition.invalidate('search');
+  await tick();
+  requests[4].resolve(pageOf(['moved a1'], 'm2'));
+  requests[5].resolve(pageOf(['new a2 again'], 'n3'));
+  await invalidated;
+  assert.deepEqual(list.state().value, ['moved a1'], 'a page for an older cursor was appended');
+  list.more();
+  await tick();
+  assert.deepEqual(requests.at(-1).key, ['search', 'a', 'm2']);
+  partition.dispose();
+});
+
+test('a denied page closes the whole paged result', async () => {
+  const { requests, loader } = heldLoader();
+  const partition = createReadPartition(loader);
+  const owner = new AbortController();
+  const list = partition.follow(['search', 'a'], owner.signal, paging);
+  await tick();
+  requests[0].resolve(pageOf(['a1'], 'c2'));
+  await tick();
+  const denial = list.more();
+  await tick();
+  requests[1].reject(denied(403));
+  const result = await denial;
+  assert.equal(result.status, 'forbidden');
+  assert.equal(result.value, undefined);
+  owner.abort();
+  assert.equal(list.state().status, 'closed');
+  partition.dispose();
+});

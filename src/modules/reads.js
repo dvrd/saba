@@ -3,7 +3,14 @@ import { batch, lifetime, signal, untrack } from "./dom.js";
 const closed = Object.freeze({status: "closed"});
 const pending = Object.freeze({status: "pending"});
 const suspended = Object.freeze({status: "suspended"});
+const moreAvailable = Object.freeze({status: "available"});
+const morePending = Object.freeze({status: "pending"});
+const moreEnd = Object.freeze({status: "end"});
 const REVISION_LIMIT = 1024;
+
+// A state is busy while an answer it is waiting for has not arrived.
+const busy = state => state.status === "pending" || state.status === "refreshing"
+  || state.more?.status === "pending";
 
 function snapshotKey(input) {
   if (!Array.isArray(input) || typeof input[0] !== "string" || !input[0].length) {
@@ -52,10 +59,68 @@ export function createReadPartition(load, {
   const page = typeof addEventListener === "function" && typeof removeEventListener === "function";
   let disposed = false, restoring;
 
+  // Revocations, for previous values that a view keeps on screen. A previous
+  // value is shown only while no read it came from has been denied since, and
+  // only if it was captured after the floor (a reset that trusts nothing).
+  const revocations = signal(0);
+  const revokedAt = new Map();
+  let trustFloor = 0;
+  function distrust(scope) {
+    const serial = untrack(revocations) + 1;
+    if (scope === undefined || revokedAt.size >= revisionLimit) {
+      revokedAt.clear();
+      trustFloor = serial;
+    } else {
+      revokedAt.delete(scope);
+      revokedAt.set(scope, serial);
+    }
+    revocations.set(serial);
+  }
+  const scopeOf = entry => sharedFamilies ? entry.family : entry.id;
+
+  // Promises waiting for a state that is no longer busy. Checked after every
+  // publication; held back while a view rearranges its reads.
+  const waiters = new Set();
+  let quiet = 0;
+  function wake() {
+    if (quiet || !waiters.size) return;
+    for (const check of Array.from(waiters)) check();
+  }
+  function hush(callback) {
+    quiet++;
+    try {
+      batch(callback);
+    } catch (error) {
+      report(error);
+    } finally {
+      quiet--;
+      wake();
+    }
+  }
+  function waitFor(state) {
+    return new Promise((resolve, reject) => {
+      const check = () => {
+        try {
+          const now = untrack(state);
+          if (busy(now)) return;
+          waiters.delete(check);
+          resolve(now);
+        } catch (error) {
+          waiters.delete(check);
+          reject(error);
+        }
+      };
+      waiters.add(check);
+      check();
+    });
+  }
+
   // A binding that throws while it renders a new state must not turn into an
   // unhandled rejection or stop the other entries from settling.
   function publish(entry, value) {
+    if (!busy(value)) entry.settles++;
     try { entry.state.set(value); } catch (error) { report(error); }
+    wake();
   }
 
   function cancel(entry) {
@@ -78,11 +143,13 @@ export function createReadPartition(load, {
       batch(() => {
         for (const entry of retired) {
           entry.confirmed = undefined;
+          entry.settles++;
           entry.state.set(closed);
           cancel(entry);
         }
       });
     } catch (error) { report(error); }
+    wake();
   }
 
   function revoke(denied, error) {
@@ -91,11 +158,14 @@ export function createReadPartition(load, {
         for (const entry of entries.values()) {
           if (sharedFamilies ? entry.family !== denied.family : entry !== denied) continue;
           entry.confirmed = undefined;
+          entry.settles++;
           cancel(entry);
           entry.state.set({status: "forbidden", error});
         }
+        distrust(scopeOf(denied));
       });
     } catch (failure) { report(failure); }
+    wake();
   }
 
   function issue(entry) {
@@ -138,6 +208,9 @@ export function createReadPartition(load, {
     });
   }
 
+  // The entry behind a live handle, for views built from handles.
+  const handles = new WeakMap();
+
   function read(input, owner = lifetime().abort) {
     const key = snapshotKey(input);
     const id = JSON.stringify(key);
@@ -146,7 +219,7 @@ export function createReadPartition(load, {
     const fresh = !entry;
     if (fresh) {
       entry = {id, key, family: family(key), state: signal(pending), subscribers: 0,
-        controller: null, confirmed: undefined};
+        controller: null, confirmed: undefined, settles: 0};
       entries.set(id, entry);
     }
     entry.subscribers++;
@@ -161,16 +234,184 @@ export function createReadPartition(load, {
         cancel(retired);
       }
       try { active.set(false); } catch (error) { report(error); }
+      wake();
+    }
+    function state() {
+      if (!active() || !entry) return closed;
+      const value = entry.state();
+      return value !== closed && paused() ? suspended : value;
     }
     owner.addEventListener("abort", release, {once: true});
     if (fresh) issue(entry);
-    return {
-      state() {
-        if (!active() || !entry) return closed;
-        const value = entry.state();
-        return value !== closed && paused() ? suspended : value;
-      },
+    const handle = {
+      state,
       refresh: () => !disposed && entry ? issue(entry) : undefined,
+      // Resolves with the first state that is not waiting for an answer:
+      // ready, error, forbidden, suspended or closed. It never rejects.
+      settled: () => waitFor(state),
+      release,
+    };
+    handles.set(handle, () => entry);
+    return handle;
+  }
+
+  // A read whose key can change, that can keep showing its previous value
+  // while the next one loads, and that can append cursor pages. Page n + 1 is
+  // read under the key [...key, cursor] where cursor = nextCursor(page n).
+  function follow(input, owner = lifetime().abort, {keepPrevious = false, nextCursor, join} = {}) {
+    if (nextCursor !== undefined && typeof nextCursor !== "function") {
+      throw new TypeError("nextCursor must be a function.");
+    }
+    if (join !== undefined && typeof join !== "function") throw new TypeError("join must be a function.");
+    let key = snapshotKey(input);
+    if (disposed || owner.aborted) throw new Error("Cannot subscribe from a closed lifetime.");
+    const scope = new AbortController();
+    const shape = signal(0);
+    let base = read(key, scope.signal), pages = [], previous = null, released = false, memo = null;
+
+    const cursorAfter = value => {
+      const cursor = nextCursor(value);
+      return cursor === undefined || cursor === null ? null : cursor;
+    };
+    const entryOf = handle => handles.get(handle)?.();
+    const reshape = () => shape.set(untrack(shape) + 1);
+
+    // Pages are kept only while each one continues the page before it. A
+    // page read for an older cursor, or after a first page that has since
+    // changed, is left out.
+    function walk() {
+      const top = base.state();
+      const path = {top, values: [], kept: 0, more: undefined, denied: null, inputs: [top]};
+      if (top.value === undefined || !nextCursor) return path;
+      path.values.push(top.value);
+      for (const page of pages) {
+        const expected = cursorAfter(path.values.at(-1));
+        if (expected === null || page.cursor !== expected) break;
+        const now = page.handle.state();
+        path.inputs.push(now);
+        path.kept++;
+        if (now.value !== undefined) { path.values.push(now.value); continue; }
+        if (now.status === "pending") path.more = morePending;
+        else if (now.status === "error") path.more = Object.freeze({status: "error", error: now.error});
+        else path.denied = now;
+        break;
+      }
+      path.more ??= cursorAfter(path.values.at(-1)) === null ? moreEnd : moreAvailable;
+      return path;
+    }
+
+    function usable(kept, top) {
+      if (!kept || entryOf(base)?.settles !== kept.settles) return false;
+      if (top.status !== "pending" && !(top.status === "refreshing" && kept.refresh)) return false;
+      return kept.serial >= trustFloor && kept.scopes.every(at => (revokedAt.get(at) ?? 0) <= kept.serial);
+    }
+
+    function state() {
+      const version = shape();
+      if (released) return closed;
+      const serial = revocations();
+      const path = walk();
+      const {top} = path;
+      const keep = usable(previous, top) ? previous : null;
+      const inputs = [version, serial, keep, ...path.inputs];
+      if (memo && memo.inputs.length === inputs.length && memo.inputs.every((input, i) => input === inputs[i])) {
+        return memo.state;
+      }
+      let next;
+      if (top.status === "closed" || top.status === "suspended" || top.status === "forbidden") next = top;
+      else if (path.denied) next = path.denied;
+      else if (keep) next = Object.freeze({status: top.status, value: keep.value, previous: true});
+      else if (top.value === undefined || !nextCursor) next = top;
+      else {
+        const value = join ? join(Object.freeze(path.values.slice())) : Object.freeze(path.values);
+        next = Object.freeze(top.status === "error"
+          ? {status: "error", value, error: top.error, more: path.more}
+          : {status: top.status, value, more: path.more});
+      }
+      memo = {inputs, state: next};
+      return next;
+    }
+
+    // What this view shows now, kept as the previous value of what it shows
+    // next. Only values this partition still trusts are kept.
+    function capture(refresh) {
+      if (!keepPrevious) return null;
+      const now = untrack(state);
+      if (now.value === undefined || now.status === "forbidden") return null;
+      if (now.previous) return {...previous, refresh};
+      const scopes = [base, ...pages.map(page => page.handle)].map(entryOf).filter(Boolean).map(scopeOf);
+      return {value: now.value, scopes, serial: untrack(revocations), refresh};
+    }
+    function keepUntilSettled(kept) {
+      previous = kept && busy(untrack(base.state)) ? {...kept, settles: entryOf(base)?.settles} : null;
+    }
+
+    function release() {
+      if (released) return;
+      released = true;
+      owner.removeEventListener("abort", release);
+      hush(() => {
+        previous = null;
+        pages = [];
+        scope.abort();
+        reshape();
+      });
+    }
+    owner.addEventListener("abort", release, {once: true});
+
+    const settled = () => waitFor(state);
+    return {
+      state,
+      // Resolves with the first state that is not waiting for an answer,
+      // including a page asked for with more(). It never rejects.
+      settled,
+      // Read another key. Its pages start over. With keepPrevious the current
+      // value stays, marked previous, until the new key's first answer.
+      select(next) {
+        const nextKey = snapshotKey(next);
+        if (released || disposed || JSON.stringify(nextKey) === JSON.stringify(key)) return settled();
+        hush(() => {
+          const kept = capture(false);
+          const retired = [base, ...pages.map(page => page.handle)];
+          base = read(nextKey, scope.signal);
+          key = nextKey;
+          pages = [];
+          for (const handle of retired) handle.release();
+          keepUntilSettled(kept);
+          reshape();
+        });
+        return settled();
+      },
+      // Read the first page again and drop the rest.
+      refresh() {
+        if (released || disposed) return settled();
+        hush(() => {
+          const kept = capture(true);
+          for (const page of pages.splice(0)) page.handle.release();
+          base.refresh();
+          keepUntilSettled(kept);
+          reshape();
+        });
+        return settled();
+      },
+      // Read the page after the last one. A page already on its way is not
+      // asked for twice; a page that failed is asked for again.
+      more() {
+        if (released || disposed || !nextCursor) return settled();
+        hush(() => {
+          const path = untrack(walk);
+          for (const page of pages.splice(path.kept)) page.handle.release();
+          if (path.denied || path.top.value === undefined || path.top.status === "suspended") return;
+          if (path.more === moreAvailable) {
+            const cursor = cursorAfter(path.values.at(-1));
+            pages.push({cursor, handle: read([...key, cursor], scope.signal)});
+          } else if (path.more.status === "error") {
+            pages.at(-1).handle.refresh();
+          }
+          reshape();
+        });
+        return settled();
+      },
       release,
     };
   }
@@ -227,6 +468,7 @@ export function createReadPartition(load, {
         for (const entry of entries.values()) cancel(entry);
       });
     } catch (error) { report(error); }
+    wake();
   }
 
   // Resolves true once the partition is live again. A failed check leaves it
@@ -248,6 +490,7 @@ export function createReadPartition(load, {
       } else {
         // Nobody vouched for the reader. Show only what the server sends now.
         for (const entry of entries.values()) entry.confirmed = undefined;
+        try { distrust(); } catch (error) { report(error); }
       }
       try {
         batch(() => {
@@ -255,6 +498,7 @@ export function createReadPartition(load, {
           for (const entry of entries.values()) issue(entry);
         });
       } catch (error) { report(error); }
+      wake();
       return true;
     })().finally(() => { if (restoring === work) restoring = undefined; });
     restoring = work;
@@ -268,5 +512,5 @@ export function createReadPartition(load, {
     addEventListener("pageshow", show);
   }
 
-  return {read, invalidate, confirm, dispose, suspend, restore};
+  return {read, follow, invalidate, confirm, dispose, suspend, restore};
 }

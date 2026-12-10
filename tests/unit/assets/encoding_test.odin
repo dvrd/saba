@@ -232,3 +232,75 @@ asset_mounts_precompress_text_once_and_release_the_variants :: proc(t: ^testing.
 	testing.expect(t, tight[0].files["app.js"].prepared)
 	testing.expect(t, tight[0].files["app.js"].brotli.body == nil && tight[0].files["app.js"].gzip.body == nil)
 }
+
+// Variants only ever use bytes left after every identity body is counted, so
+// the outcome does not depend on the order a directory is read.
+@(test)
+asset_mounts_count_every_identity_body_before_any_variant :: proc(t: ^testing.T) {
+	directory := asset_test_directory()
+	defer delete(directory)
+	defer os.remove_all(directory)
+	text := encoding_text(4000, context.allocator)
+	defer delete(text)
+	names := []string{"a.js", "b.js", "c.js", "d.js", "e.js", "f.js"}
+	files := make([]Embedded_File, len(names), context.allocator)
+	defer delete(files)
+
+	for name, index in names {
+		asset_test_write(directory, name, string(text))
+		files[index] = {name, text}
+	}
+
+	exact := len(names) * len(text)
+
+	for mount in ([]Asset_Mount{{directory = directory}, {files = files}}) {
+		caches, error := prepare_assets_bounded({mount}, {max_total_bytes = exact}, context.allocator)
+		testing.expect_value(t, error.kind, Asset_Error_Kind.None)
+		defer destroy_assets(&caches, context.allocator)
+
+		if error.kind != .None || len(caches) != 1 {
+			return
+		}
+
+		testing.expect_value(t, len(caches[0].files), len(names))
+
+		for name in names {
+			file := caches[0].files[name]
+			testing.expect(t, file.prepared)
+			testing.expect(t, file.brotli.body == nil && file.gzip.body == nil)
+		}
+	}
+}
+
+@(test)
+asset_mounts_give_spare_bytes_to_the_first_file_in_sorted_order :: proc(t: ^testing.T) {
+	text := encoding_text(4000, context.allocator)
+	defer delete(text)
+	names := []string{"f.js", "e.js", "d.js", "c.js", "b.js", "a.js"}
+	files := make([]Embedded_File, len(names), context.allocator)
+	defer delete(files)
+
+	for name, index in names {
+		files[index] = {name, text}
+	}
+
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	unlimited, unlimited_error := prepare_assets_bounded({{files = files}}, {}, allocator)
+	testing.expect_value(t, unlimited_error.kind, Asset_Error_Kind.None)
+	first := unlimited[0].files["a.js"]
+	variants := len(first.brotli.body) + len(first.gzip.body)
+	testing.expect(t, variants > 0)
+
+	caches, error := prepare_assets_bounded({{files = files}}, {max_total_bytes = len(names) * len(text) + variants}, context.allocator)
+	testing.expect_value(t, error.kind, Asset_Error_Kind.None)
+	defer destroy_assets(&caches, context.allocator)
+
+	for name in names {
+		file := caches[0].files[name]
+		kept := file.brotli.body != nil || file.gzip.body != nil
+		testing.expect_value(t, kept, name == "a.js")
+	}
+}

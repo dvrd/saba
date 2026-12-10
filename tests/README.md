@@ -46,6 +46,7 @@ black-box and imports `shared:saba/...` like an application.
 
 ```sh
 task test                                # every suite
+task vet                                 # every Saba package with the suite programs' -vet flags
 task test -- unit                        # one kind
 task test -- integration/core e2e        # suites and kinds
 task test -- unit/core -- -define:ODIN_TEST_NAMES=saba_core.<test>

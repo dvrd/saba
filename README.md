@@ -38,6 +38,7 @@ The other notes in [docs/](docs/) record UI work and measurements.
 
 ```sh
 task test                          # every suite
+task vet                           # strict vet of every package
 task test -- unit                  # one kind: unit, integration, e2e, interop, browser, javascript
 task test -- integration/core      # one suite
 task test -- --help

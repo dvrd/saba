@@ -93,6 +93,10 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Vet Saba's packages
+        working-directory: saba
+        run: task vet
+
       - name: Run the suites that compile
         working-directory: saba
         run: task test -- unit/core unit/assets unit/modules unit/pages unit/websocket unit/jsx unit/distribution unit/offload integration/core integration/upstream integration/offload integration/development integration/application javascript -- -define:ODIN_TEST_THREADS=1

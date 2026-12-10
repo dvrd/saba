@@ -170,3 +170,35 @@ module_relative_ok :: proc(relative: string) -> bool {
 jsx_source :: proc(path: string) -> bool {
 	return len(path) >= 4 && strings.equal_fold(path[len(path) - 4:], ".jsx")
 }
+
+// A name in an application's in-memory file list, held to what a directory walk
+// yields. A hidden segment is skipped, as a walk's dotfiles are, so a
+// `#load_directory` list may carry a .DS_Store. A name no walk could produce
+// (empty, absolute, an empty, `.` or `..` segment, or a character
+// module_relative_ok refuses) is invalid and refuses the mount, rather than
+// vanishing the way an unreadable disk name does.
+embedded_name :: proc(name: string) -> (skip, valid: bool) {
+	if name == "" || len(name) > 4096 || name[0] == '/' || name[len(name) - 1] == '/' {
+		return false, false
+	}
+
+	for c in name {
+		if c < 32 || c == 127 || c == '\\' || c == ':' {
+			return false, false
+		}
+	}
+
+	remaining := name
+
+	for segment in strings.split_iterator(&remaining, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false, false
+		}
+
+		if strings.has_prefix(segment, ".") {
+			skip = true
+		}
+	}
+
+	return skip, true
+}

@@ -30,7 +30,8 @@ serve_assets :: proc(request: ^Request, caches: []Asset_Cache, development := fa
 			return not_found(request), true
 		}
 
-		if development {
+		// A mount of files held in memory has nothing on disk to read again.
+		if development && cache.mount.directory != "" {
 			path, found, allowed := module_file(cache.mount.directory, relative, request.allocator)
 			if !found || !allowed {
 				return not_found(request), true
@@ -727,9 +728,18 @@ serve_file :: proc(request: ^Request, path: string, content_type := "text/html; 
 	return make_response(request, .OK, []Header{{"Content-Type", content_type}, NOSNIFF}, body)
 }
 
+// A mount serves either a directory or files the application holds in memory
+// (for example `#load_directory`), never both and never neither.
 Asset_Mount :: struct {
 	directory, prefix: string,
+	// Borrowed for the server's lifetime. Each name is '/'-separated and relative
+	// to the mount; see embedded_name. Hidden names and .jsx sources are skipped
+	// as in a directory, and a repeated name refuses the mount. Development
+	// serves these prepared bytes too, since nothing on disk can change them.
+	files:             []Embedded_File,
 }
+// What `#load_directory` yields: a name and immutable bytes.
+Embedded_File :: rt.Load_Directory_File
 // Preloaded bytes plus the ETag computed once at preload.
 Asset_File :: Prepared_Representation
 Asset_Cache :: struct {
@@ -737,6 +747,8 @@ Asset_Cache :: struct {
 	files:          map[string]Asset_File,
 	// Effective limit also applies to development reads of changed/new files.
 	max_file_bytes: int,
+	// Identity bodies are the application's embedded bytes, not owned here.
+	borrowed:       bool,
 }
 Asset_Limits :: struct {
 	max_mounts, max_files, max_entries, max_file_bytes, max_total_bytes: int,
@@ -866,7 +878,9 @@ destroy_assets :: proc(caches: ^[]Asset_Cache, allocator: mem.Allocator) {
 	for cache in old {
 		for key, value in cache.files {
 			delete(key, allocator)
-			delete(value.body, allocator)
+			if !cache.borrowed {
+				delete(value.body, allocator)
+			}
 			destroy_encoded_representation(value, allocator)
 		}
 
@@ -889,7 +903,7 @@ preload_mount :: proc(
 	counts: ^Asset_Counts,
 	allocator: mem.Allocator,
 ) -> Asset_Error {
-	if mount.directory == "" {
+	if (mount.directory == "") == (len(mount.files) == 0) {
 		return {kind = .Invalid_Mount}
 	}
 	prefix := mount.prefix
@@ -901,6 +915,9 @@ preload_mount :: proc(
 	   !strings.has_suffix(prefix, "/") ||
 	   !module_relative_ok(prefix[1:len(prefix) - 1]) {
 		return {kind = .Invalid_Mount}
+	}
+	if len(mount.files) > 0 {
+		return preload_files(cache, mount.files, prefix, l, counts, allocator)
 	}
 	scratch: mem.Dynamic_Arena
 	mem.dynamic_arena_init(&scratch)
@@ -1107,6 +1124,101 @@ preload_directory :: proc(
 	if ie != nil {
 		return {kind = .Unavailable, io = ie}
 	}
+	return {}
+}
+
+// The in-memory twin of preload_directory: the same name filter, limits,
+// content types, encodings and validators, with the identity bytes borrowed.
+// A name that would leave the mount is .Outside_Mount; a repeated name is
+// .Invalid_Mount.
+preload_files :: proc(
+	cache: ^Asset_Cache,
+	files: []Embedded_File,
+	prefix: string,
+	l: Asset_Limits,
+	counts: ^Asset_Counts,
+	allocator: mem.Allocator,
+) -> Asset_Error {
+	ae: mem.Allocator_Error
+	cache.mount.prefix, ae = strings.clone(prefix, allocator)
+	if ae != nil || raw_data(cache.mount.prefix) == nil {
+		return {kind = .Allocation_Failed, allocation = ae}
+	}
+	cache.mount.files = files
+	cache.max_file_bytes = l.max_file_bytes
+	cache.borrowed = true
+	cache.files = make(map[string]Asset_File, allocator)
+
+	for file in files {
+		counts.entries += 1
+
+		if counts.entries > l.max_entries {
+			return {kind = .Entry_Limit, limit = l.max_entries, observed = counts.entries}
+		}
+
+		skip, valid := embedded_name(file.name)
+
+		if !valid {
+			return {kind = .Outside_Mount}
+		}
+
+		if skip || jsx_source(file.name) {
+			continue
+		}
+
+		if counts.files == l.max_files {
+			return {kind = .File_Limit, limit = l.max_files, observed = counts.files + 1}
+		}
+
+		if _, duplicate := cache.files[file.name]; duplicate {
+			return {kind = .Invalid_Mount}
+		}
+
+		// The same verdicts read_limited gives a file of this size on disk.
+		remaining := l.max_total_bytes - counts.bytes
+		body := file.data
+
+		if len(body) > l.max_file_bytes || len(body) > remaining {
+			if len(body) > remaining && remaining < l.max_file_bytes {
+				return {
+					kind = .Total_Bytes,
+					limit = l.max_total_bytes,
+					observed = counts.bytes + min(len(body), max(int) - counts.bytes),
+				}
+			}
+
+			return {kind = .File_Bytes, limit = l.max_file_bytes, observed = len(body)}
+		}
+
+		key, ke := strings.clone(file.name, allocator)
+
+		if ke != nil || raw_data(key) == nil {
+			return {kind = .Allocation_Failed, allocation = ke}
+		}
+
+		if me := reserve(&cache.files, 2 * (len(cache.files) + 1)); me != nil {
+			delete(key, allocator)
+			return {kind = .Allocation_Failed, allocation = me}
+		}
+
+		prepared, extra := prepare_encoded_representation(
+			body,
+			asset_content_type(file.name),
+			allocator,
+			remaining - len(body),
+		)
+		inserted, me := map_insert(&cache.files, key, prepared)
+
+		if me != nil || inserted == nil {
+			destroy_encoded_representation(prepared, allocator)
+			delete(key, allocator)
+			return {kind = .Allocation_Failed, allocation = me}
+		}
+
+		counts.files += 1
+		counts.bytes += len(body) + extra
+	}
+
 	return {}
 }
 

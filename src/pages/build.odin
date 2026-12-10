@@ -28,6 +28,9 @@ Template_Variant :: struct {
 	// against module_url as for any other application module.
 	source_file, module_url: string,
 	recovery_label:          string,
+	// Instead of source_file, the JSX text itself, for example from #load.
+	// Exactly one of the two. Development rebuilds see the same text.
+	source:                  string,
 }
 
 Compiled_Page :: struct {
@@ -307,26 +310,19 @@ prepare_templates :: proc(
 				return false
 			}
 			languages[variant.language] = true
-			source, read := assets.read_limited(variant.source_file, l.max_file_bytes, allocator)
-			if read.kind != .None {
-				log.errorf(
-					"Cannot read %s (limit %d bytes): %v %v",
-					variant.source_file,
-					l.max_file_bytes,
-					read.kind,
-					read.io,
-				)
+			source, name, read := variant_source(variant, l.max_file_bytes, allocator)
+			if !read {
 				return false
 			}
 			template, diagnostic := jsx.compile_page_template(
-				string(source),
-				variant.source_file,
+				source,
+				name,
 				allocator,
 			)
 			if diagnostic.message != "" || !template.supported {
 				log.errorf(
 					"Cannot compile template %s: %s",
-					variant.source_file,
+					name,
 					diagnostic.message,
 				)
 				return false

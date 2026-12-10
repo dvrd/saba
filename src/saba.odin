@@ -454,6 +454,8 @@ legacy_dispatch :: proc(data: rawptr, input: ^application.Dispatch_Context) -> c
 }
 
 Asset_Mount :: assets.Asset_Mount
+// A mount's in-memory file: `#load_directory` yields a slice of these.
+Embedded_File :: assets.Embedded_File
 Asset_Limits :: assets.Asset_Limits
 prepare_assets :: assets.prepare_assets
 serve_assets :: assets.serve_assets

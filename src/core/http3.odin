@@ -1572,6 +1572,44 @@ http3_coding_install :: proc(
 	return result, true
 }
 
+// A job the pool refused: the response goes out as the handler made it, with
+// the Vary content_coding_prepare adds when its encoder limit refuses one. The
+// job was never submitted, so http3_coding_drop frees it.
+@(private = "file")
+http3_coding_plain :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> (Response, Deferred_Step) {
+	prepared := cast(^Content_Coding_Prepared)state.work.data
+	if prepared == nil {
+		return {}, .Failed
+	}
+
+	headers, headers_ok := clone_headers(prepared.response.headers, io.allocator)
+	trailers, trailers_ok := clone_headers(prepared.response.trailers, io.allocator)
+	if !headers_ok || !trailers_ok {
+		return {}, .Failed
+	}
+
+	if !vary_lists_encoding(headers) {
+		varied, error := make([]Header, len(headers) + 1, io.allocator)
+		if error != nil {
+			return {}, .Failed
+		}
+		copy(varied, headers)
+		varied[len(headers)] = {"Vary", "Accept-Encoding"}
+		headers = varied
+	}
+
+	result := prepared.response
+	result.headers = headers
+	result.trailers = trailers
+	result.body = prepared.original
+	result.stream = state.stream
+	result.upgrade = state.upgrade
+	result.deferred = {}
+	state.stream = {}
+	state.upgrade = {}
+	return result, .Ready
+}
+
 @(private = "file")
 http3_coding_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred_Step) {
 	state := cast(^Http3_Coding_State)data
@@ -1581,7 +1619,7 @@ http3_coding_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred
 			if error == .Expired {
 				return {status = .Gateway_Timeout, close_connection = true}, .Ready
 			}
-			return {status = .Service_Unavailable}, .Ready
+			return http3_coding_plain(state, io)
 		}
 	}
 

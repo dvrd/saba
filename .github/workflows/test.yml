@@ -19,10 +19,13 @@ jobs:
         with:
           path: saba
 
+      # The fork's work lives on experimental; its default branch lags far behind
+      # and lacks core:net APIs the locked async needs.
       - name: Checkout Odin
         uses: actions/checkout@v7
         with:
           repository: dvrd/Odin
+          ref: experimental
           path: Odin
 
       - name: Odin revision

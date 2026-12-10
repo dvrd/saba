@@ -132,6 +132,7 @@ prepare_legacy_pages :: proc(config: Page_Mount, development: bool, allocator: m
 	entry_count := 0
 
 	if root == "" {
+		seen := make(map[string]struct{}, context.temp_allocator)
 		for file in config.files {
 			entry_count += 1
 			if entry_count > l.max_entries {
@@ -146,6 +147,11 @@ prepare_legacy_pages :: proc(config: Page_Mount, development: bool, allocator: m
 			if skip || !strings.has_suffix(file.name, ".jsx") {
 				continue
 			}
+			if file.name in seen {
+				log.errorf("In-memory page %q is given more than once", file.name)
+				return {}, false
+			}
+			seen[file.name] = {}
 			if !add_page_route(&cache, &routes, file.name, l, allocator) {
 				return {}, false
 			}

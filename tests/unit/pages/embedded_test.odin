@@ -86,6 +86,7 @@ legacy_pages_refuse_mixed_or_missing_sources :: proc(t: ^testing.T) {
 			{files = {{"../index.jsx", page}}, shell_source = EMBEDDED_SHELL, module_prefix = "/m/"},
 			{files = files, shell_source = EMBEDDED_SHELL, module_prefix = "/m/", limits = {max_file_bytes = 8}},
 			{files = {{"a.jsx", page}, {"b.jsx", page}}, shell_source = EMBEDDED_SHELL, module_prefix = "/m/", limits = {max_files = 1}},
+			{files = {{"about.jsx", page}, {"about.jsx", page}}, shell_source = EMBEDDED_SHELL, module_prefix = "/m/"},
 		}) {
 		quiet :: proc(mount: pages.Page_Mount, allocator: mem.Allocator) -> bool {
 			context.logger = log.nil_logger()
@@ -94,6 +95,24 @@ legacy_pages_refuse_mixed_or_missing_sources :: proc(t: ^testing.T) {
 		}
 		testing.expectf(t, !quiet(mount, allocator), "%v prepared", mount)
 	}
+}
+
+// Two different names for one route are a directory case, not a repeat.
+@(test)
+legacy_pages_keep_a_directory_index_over_a_sibling :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	page := transmute([]u8)string(EMBEDDED_PAGE)
+	mount := pages.Page_Mount {
+		files         = {{"about.jsx", page}, {"about/index.jsx", page}},
+		shell_source  = EMBEDDED_SHELL,
+		module_prefix = "/m/",
+	}
+	context.logger = log.nil_logger()
+	_, prepared := pages.prepare_pages(mount, false, allocator)
+	testing.expect(t, prepared)
 }
 
 // A template given as text builds the same documents, under the same generation,

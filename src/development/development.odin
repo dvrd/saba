@@ -594,6 +594,12 @@ reload_html_response :: proc(response: Response) -> bool {
 	}
 
 	for header in response.headers {
+		if strings.equal_fold(header.name, "Content-Encoding") && !strings.equal_fold(strings.trim_space(header.value), "identity") {
+			return false
+		}
+	}
+
+	for header in response.headers {
 		if !strings.equal_fold(header.name, "Content-Type") {
 			continue
 		}
@@ -610,17 +616,19 @@ reload_html_response :: proc(response: Response) -> bool {
 	return false
 }
 
+// Adds the reload client before the document's `</head>`. A body with no head
+// (a fragment) is left as it is. false only when memory runs out.
 inject_reload_client :: proc(html: []u8, allocator := context.allocator) -> (injected: []u8, ok: bool) {
 	if strings.contains(string(html), RELOAD_CLIENT_TAG) {
 		return nil, true
 	}
 
-	position := strings.index(string(html), "</head>")
+	position := index_ascii_fold(string(html), "</head>")
 
 	if position < 0 {
-		log.error("Missing </head> in development HTML")
+		log.debug("Development HTML has no </head>; the reload client is not added")
 
-		return nil, false
+		return nil, true
 	}
 
 	development_html, allocation_err := make([]u8, len(html) + len(RELOAD_CLIENT_TAG), allocator)
@@ -637,6 +645,31 @@ inject_reload_client :: proc(html: []u8, allocator := context.allocator) -> (inj
 	copy(injected[used:], html[position:])
 
 	return injected, true
+}
+
+@(private = "file")
+index_ascii_fold :: proc(haystack, needle: string) -> int {
+	fold :: proc(b: u8) -> u8 {
+		return b + 32 if b >= 'A' && b <= 'Z' else b
+	}
+
+	for start in 0 ..= len(haystack) - len(needle) {
+		matched := true
+
+		for offset in 0 ..< len(needle) {
+			if fold(haystack[start + offset]) != fold(needle[offset]) {
+				matched = false
+
+				break
+			}
+		}
+
+		if matched {
+			return start
+		}
+	}
+
+	return -1
 }
 
 web_signature :: proc(directory: string, cache: ^Signature_Cache = nil, skip_build_archives := false) -> (signature: u64, ok: bool) {

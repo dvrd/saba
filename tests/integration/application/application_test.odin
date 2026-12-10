@@ -74,6 +74,34 @@ application_builtin_priority_and_development_injection :: proc(t: ^testing.T) {
 	testing.expect(t, len(runtime_response.body) > 0)
 }
 
+// A coded body cannot be edited, so development serves it as the handler wrote it.
+@(test)
+application_leaves_coded_html_alone_in_development :: proc(t: ^testing.T) {
+	state := State {
+		config = {
+			development = true,
+			server = {handler = proc(_: rawptr, _: ^core.Connection, r: ^core.Request) -> core.Response {
+					return core.make_response(
+						r,
+						.OK,
+						{{"Content-Type", "text/html"}, {"Content-Encoding", "gzip"}},
+						transmute([]u8)string("\x1f\x8b\x08\x00"),
+					)
+				}},
+		},
+	}
+	request := core.Request {
+		method    = "GET",
+		path      = "/coded",
+		allocator = context.temp_allocator,
+	}
+	connection: core.Connection
+	response := handle_request(&state, &connection, &request)
+	testing.expect_value(t, response.status, .OK)
+	testing.expect_value(t, len(response.body), 4)
+	testing.expect(t, len(response.body) == 4 && response.body[0] == 0x1f && response.body[1] == 0x8b && response.body[2] == 0x08 && response.body[3] == 0x00)
+}
+
 // A streamed page produces its bytes later. Its body is not the document, so
 // the reload client is not spliced into it.
 @(test)

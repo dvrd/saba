@@ -339,6 +339,26 @@ reload_client_is_injected_once_into_successful_html :: proc(t: ^testing.T) {
 	testing.expect(t, again_ok && again == nil, "a page that already loads the client is left alone")
 }
 
+// HTML the injector cannot edit is served as it is: a coded body, a fragment
+// with no head, and a head written in capitals is still found.
+@(test)
+reload_client_leaves_html_it_cannot_edit :: proc(t: ^testing.T) {
+	coded := []Header{{"Content-Type", "text/html"}, {"Content-Encoding", "br"}}
+	testing.expect(t, !reload_html_response({status = .OK, headers = coded}))
+	identity := []Header{{"Content-Type", "text/html"}, {"content-encoding", " Identity "}}
+	testing.expect(t, reload_html_response({status = .OK, headers = identity}))
+
+	fragment, fragment_ok := inject_reload_client(transmute([]u8)string("<li>row</li>"), context.temp_allocator)
+	testing.expect(t, fragment_ok && fragment == nil, "a fragment with no head is left alone")
+
+	capitals, capitals_ok := inject_reload_client(
+		transmute([]u8)string("<HTML><HEAD></HEAD><BODY></BODY></HTML>"),
+		context.temp_allocator,
+	)
+	testing.expect(t, capitals_ok)
+	testing.expect_value(t, string(capitals), "<HTML><HEAD>" + RELOAD_CLIENT_TAG + "</HEAD><BODY></BODY></HTML>")
+}
+
 @(test)
 reload_socket_accepts_only_close_codes_a_peer_may_send :: proc(t: ^testing.T) {
 	for code in ([]u16{1000, 1001, 1002, 1003, 1007, 1011, 1014, 3000, 4999}) {

@@ -706,7 +706,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		headers[count] = {
 			name          = name,
 			value         = value,
-			never_indexed = name == "set-cookie" || name == "authorization",
+			never_indexed = response_field_sensitive(name),
 		}
 		count += 1
 	}

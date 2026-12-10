@@ -193,6 +193,12 @@ h2w_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> Respo
 			headers = headers,
 			stream = {data = new(bool, request.allocator), next = h2w_hop_stream_next, content_length = 10},
 		}
+	case "/cookie":
+		headers := make([]Header, 3, request.allocator)
+		headers[0] = {"Set-Cookie", "session=abc; HttpOnly"}
+		headers[1] = {"Authorization", "Bearer token"}
+		headers[2] = {"X-Plain", "yes"}
+		return {status = .OK, headers = headers, body = transmute([]u8)string("ok")}
 	case "/redirect-tunnel":
 		return {status = .Found, upgrade = {data = state, resume = h2w_tunnel, drop = proc(_: rawptr) {}}}
 	case "/trailer-echo":

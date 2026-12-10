@@ -339,6 +339,62 @@ h2_streamed_connection_specific_response_headers_are_dropped :: proc(t: ^testing
 	})
 }
 
+// Cookies and credentials a response sets are sent never indexed, so no
+// HPACK table along the way keeps them.
+@(test)
+h2_credentials_are_never_indexed :: proc(t: ^testing.T) {
+	state := H2W_Server {
+		idle = H2W_PATIENCE,
+	}
+	h2w_run(t, &state, proc(t: ^testing.T, state: ^H2W_Server, peer: ^H2W_Peer) {
+		decoder: H2W_Decoder
+		h2w_decoder_init(&decoder)
+		defer h2w_decoder_destroy(&decoder)
+		wire: [dynamic]u8
+		defer delete(wire)
+		h2w_get(&wire, 1, "/cookie")
+		if !testing.expect(t, h2w_preface(peer) && h2w_send(peer, wire[:])) {
+			return
+		}
+		headers := false
+		for {
+			frame, ok := h2w_next(peer, true)
+			if !testing.expect(t, ok && frame.kind != 7, "connection ended before the response") {
+				return
+			}
+			if frame.stream != 1 {
+				continue
+			}
+			if !testing.expect(t, frame.kind != 3, "the response was reset") {
+				return
+			}
+			if frame.kind == 1 {
+				fields, decoded := h2w_decode(&decoder, frame)
+				if !testing.expect(t, decoded, "undecodable response field section") {
+					return
+				}
+				headers = true
+				seen := 0
+				for field in fields {
+					switch field.name {
+					case "set-cookie", "authorization":
+						seen += 1
+						testing.expectf(t, field.never_indexed, "%s was indexed", field.name)
+					case "x-plain":
+						seen += 1
+						testing.expect(t, !field.never_indexed, "x-plain was sent never indexed")
+					}
+				}
+				testing.expect_value(t, seen, 3)
+			}
+			if frame.kind <= 1 && frame.flags & 1 != 0 {
+				break
+			}
+		}
+		testing.expect(t, headers, "no response field section")
+	})
+}
+
 // An extended CONNECT the server cannot take is refused before any handler
 // runs: one that ends its stream at once, and one whose target no handler
 // expects (an empty :path, which the engine admits for a non-HTTP scheme).

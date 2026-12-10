@@ -11,6 +11,14 @@ function reveal(recovery) {
   recovery.style.animation = "none";
 }
 
+function deepFreeze(value) {
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value)) deepFreeze(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 export function startPage(generation, route, locale, attach) {
   const host = document.querySelector("[data-saba-host]");
   const recovery = document.querySelector("[data-saba-recover]");
@@ -27,7 +35,9 @@ export function startPage(generation, route, locale, attach) {
   }
   let dispose;
   try {
-    dispose = attach(host, {params: Object.freeze(params)});
+    const embedded = document.querySelector("script[data-saba-data]");
+    const data = embedded ? deepFreeze(JSON.parse(embedded.textContent)) : undefined;
+    dispose = attach(host, {params: Object.freeze(params), data});
   } catch (error) {
     // The static document stays as served. It is no longer waiting for anything.
     host.removeAttribute("aria-busy");

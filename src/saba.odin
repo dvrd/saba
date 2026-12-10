@@ -478,6 +478,7 @@ MUTATIONS_URL :: modules.MUTATIONS_URL
 EDITOR_URL :: modules.EDITOR_URL
 Page_Mount :: pages.Page_Mount
 Template_Build :: pages.Template_Build
+Page_Host :: pages.Page_Host
 Compiled_Page :: pages.Compiled_Page
 Template_Variant :: pages.Template_Variant
 prepare_pages :: pages.prepare_pages

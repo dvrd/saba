@@ -82,7 +82,7 @@ delivery_prepare :: proc(
 	bool,
 ) {
 	mods, ok := modules.prepare_module_mounts(
-		{{directory = fixture.work, prefix = "/ui/"}},
+		{{directory = fixture.work, prefix = "/ui/", isolate_failures = fixture.mount.templates.isolate_page_failures}},
 		false,
 		allocator,
 	)

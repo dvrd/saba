@@ -219,6 +219,27 @@ below.
   With `Compiled_Page.host = .Body` it attaches to body itself, so the page's
   root nodes are body's children. The startup script finds the host by its
   `data-saba-host` attribute.
+- **Page head.** `Template_Build.head`, `Compiled_Page.head` and
+  `Template_Variant.head` add trusted HTML to the document head in that
+  order, after the title and before Saba's module preloads: stylesheets,
+  `color-scheme`, a favicon, font preloads, a script that runs before first
+  paint. Saba refuses a head that sets title, base, charset, html, head or
+  body, or that passes 64 KiB.
+- **Variant data.** `Template_Variant.data` is JSON embedded in that
+  variant's document and passed to the page, frozen, as `props.data`. It is
+  checked at build time and is the same for every request that selects the
+  variant, such as one language's texts.
+- **Externals and aliases.** `Template_Build.externals` lists same-origin
+  modules the application serves itself, as root-absolute paths or prefixes
+  ending in `/`. An import that resolves to one stays as written, so the page
+  shares one module instance with the application's other pages; it is not
+  bundled, preloaded or versioned. An alias key ending in `/` replaces that
+  prefix; an exact key wins, then the longest prefix.
+- **Failure isolation.** With `Template_Build.isolate_page_failures` and
+  `Module_Mount.isolate_failures`, a page or JSX module that fails to read,
+  compile or link is logged, and the page's route answers 503 with
+  `Retry-After` after its `authorize` hook runs. Every other route still
+  serves. A configuration error fails the build either way.
 - **Page hooks.** `language` and `authorize` receive `Compiled_Page.data`
   before the request, as a core handler receives its `handler_data`.
 - **Recovery link.** The served document carries a reload link with the

@@ -38,8 +38,8 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 | 024 | Architecture excerpts cite the current lines | P3 | M | — | codex | DONE (grok) |
 | 025 | Distribution note is not this tree's import map | P3 | S | — | codex | DONE (codex) |
 | 026 | A development rebuild does not compress linker input | P2 | M | — | codex | DONE (grok) |
-| 027 | A compiled page declares its own head | P1 | M | — | claude:opus | TODO |
-| 028 | A page that fails to compile answers 503 on its own | P1 | M | — | claude:opus | TODO |
+| 027 | A compiled page declares its own head | P1 | M | — | claude:opus | DONE |
+| 028 | A page that fails to compile answers 503 on its own | P1 | M | — | claude:opus | DONE |
 
 Suggested first wave, because later checks depend on it: 001 through 007, then 009 before 010, 006 before 011, 007 before 012. 013 through 026 can run beside that wave except where a note below says otherwise. Do not dispatch all 26 at once.
 

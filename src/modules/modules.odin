@@ -211,6 +211,10 @@ Module_Mount :: struct {
 	// Mount-relative files or directories that are not browser modules, for
 	// example "server" or "tools/build.js". They are neither compiled nor served.
 	exclude:   []string,
+	// A JSX module that fails to compile is logged and left out instead of
+	// failing every mount. Pair it with Template_Build.isolate_page_failures,
+	// so a page that imports the module answers 503 and the rest still serves.
+	isolate_failures: bool,
 }
 
 module_excluded :: proc(exclude: []string, relative: string) -> bool {
@@ -470,7 +474,12 @@ prepare_module_mounts :: proc(
 			exclude[at], _ = strings.clone(entry, allocator)
 		}
 
-		prepared[index].mount = {directory = root, prefix = owned_prefix, exclude = exclude}
+		prepared[index].mount = {
+			directory        = root,
+			prefix           = owned_prefix,
+			exclude          = exclude,
+			isolate_failures = mount.isolate_failures,
+		}
 		if !development && !compile_module_directory(&prepared[index], allocator, l, &counts, encode) {
 			return nil, false
 		}
@@ -560,12 +569,16 @@ compile_module_directory :: proc(
 
 			if transform_error.message != "" {
 				log.errorf(
-					"%s:%d:%d: %s",
+					"%s:%d:%d: %s%s",
 					transform_error.file,
 					transform_error.line,
 					transform_error.column,
 					transform_error.message,
+					"; the module is left out" if cache.mount.isolate_failures else "",
 				)
+				if cache.mount.isolate_failures {
+					continue
+				}
 				return false
 			}
 

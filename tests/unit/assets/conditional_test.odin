@@ -82,7 +82,7 @@ asset_get_head_and_conditional_snapshot_preserve_path_checks :: proc(t: ^testing
 	defer delete(directory)
 	defer os.remove_all(directory)
 	asset_test_write(directory, "ok.txt", "old")
-	caches, error := prepare_assets_bounded({{directory, ""}}, {}, context.allocator)
+	caches, error := prepare_assets_bounded({{directory = directory}}, {}, context.allocator)
 	assert(error.kind == .None)
 	defer destroy_assets(&caches, context.allocator)
 	arena: mem.Dynamic_Arena

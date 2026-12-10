@@ -41,9 +41,11 @@ async function verify() {
   const frame = document.createElement('iframe');
   await loaded(frame, () => { frame.src = '/product'; document.body.append(frame); });
   let doc = frame.contentDocument;
-  const host = doc.getElementById('app'), heading = doc.querySelector('h1');
+  const host = doc.querySelector('[data-saba-host]'), heading = doc.querySelector('h1');
+  check(frame.contentWindow.getComputedStyle(doc.body).backgroundColor === 'rgb(1, 2, 3)', 'The page head did not style the first paint');
+  check(frame.contentWindow.getComputedStyle(doc.querySelector('[data-saba-recover]')).visibility === 'hidden', 'The recovery link showed before it was needed');
   const preloads = [...doc.querySelectorAll('link[rel="modulepreload"]')].map(link => new URL(link.href).pathname);
-  const entry = new URL(doc.querySelector('script').src).pathname;
+  const entry = new URL(doc.querySelector('script[src]').src).pathname;
   check(waiting(host) && heading.textContent === 'Product A' && !doc.querySelector('[data-saba-recover]').hidden, 'Release A must be readable before its entry runs');
   check(preloads.length > 2 && !preloads.some(url => /details|nested/.test(url)), 'Optional modules must stay outside the startup preloads');
   // WebKit can fire the document's load event before its module preloads
@@ -57,6 +59,7 @@ async function verify() {
   check(transfers[entry] === 0 && preloads.every(url => transfers[url] === 1), 'Held A must preload each startup dependency once without fetching its entry: ' + JSON.stringify({entry, preloads, transfers}));
   await publish();
   check(await release(doc), 'Retained A entry failed to load after B published');
+  check(doc.querySelector('#data').textContent === 'A', 'A did not receive its embedded data');
   check(doc.querySelector('h1') === heading && active(host) && doc.querySelector('[data-saba-recover]').hidden && doc.querySelector('#version').textContent === 'A', 'A document attached with a different release or replaced its heading');
   await nextClick(doc);
   check(doc.querySelector('output').textContent === 'details A', 'Delayed optional import or nested import came from a different release');
@@ -67,15 +70,17 @@ async function verify() {
 
   await loaded(frame, () => { frame.src = '/product'; });
   doc = frame.contentDocument;
-  check(doc.querySelector('h1').textContent === 'Product B' && waiting(doc.getElementById('app')), 'Expected delayed B document');
+  check(doc.querySelector('h1').textContent === 'Product B' && waiting(doc.querySelector('[data-saba-host]')), 'Expected delayed B document');
   await publish();
   check(!await release(doc), 'Retired B entry must fail to load');
   const recover = doc.querySelector('[data-saba-recover]');
-  check(waiting(doc.getElementById('app')) && !recover.hidden && doc.querySelector('h1').textContent === 'Product B', 'Missing startup module lost the readable B document or its recovery link');
+  check(waiting(doc.querySelector('[data-saba-host]')) && !recover.hidden && doc.querySelector('h1').textContent === 'Product B', 'Missing startup module lost the readable B document or its recovery link');
   await loaded(frame, () => recover.click());
   doc = frame.contentDocument;
-  const c = doc.getElementById('app');
+  const c = doc.querySelector('[data-saba-host]');
   check(active(c) && doc.querySelector('#version').textContent === 'C', 'Native recovery navigation failed to activate C');
+  check(c === doc.body && c.firstElementChild.localName === 'main' && !doc.getElementById('app'), 'C did not attach to body');
+  check(doc.querySelector('#data').textContent === 'C', 'C did not receive its embedded data');
   const output = doc.querySelector('output');
   const message = output.textContent;
   await publish();

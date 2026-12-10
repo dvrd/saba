@@ -18,6 +18,7 @@ Module_Linker :: struct {
 	allocator:     mem.Allocator,
 	aliases:       map[string]string,
 	externals:     []string,
+	same_origin:   []string,
 	startup:       map[string][]string,
 }
 
@@ -107,6 +108,36 @@ module_script :: proc(key: string) -> bool {
 	return strings.has_suffix(key, ".js") || strings.has_suffix(key, ".mjs")
 }
 
+resolve_alias :: proc(aliases: map[string]string, specifier: string) -> string {
+	if alias, ok := aliases[specifier]; ok {
+		return alias
+	}
+	best := ""
+	for key in aliases {
+		if strings.has_suffix(key, "/") && strings.has_prefix(specifier, key) && len(key) > len(best) {
+			best = key
+		}
+	}
+	if best == "" {
+		return specifier
+	}
+	return strings.concatenate({aliases[best], specifier[len(best):]}, context.allocator)
+}
+
+same_origin_external :: proc(externals: []string, path: string) -> bool {
+	// The build generates each page's view beside its module_url. It exists
+	// only in the generation, so no external may claim it.
+	if strings.has_prefix(slashpath.base(path), GENERATED_VIEW_PREFIX) {
+		return false
+	}
+	for external in externals {
+		if path == external || (strings.has_suffix(external, "/") && strings.has_prefix(path, external)) {
+			return true
+		}
+	}
+	return false
+}
+
 link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 	if key in build.output {
 		return true
@@ -165,10 +196,7 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 			start = int(site.loc.end)
 			continue
 		}
-		path := site.path
-		if alias, ok := build.aliases[path]; ok {
-			path = alias
-		}
+		path := resolve_alias(build.aliases, site.path)
 		allowed_external := false
 		for allowed in build.externals {
 			if allowed == path && strings.has_prefix(allowed, "https://") {
@@ -195,6 +223,12 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 		}
 		if !strings.has_prefix(path, "/") {
 			path = slashpath.join({slashpath.dir(key), path})
+		}
+		if same_origin_external(build.same_origin, path) {
+			strings.write_string(&out, source[start:site.loc.start])
+			strings.write_string(&out, js_literal(path, context.allocator))
+			start = int(site.loc.end)
+			continue
 		}
 		// Build graph keys outlive the parser arena that owns the specifier.
 		target, valid := document_path(path, build.allocator, borrow_plain = false)

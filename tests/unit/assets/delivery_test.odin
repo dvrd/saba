@@ -33,7 +33,7 @@ representations_forbid_content_sniffing :: proc(t: ^testing.T) {
 		path      = "/assets/upload.bin",
 		allocator = allocator,
 	}
-	caches, ok := prepare_assets({{directory, ""}}, allocator)
+	caches, ok := prepare_assets({{directory = directory}}, allocator)
 	if !testing.expect(t, ok) {
 		return
 	}
@@ -73,7 +73,7 @@ component_sources_are_private_in_any_case :: proc(t: ^testing.T) {
 	mem.dynamic_arena_init(&arena)
 	defer mem.dynamic_arena_destroy(&arena)
 	allocator := mem.dynamic_arena_allocator(&arena)
-	caches, ok := prepare_assets({{directory, ""}}, allocator)
+	caches, ok := prepare_assets({{directory = directory}}, allocator)
 	if !testing.expect(t, ok) {
 		return
 	}

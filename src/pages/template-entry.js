@@ -1,12 +1,35 @@
 // A literal import may outlive the deployment's asset retention period.
 export function unavailable(error) {
-  const recovery = document.querySelector("[data-saba-recover]");
-  if (recovery) recovery.hidden = false;
+  reveal(document.querySelector("[data-saba-recover]"));
   throw error;
 }
 
+// The served style keeps the link invisible for a while; a failure shows it now.
+function reveal(recovery) {
+  if (!recovery) return;
+  recovery.hidden = false;
+  recovery.style.animation = "none";
+}
+
+function deepFreeze(value) {
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value)) deepFreeze(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 export function startPage(generation, route, locale, attach) {
-  const host = document.getElementById("app");
+  try {
+    start(generation, route, locale, attach);
+  } catch (error) {
+    reveal(document.querySelector("[data-saba-recover]"));
+    throw error;
+  }
+}
+
+function start(generation, route, locale, attach) {
+  const host = document.querySelector("[data-saba-host]");
   const recovery = document.querySelector("[data-saba-recover]");
   if (!host || host.dataset.generation !== generation || host.dataset.route !== route ||
       document.documentElement.lang !== locale || !recovery) throw new Error("Incompatible page document.");
@@ -21,11 +44,13 @@ export function startPage(generation, route, locale, attach) {
   }
   let dispose;
   try {
-    dispose = attach(host, {params: Object.freeze(params)});
+    const embedded = document.querySelector("script[data-saba-data]");
+    const data = embedded ? deepFreeze(JSON.parse(embedded.textContent)) : undefined;
+    dispose = attach(host, {params: Object.freeze(params), data});
   } catch (error) {
     // The static document stays as served. It is no longer waiting for anything.
+    // reveal runs in startPage.
     host.removeAttribute("aria-busy");
-    recovery.hidden = false;
     throw error;
   }
   host.inert = false;

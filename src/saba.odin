@@ -454,6 +454,8 @@ legacy_dispatch :: proc(data: rawptr, input: ^application.Dispatch_Context) -> c
 }
 
 Asset_Mount :: assets.Asset_Mount
+// A mount's in-memory file: `#load_directory` yields a slice of these.
+Embedded_File :: assets.Embedded_File
 Asset_Limits :: assets.Asset_Limits
 prepare_assets :: assets.prepare_assets
 serve_assets :: assets.serve_assets
@@ -478,6 +480,7 @@ MUTATIONS_URL :: modules.MUTATIONS_URL
 EDITOR_URL :: modules.EDITOR_URL
 Page_Mount :: pages.Page_Mount
 Template_Build :: pages.Template_Build
+Page_Host :: pages.Page_Host
 Compiled_Page :: pages.Compiled_Page
 Template_Variant :: pages.Template_Variant
 prepare_pages :: pages.prepare_pages

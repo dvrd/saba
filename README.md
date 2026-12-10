@@ -215,11 +215,97 @@ below.
   off. Generations loaded this way live until `release_build`, which the
   facade calls; an application that prepares pages itself calls it once no
   request can reach the build.
+- **Page host.** A compiled page attaches to `<div id="app">` inside body.
+  With `Compiled_Page.host = .Body` it attaches to body itself, so the page's
+  root nodes are body's children. The startup script finds the host by its
+  `data-saba-host` attribute.
+- **Page head.** `Template_Build.head`, `Compiled_Page.head` and
+  `Template_Variant.head` add trusted HTML to the document head in that
+  order, after the title and before Saba's module preloads: stylesheets,
+  `color-scheme`, a favicon, font preloads, a script that runs before first
+  paint. Saba refuses a head that sets title, base, charset, html, head or
+  body, or that passes 64 KiB.
+- **Variant data.** `Template_Variant.data` is JSON embedded in that
+  variant's document and passed to the page, frozen, as `props.data`. It is
+  checked at build time and is the same for every request that selects the
+  variant, such as one language's texts.
+- **Externals and aliases.** `Template_Build.externals` lists same-origin
+  modules the application serves itself, as root-absolute paths or prefixes
+  ending in `/`. An import that resolves to one stays as written, so the page
+  shares one module instance with the application's other pages; it is not
+  bundled, preloaded or versioned. An alias key ending in `/` replaces that
+  prefix; an exact key wins, then the longest prefix.
+- **Failure isolation.** With `Template_Build.isolate_page_failures` and
+  `Module_Mount.isolate_failures`, a page or JSX module that fails to read,
+  compile or link is logged, and the page's route answers 503 with
+  `Retry-After` after its `authorize` hook runs. Every other route still
+  serves. A configuration error fails the build either way.
+- **Page hooks.** `language` and `authorize` receive `Compiled_Page.data`
+  before the request, as a core handler receives its `handler_data`.
+- **Recovery link.** The served document carries a reload link with the
+  variant's `recovery_label`, so a reader still has a way out when the entry
+  script never loads. It stays invisible for four seconds and shows at once if
+  startup fails. A page that starts in time hides it before it shows.
+- **Text holes.** A value the compiler can't prove is text is drawn between two
+  comment markers, so the element's `firstChild` is a comment. Write
+  `` {`${x}`} `` when the hole must be a single text node.
 - **Development source maps.** In development a module compiled from JSX ends
   with `//# sourceMappingURL=<module>.js.map`, and that URL serves a map
   whose file and source names are relative to it and which embeds the JSX
-  source. Production never serves or advertises a map, and compiled page
-  templates have no maps yet.
+  source. Module mounts never serve a map in production.
+- **Release source maps.** With `Template_Build.source_maps`, each module of a
+  build generation compiled from JSX, the page included, ends with
+  `//# sourceMappingURL=<module>.js.map`, and the generation serves that map
+  with the JSX source embedded. Turn it on only where the source may be
+  public. Lines map exactly; on a line whose import the build rewrote,
+  columns after the import are off by the length the URL grew.
+- **Followed and paged reads.** `partition.follow(key, owner, options)` in
+  `/__saba/reads.js` is a read whose key moves with `select(key)`. With
+  `keepPrevious: true` it keeps showing the value it had, as
+  `{status: "pending", value, previous: true}`, until the new key answers.
+  A denied read, an unverified restoration or a changed identity drops that
+  value, as does a denial of any key it came from. With
+  `nextCursor(page)`, `more()` reads the next page under `[...key, cursor]`
+  and appends it; `join(pages)` turns the pages into one value, and
+  `state().more.status` is `available`, `pending`, `error` or `end`. A page
+  already on its way is not asked for twice, `refresh()` and `select()`
+  start over, and a page for an older query or an older first page is
+  dropped. `settled()`, on a followed read or on a plain `read()` handle,
+  resolves with the first state that is not pending or refreshing,
+  including `closed` and `suspended`, so it never waits on a released read.
+  `select`, `refresh` and `more` return the same promise. It never rejects.
+- **Files held in memory.** An application that carries its web files in its
+  binary hands them to Saba instead of a directory, so nothing has to ship
+  beside the executable. `Asset_Mount.files` and `Module_Mount.files` take a
+  `[]Embedded_File` (a name relative to the mount, `/`-separated, and its
+  bytes), the type `#load_directory` yields, in place of `directory`. Legacy
+  pages take `Page_Mount.files` in place of `directory` and
+  `Page_Mount.shell_source` in place of `shell`, and a compiled page's
+  `Template_Variant.source` holds the JSX text in place of `source_file`
+  (`#load("ui/en.jsx", string)`). Each mount names exactly one of the two;
+  both or neither refuses the server at startup.
+
+  ```odin
+  web := #load_directory("web")
+  config.assets = {{files = web, prefix = "/assets/"}}
+  config.modules = {{files = web, prefix = "/ui/"}}
+  ```
+
+  `#load_directory` reads one directory level, so a nested tree is the
+  concatenation of several lists with their names prefixed (`img/logo.svg`).
+  In-memory files go through what a directory's files go through: the same
+  limits, content types, JSX compile, exclusions, encodings and validators,
+  so a request gets the same bytes and ETag. Hidden names (a `.DS_Store`
+  that `#load_directory` picked up) and `.jsx` sources in an asset mount are
+  skipped, as in a directory. A name no directory could hold (empty,
+  absolute, a trailing slash, an empty, `.` or `..` segment, a backslash, a
+  colon or a control character) or a name given twice refuses the mount.
+  Saba borrows the bytes, so they must outlive the server, as
+  `#load_directory` data does. Development serves in-memory files from the
+  build made at startup: modules are compiled once and have no source maps,
+  and an edit to them needs a new binary. Development still watches
+  `hot_reload_directory` (`web` when empty), which must exist; to edit while
+  the server runs, point the mounts at directories in development.
 
 ## Branches and releases
 

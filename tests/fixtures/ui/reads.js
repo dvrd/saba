@@ -82,6 +82,9 @@ export async function observeReads() {
   await detail.refresh();
   replicaRevision = 8;
   await versioned.confirm(["item", 42], {revision: 10});
+  // confirm publishes the committed value without reading its own key again.
+  check(detail.state().status === "ready" && detail.state().value.revision === 10, "confirm did not publish the committed detail");
+  await detail.refresh();
   check(detail.state().status === "error" && detail.state().value.revision === 10, "a stale replica replaced the committed detail");
   detail.release();
   const reopened = versioned.read(["item", 42], signal);

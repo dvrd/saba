@@ -30,7 +30,7 @@ measure :: proc(args: []string) {
 
 	if mode == "preload" {
 		error: assets.Asset_Error
-		caches, error = assets.prepare_assets_bounded({{directory, ""}}, {}, context.allocator)
+		caches, error = assets.prepare_assets_bounded({{directory = directory}}, {}, context.allocator)
 		assert(error.kind == .None)
 	} else if mode == "manifest" {
 		path := fmt.aprintf("%s.manifest", directory)

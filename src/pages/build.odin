@@ -11,6 +11,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:log"
 import "core:mem"
+import "core:net"
 import "core:os"
 import "core:path/slashpath"
 import "core:slice"
@@ -28,26 +29,82 @@ Template_Variant :: struct {
 	// against module_url as for any other application module.
 	source_file, module_url: string,
 	recovery_label:          string,
+	// Instead of source_file, the JSX text itself, for example from #load.
+	// Exactly one of the two. Development rebuilds see the same text.
+	source:                  string,
+	// HTML added to this variant's head, after the build's and the page's.
+	head:                    string,
+	// JSON embedded in this variant's document and passed to the page as
+	// props.data. It is validated at build time and is the same for every
+	// request that selects this variant.
+	data:                    string,
+}
+
+// Where a compiled page attaches. Element serves <div id="app"> inside body;
+// Body attaches to body itself, so the page's root nodes are body's children.
+Page_Host :: enum {
+	Element,
+	Body,
 }
 
 Compiled_Page :: struct {
 	// Example: /items/[id]. A literal route such as /items/new takes precedence.
 	path:       string,
 	variants:   []Template_Variant, // first is the default
-	language:   proc(request: ^Request) -> string,
-	authorize:  proc(request: ^Request) -> (denial: Response, allowed: bool),
+	// Both hooks receive data, as a core handler does.
+	language:   proc(data: rawptr, request: ^Request) -> string,
+	authorize:  proc(data: rawptr, request: ^Request) -> (denial: Response, allowed: bool),
+	data:       rawptr,
 	revalidate: bool, // false means no-store, even with a matching validator
 	vary:       string, // headers the application uses to select the representation
+	host:       Page_Host,
+	// HTML added to this page's head, after the build's head.
+	head:       string,
 }
+
+// The recovery link is in the document before any script runs, so it still
+// works when the entry never loads. It stays invisible for RECOVERY_DELAY
+// unless startup fails first; a page that starts in time never shows it.
+RECOVERY_STYLE :: `<style>@keyframes saba-recover{from{visibility:hidden}to{visibility:visible}}[data-saba-recover]{animation:saba-recover 0s 4s both}</style>`
+
+// Saba writes these itself; an application head may not.
+HEAD_REFUSED :: [?]string{"<title", "<base", "<meta charset", "<html", "</head", "<body"}
+HEAD_MAX_BYTES :: 64 * 1024
 
 Template_Build :: struct {
 	pages:               []Compiled_Page,
+	// HTML added to the head of every compiled page: stylesheets, favicons,
+	// color-scheme, font preloads, a script that must run before first paint.
+	// It is trusted markup and is not escaped. Each page and variant may add
+	// more; the order is build, page, variant, then Saba's module preloads.
+	head:                string,
 	// Add this directory to retained deployment storage to serve old builds
 	// across process restarts. Removing a retired archive takes effect on reload.
 	archive_directory:   string,
 	archive_retention:   Archive_Retention,
+	// A specifier matching a key is replaced by its value. A key ending in /
+	// replaces that prefix, so "@app/" -> "/web/" maps "@app/x.js" to
+	// "/web/x.js". An exact key wins over a prefix; the longest prefix wins.
 	aliases:             map[string]string,
+	// https:// modules that never change. They load from their own URL.
 	immutable_externals: []string,
+	// Same-origin modules the application serves itself, such as the modules
+	// its other pages already load. An entry is a root-absolute path, or a
+	// prefix ending in /. An import that resolves to one stays as written, so
+	// the page shares one module instance with the rest of the application.
+	// They are not bundled, preloaded or versioned with the generation.
+	externals:           []string,
+	// A page whose source cannot be read, compiled or linked answers 503 and
+	// is logged, and every other route still serves. Without it the build
+	// fails. A configuration error (path, language, label, module URL,
+	// limits) fails the build either way.
+	isolate_page_failures: bool,
+	// Each module compiled from JSX, including the page itself, ends with a
+	// sourceMappingURL naming <module>.js.map in the same generation. The map
+	// embeds the JSX source, so turn this on only where the source may be
+	// public. Lines map exactly; on a line whose import specifier the build
+	// rewrote, columns after the specifier are off by the URL's growth.
+	source_maps:         bool,
 }
 
 // How long superseded generations stay in archive_directory. Each build applies
@@ -70,6 +127,8 @@ Archive_Retention :: struct {
 
 Compiled_Document :: struct {
 	config:   Compiled_Page,
+	// The page's source could not be read, compiled or linked; it answers 503.
+	failed:   bool,
 	variants: map[string]assets.Prepared_Representation,
 }
 
@@ -192,6 +251,15 @@ prepare_templates :: proc(
 		log.error("Page limits are invalid")
 		return false
 	}
+	for external in config.externals {
+		if !strings.has_prefix(external, "/") ||
+		   strings.has_prefix(external, "//") ||
+		   strings.has_prefix(external, "/__saba/") ||
+		   strings.contains_any(external, "?#\\ ") {
+			log.errorf("Same-origin external %q must be a root-absolute path outside /__saba/", external)
+			return false
+		}
+	}
 	context.allocator = allocator
 	// Unpredictable, so no source text can already contain it.
 	nonce: [16]u8
@@ -205,13 +273,25 @@ prepare_templates :: proc(
 		allocator = allocator,
 		aliases   = config.aliases,
 		externals = config.immutable_externals,
+		same_origin = config.externals,
 		startup   = make(map[string][]string),
 	}
+	source_maps := make(map[string]string)
 	for mount in mounts {
+		sources: map[string][]u8
+		if config.source_maps && len(mount.mount.files) > 0 {
+			sources = make(map[string][]u8, context.temp_allocator)
+			for file in mount.mount.files {
+				sources[file.name] = file.data
+			}
+		}
 		for key, rep in mount.files {
 			url := fmt.aprintf("%s%s", mount.mount.prefix, key)
 			if url not_in linker.input {
 				linker.input[url] = string(rep.body)
+				if config.source_maps {
+					mount_source_map(&source_maps, mount, sources, key, url, l.max_file_bytes, allocator)
+				}
 			}
 		}
 	}
@@ -226,6 +306,7 @@ prepare_templates :: proc(
 	linker.input["/__saba/template-entry.js"] = BUILD_START
 
 	configs := make(map[string]Compiled_Page)
+	failed_pages := make(map[string]bool)
 	pending := make([dynamic]Pending_Document)
 	patterns := make([dynamic]string)
 	append(&patterns, ..cache.patterns)
@@ -279,6 +360,19 @@ prepare_templates :: proc(
 			return false
 		}
 		languages := make(map[string]bool)
+		failed := false
+		pending_before := len(pending)
+		linked_before: Linker_Keys
+		if config.isolate_page_failures {
+			linked_before = linker_keys(&linker)
+		}
+		// A content failure ends this page. With isolation it is logged and the
+		// page's own linker entries are dropped, so the generation never holds
+		// half a page; the remaining variants are still checked for configuration.
+		content_failed :: proc(isolate: bool, failed: ^bool) -> bool {
+			failed^ = true
+			return isolate
+		}
 		for variant, v in page.variants {
 			if variant.language == "" {
 				log.errorf("Compiled page %s: variant %d has no language", page.path, v)
@@ -307,33 +401,65 @@ prepare_templates :: proc(
 				return false
 			}
 			languages[variant.language] = true
-			source, read := assets.read_limited(variant.source_file, l.max_file_bytes, allocator)
-			if read.kind != .None {
+			head := strings.concatenate({config.head, page.head, variant.head})
+			if !head_ok(head) {
 				log.errorf(
-					"Cannot read %s (limit %d bytes): %v %v",
-					variant.source_file,
-					l.max_file_bytes,
-					read.kind,
-					read.io,
+					"Compiled page %s (%s): head must stay under %d bytes and leave title, base, charset, html, head and body to Saba",
+					page.path,
+					variant.language,
+					HEAD_MAX_BYTES,
 				)
 				return false
 			}
+			data_script := ""
+			if variant.data != "" {
+				if !json.is_valid(transmute([]u8)variant.data, .JSON) {
+					log.errorf("Compiled page %s (%s): data is not valid JSON", page.path, variant.language)
+					return false
+				}
+				// Valid JSON has < only inside strings, where \u003c means the same.
+				safe, _ := strings.replace_all(variant.data, "<", `\u003c`)
+				data_script = fmt.aprintf(`<script type="application/json" data-saba-data>%s</script>`, safe)
+			}
+			if (variant.source_file == "") == (variant.source == "") {
+				log.errorf(
+					"Template variant %s (%s) needs a source_file or a source, not both or neither",
+					variant.module_url,
+					variant.language,
+				)
+				return false
+			}
+			if failed {
+				continue
+			}
+			source, name, read := variant_source(variant, l.max_file_bytes, allocator)
+			if !read {
+				if config.isolate_page_failures {
+					log.errorf("Compiled page %s (%s)%s", page.path, variant.language, ISOLATED_SUFFIX)
+				}
+				if content_failed(config.isolate_page_failures, &failed) {continue}
+				return false
+			}
+			view_map: jsx.Source_Map
 			template, diagnostic := jsx.compile_page_template(
-				string(source),
-				variant.source_file,
+				source,
+				name,
 				allocator,
+				&view_map if config.source_maps else nil,
 			)
 			if diagnostic.message != "" || !template.supported {
 				log.errorf(
-					"Cannot compile template %s: %s",
-					variant.source_file,
+					"Cannot compile template %s: %s%s",
+					name,
 					diagnostic.message,
+					ISOLATED_SUFFIX if config.isolate_page_failures else "",
 				)
+				if content_failed(config.isolate_page_failures, &failed) {continue}
 				return false
 			}
 			// A virtual sibling preserves the resolution base for relative imports.
 			view := slashpath.join(
-				{slashpath.dir(variant.module_url), fmt.aprintf(".saba-view-%d-%d.js", n, v)},
+				{slashpath.dir(variant.module_url), fmt.aprintf("%s%d-%d.js", GENERATED_VIEW_PREFIX, n, v)},
 			)
 			start := fmt.aprintf("/__saba/entry-%d-%d.js", n, v)
 			if view in linker.input || start in linker.input {
@@ -341,6 +467,11 @@ prepare_templates :: proc(
 				return false
 			}
 			linker.input[view] = template.javascript
+			if config.source_maps {
+				if document, ok := modules.source_map_document(view_map, source, view, name, allocator); ok {
+					source_maps[view] = document
+				}
+			}
 			linker.input[start] = fmt.aprintf(
 				"import {{startPage}} from '/__saba/template-entry.js';\nimport {{__sabaAttach}} from %s;\nstartPage(%s,%s,%s,__sabaAttach);",
 				js_literal(view, allocator),
@@ -349,23 +480,60 @@ prepare_templates :: proc(
 				js_literal(variant.language, allocator),
 			)
 			if !link_module(&linker, start) {
-				log.errorf("Could not link compiled page %s (%s)", page.path, variant.language)
+				log.errorf(
+					"Could not link compiled page %s (%s)%s",
+					page.path,
+					variant.language,
+					ISOLATED_SUFFIX if config.isolate_page_failures else "",
+				)
+				if content_failed(config.isolate_page_failures, &failed) {continue}
 				return false
 			}
+			host_open, host_close := `<body><div id="app" data-saba-host `, `</div>`
+			if page.host == .Body {
+				// The recovery link is inside body, so body is never announced as busy.
+				host_open, host_close = `<body data-saba-host `, ``
+			}
 			document := fmt.aprintf(
-				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s</head><body><div id="app" data-saba-pending aria-busy="true" data-generation="%s" data-route="%s">%s</div><a data-saba-recover href="">%s</a><script type="module" src="%s"></script></body></html>`,
+				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s%s</head>%sdata-saba-pending%s data-generation="%s" data-route="%s">%s%s<a data-saba-recover href="">%s</a>%s<script type="module" src="%s"></script></body></html>`,
 				page_attribute(variant.language, allocator),
 				page_attribute(template.title, allocator),
+				head,
+				RECOVERY_STYLE,
 				preload_tags(&linker, start),
+				host_open,
+				"" if page.host == .Body else ` aria-busy="true"`,
 				placeholder,
 				page_attribute(pattern, allocator),
 				template.html,
+				host_close,
 				page_attribute(variant.recovery_label, allocator),
+				data_script,
 				page_attribute(build_asset_url(prefix, start, allocator), allocator),
 			)
 			append(&pending, Pending_Document{pattern, variant.language, document})
 		}
+		if failed {
+			resize(&pending, pending_before)
+			drop_new_linker_keys(&linker, linked_before)
+			failed_pages[pattern] = true
+		}
 		configs[pattern] = page
+	}
+
+	// A failed page's view never reached the output, so its map is skipped too.
+	for key, document in source_maps {
+		output, linked := linker.output[key]
+		map_key := fmt.aprintf("%s%s", key, modules.SOURCE_MAP_SUFFIX)
+		if !linked || map_key in linker.output {
+			continue
+		}
+		linker.output[key] = fmt.aprintf(
+			"%s\n//# sourceMappingURL=%s\n",
+			output,
+			net.percent_encode(slashpath.base(map_key), allocator),
+		)
+		linker.output[map_key] = document
 	}
 
 	// Name the generation after everything it will serve, in a stable order.
@@ -385,6 +553,15 @@ prepare_templates :: proc(
 		hash_text(&hasher, key)
 		hash_generation_text(&hasher, linker.output[key], placeholder)
 		total += len(linker.output[key])
+	}
+	failed_patterns := make([dynamic]string)
+	for pattern in failed_pages {
+		append(&failed_patterns, pattern)
+	}
+	slice.sort(failed_patterns[:])
+	hash_length(&hasher, len(failed_patterns))
+	for pattern in failed_patterns {
+		hash_text(&hasher, pattern)
 	}
 	hash_length(&hasher, len(pending))
 	for document in pending {
@@ -409,6 +586,7 @@ prepare_templates :: proc(
 	for pattern, page in configs {
 		build.documents[pattern] = {
 			config   = page,
+			failed   = failed_pages[pattern],
 			variants = make(map[string]assets.Prepared_Representation),
 		}
 	}
@@ -464,6 +642,102 @@ prepare_templates :: proc(
 }
 
 // A linked file keeps the type its extension names; modules are JavaScript.
+ISOLATED_SUFFIX :: "; the route answers 503"
+GENERATED_VIEW_PREFIX :: ".saba-view-"
+
+// A mount module compiled from JSX gets the map of that compilation. The JSX
+// is read again from the mount; a module written as JavaScript gets none.
+mount_source_map :: proc(
+	maps: ^map[string]string,
+	mount: modules.Module_Cache,
+	sources: map[string][]u8, // an in-memory mount's files by name
+	key, url: string,
+	max_bytes: int,
+	allocator: mem.Allocator,
+) {
+	if !strings.has_suffix(key, ".js") {
+		return
+	}
+	relative := fmt.tprintf("%s.jsx", key[:len(key) - len(".js")])
+	path := relative
+	source: []u8
+	if len(mount.mount.files) > 0 {
+		found: bool
+		if source, found = sources[relative]; !found {
+			return
+		}
+	} else {
+		path = fmt.tprintf("%s/%s", mount.mount.directory, relative)
+		read: assets.Read_Error
+		source, read = assets.read_limited(path, max_bytes, allocator)
+		if read.kind != .None {
+			return
+		}
+	}
+	compiled: jsx.Source_Map
+	if _, error := jsx.transform_jsx(string(source), path, allocator, &compiled); error.message != "" {
+		return
+	}
+	if document, ok := modules.source_map_document(compiled, string(source), url, relative, allocator); ok {
+		maps[url] = document
+	}
+}
+
+Linker_Keys :: struct {
+	input, output: map[string]bool,
+}
+
+linker_keys :: proc(linker: ^Module_Linker) -> Linker_Keys {
+	keys := Linker_Keys {
+		input  = make(map[string]bool, context.temp_allocator),
+		output = make(map[string]bool, context.temp_allocator),
+	}
+	for key in linker.input {
+		keys.input[key] = true
+	}
+	for key in linker.output {
+		keys.output[key] = true
+	}
+	return keys
+}
+
+// Modules first reached by a failed page leave with it. A module an earlier
+// page linked stays, already complete.
+drop_new_linker_keys :: proc(linker: ^Module_Linker, before: Linker_Keys) {
+	drop := make([dynamic]string, context.temp_allocator)
+	for key in linker.output {
+		if key not_in before.output {
+			append(&drop, key)
+		}
+	}
+	for key in drop {
+		delete_key(&linker.output, key)
+		delete_key(&linker.startup, key)
+	}
+	clear(&drop)
+	for key in linker.input {
+		if key not_in before.input {
+			append(&drop, key)
+		}
+	}
+	for key in drop {
+		delete_key(&linker.input, key)
+	}
+}
+
+head_ok :: proc(head: string) -> bool {
+	if len(head) > HEAD_MAX_BYTES {
+		return false
+	}
+	lower := strings.to_lower(head, context.temp_allocator)
+	for refused in HEAD_REFUSED {
+		if strings.contains(lower, refused) {
+			return false
+		}
+	}
+	return true
+}
+
 build_content_type :: proc(key: string) -> string {
 	if module_script(key) {
 		return "text/javascript; charset=utf-8"
@@ -940,14 +1214,27 @@ serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bo
 
 serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {
 	if authorize := doc.config.authorize; authorize != nil {
-		denial, allowed := authorize(request)
+		denial, allowed := authorize(doc.config.data, request)
 		if !allowed {
 			return denial
 		}
 	}
+	if doc.failed {
+		return core.make_response(
+			request,
+			.Service_Unavailable,
+			{
+				{"Content-Type", "text/plain; charset=utf-8"},
+				{"Cache-Control", "no-store"},
+				{"Retry-After", "60"},
+				assets.NOSNIFF,
+			},
+			transmute([]u8)string("Service Unavailable"),
+		)
+	}
 	lang := doc.config.variants[0].language
 	if select_language := doc.config.language; select_language != nil {
-		if selected := select_language(request); selected in doc.variants {
+		if selected := select_language(doc.config.data, request); selected in doc.variants {
 			lang = selected
 		}
 	}

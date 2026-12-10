@@ -87,18 +87,21 @@ test('a cap that collapses taller elements is still measured', () => {
   assert.deepEqual(range, [0, 33]);
 });
 
-function documentOf({ recover = false, route, page } = {}) {
+function documentOf({ recover = false, route, page, data } = {}) {
   const app = {
     childNodes: [], attributes: new Map([['aria-busy', 'true'], ['data-saba-pending', ''], ['inert', '']]),
     dataset: { generation: 'g1', route: '/items/:id' }, inert: true,
     append(node) { this.childNodes.push(node); },
     removeAttribute(name) { this.attributes.delete(name); },
   };
-  const recovery = recover ? { hidden: recover === 'hidden' } : null;
+  const recovery = recover ? { hidden: recover === 'hidden', style: {} } : null;
+  const embedded = data === undefined ? null : { textContent: data };
   const entry = page === null ? null : { dataset: { page, route } };
   globalThis.document = {
     app, recovery, title: '', documentElement: { lang: 'en' },
-    querySelector: selector => selector.includes('data-saba-recover') ? recovery : entry,
+    querySelector: selector => selector.includes('data-saba-recover') ? recovery
+      : selector.includes('data-saba-host') ? app
+      : selector.includes('data-saba-data') ? embedded : entry,
     getElementById: () => app,
     createElement: () => ({ attributes: {}, setAttribute(name, value) { this.attributes[name] = value; } }),
   };
@@ -135,10 +138,22 @@ test('the template entry clears every pending marker and reveals recovery on fai
   assert.equal(ok.app.attributes.has('aria-busy'), false);
   assert.equal(ok.app.attributes.has('data-saba-pending'), false);
   assert.equal(ok.recovery.hidden, true);
+  assert.equal(received.data, undefined);
+
+  documentOf({ recover: true, data: '{"texts":{"save":"Guardar"}}' });
+  startPage('g1', '/items/:id', 'en', (host, props) => { received = props; return () => {}; });
+  assert.equal(received.data.texts.save, 'Guardar');
+  assert.ok(Object.isFrozen(received.data.texts), 'embedded data is frozen all the way down');
 
   const failed = documentOf({ recover: 'hidden' });
   assert.throws(() => startPage('g1', '/items/:id', 'en', () => { throw new Error('attach failed'); }), /attach failed/);
   assert.equal(failed.recovery.hidden, false);
+  assert.equal(failed.recovery.style.animation, 'none', 'a failure shows the link without waiting');
+
+  const mismatched = documentOf({ recover: 'hidden' });
+  assert.throws(() => startPage('g2', '/items/:id', 'en', () => () => {}), /Incompatible page document/);
+  assert.equal(mismatched.recovery.hidden, false);
+  assert.equal(mismatched.recovery.style.animation, 'none', 'a document from another generation shows the link at once');
   assert.equal(failed.app.attributes.has('aria-busy'), false, 'a failed page is not announced as busy forever');
 });
 

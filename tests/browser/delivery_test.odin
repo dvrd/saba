@@ -107,7 +107,7 @@ prepare_delivery :: proc(
 	label := labels[index]
 	source :: `import {signal} from "/__saba/dom.js";
 import {version} from "./version.js";
-export default function Product() {
+export default function Product(props) {
   const details = signal("Ready");
   async function loadDetails() {
     try {
@@ -117,7 +117,7 @@ export default function Product() {
       if (document.querySelector("[data-saba-recover]").hidden) throw error;
     } finally { document.dispatchEvent(new Event("details-settled")); }
   }
-  return <main><h1>Product RELEASE</h1><p id="version">{version}</p><output>{details()}</output><button onClick={loadDetails}>More</button></main>;
+  return <main><h1>Product RELEASE</h1><p id="version">{version}</p><p id="data">{props.data.release}</p><output>{details()}</output><button onClick={loadDetails}>More</button></main>;
 }`
 	root := fmt.aprintf("%s/modules", work)
 	page := fmt.aprintf("%s/product.jsx", root)
@@ -152,11 +152,15 @@ export default function Product() {
 		source_file    = page,
 		module_url     = "/ui/product.js",
 		recovery_label = "Reload",
+		data           = fmt.aprintf(`{{"release":"%s"}}`, label),
+		head           = `<style>body{background:rgb(1, 2, 3)}</style>`,
 	}
 	routes := make([]pages.Compiled_Page, 1, allocator)
 	routes[0] = {
 		path     = "/product",
 		variants = variants,
+		// Releases C and D attach to body; A and B keep the #app host.
+		host     = .Body if index >= 2 else .Element,
 	}
 	return pages.prepare_pages(
 		{templates = {archive_directory = archive, pages = routes}},

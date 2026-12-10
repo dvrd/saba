@@ -51,6 +51,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 		"export const extra = () => 'ready'; export const later = () => import('./later.js')",
 	)
 	write(work, "later.js", "export {mountSlotWindow} from '/__saba/slot-window.js'; export default 'release A'")
+	hook_data := "hook data"
 	mount := pages.Page_Mount {
 		templates = {
 			archive_directory = fmt.tprintf("%s/builds", dir),
@@ -72,11 +73,13 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 						},
 					},
 					vary = "Accept-Language",
-					language = proc(request: ^core.Request) -> string {
+					language = proc(data: rawptr, request: ^core.Request) -> string {
+						assert((^string)(data)^ == "hook data")
 						return core.header_value(request, "Accept-Language")
 					},
-					authorize = proc(request: ^core.Request) -> (core.Response, bool) {
-						if core.header_value(request, "Cookie") == "" {
+					data = &hook_data,
+					authorize = proc(data: rawptr, request: ^core.Request) -> (core.Response, bool) {
+						if (^string)(data)^ != "hook data" || core.header_value(request, "Cookie") == "" {
 							return core.make_response(request, .Unauthorized), false
 						}
 						return {}, true
@@ -122,6 +125,12 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 		strings.contains(body, "Welcome") && strings.contains(body, "data-saba-recover"),
 	)
 	testing.expect(t, strings.contains(body, `lang="en"`) && strings.contains(body, " data-saba-pending") && !strings.contains(body, " inert"))
+	testing.expect(t, strings.contains(body, `<body><div id="app" data-saba-host `), "the default host is #app")
+	testing.expect(
+		t,
+		strings.contains(body, pages.RECOVERY_STYLE) && strings.contains(body, `<a data-saba-recover href="">`),
+		"the recovery link waits before it shows",
+	)
 	testing.expect(t, strings.contains(body, old.build.id))
 	testing.expect(
 		t,
@@ -302,9 +311,10 @@ compiled_documents_fall_back_to_their_default_and_follow_their_policy :: proc(t:
 		{
 			path = "/",
 			variants = variants,
-			language = proc(request: ^core.Request) -> string {
+			language = proc(_: rawptr, request: ^core.Request) -> string {
 				return core.header_value(request, "Accept-Language")
 			},
+			host = .Body,
 		},
 	}
 	negotiated := fixture
@@ -342,6 +352,12 @@ compiled_documents_fall_back_to_their_default_and_follow_their_policy :: proc(t:
 	request.headers = {{"Accept-Language", "es"}}
 	escaped := string(pages.serve_document(&request, doc).body)
 	testing.expectf(t, strings.contains(escaped, "Recargar &quot;ya&quot; &lt;ahora&gt;"), "label not escaped in %s", escaped)
+	testing.expectf(
+		t,
+		strings.contains(escaped, `<body data-saba-host data-saba-pending`) && !strings.contains(escaped, `id="app"`),
+		"body did not host the page: %s",
+		escaped,
+	)
 
 	doc.config.revalidate = true
 	doc.config.vary = "Accept-Language"

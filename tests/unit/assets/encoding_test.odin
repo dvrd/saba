@@ -198,7 +198,7 @@ asset_mounts_precompress_text_once_and_release_the_variants :: proc(t: ^testing.
 	asset_test_write(directory, "app.js", string(text))
 	asset_test_write(directory, "small.js", "x = 1;")
 	asset_test_write(directory, "logo.png", string(text))
-	caches, error := prepare_assets_bounded({{directory, ""}}, {}, context.allocator)
+	caches, error := prepare_assets_bounded({{directory = directory}}, {}, context.allocator)
 	testing.expect_value(t, error.kind, Asset_Error_Kind.None)
 	defer destroy_assets(&caches, context.allocator)
 	script := caches[0].files["app.js"]
@@ -226,7 +226,7 @@ asset_mounts_precompress_text_once_and_release_the_variants :: proc(t: ^testing.
 
 	// The total byte limit also bounds the retained variants: they are skipped,
 	// never an error, once the identity bytes use up the allowance.
-	tight, limited := prepare_assets_bounded({{directory, ""}}, {max_total_bytes = 2 * len(text) + 16}, context.allocator)
+	tight, limited := prepare_assets_bounded({{directory = directory}}, {max_total_bytes = 2 * len(text) + 16}, context.allocator)
 	testing.expect_value(t, limited.kind, Asset_Error_Kind.None)
 	defer destroy_assets(&tight, context.allocator)
 	testing.expect(t, tight[0].files["app.js"].prepared)

@@ -600,42 +600,43 @@ prepare_templates :: proc(
 			variants = make(map[string]assets.Prepared_Representation),
 		}
 	}
+	// Identity first; the encodings of the whole generation then share threads.
 	for document in pending {
 		html, _ := strings.replace_all(document.html, placeholder, id)
 		doc := &build.documents[document.pattern]
-		if development {
-			doc.variants[document.language], _ = assets.prepare_encoded_representation(
-				transmute([]u8)html,
-				"text/html; charset=utf-8",
-				allocator,
-				level = core.BROTLI_DYNAMIC_LEVEL,
-			)
-		} else {
-			doc.variants[document.language], _ = assets.prepare_encoded_representation(
-				transmute([]u8)html,
-				"text/html; charset=utf-8",
-				allocator,
-			)
-		}
+		doc.variants[document.language] = assets.prepare_representation(
+			transmute([]u8)html,
+			"text/html; charset=utf-8",
+		)
 	}
 	linked := make(map[string]string)
 	for key in keys {
 		source, _ := strings.replace_all(linker.output[key], placeholder, id)
 		linked[key] = source
-		if development {
-			build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
-				transmute([]u8)source,
-				build_content_type(key),
-				allocator,
-				level = core.BROTLI_DYNAMIC_LEVEL,
-			)
-		} else {
-			build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
-				transmute([]u8)source,
-				build_content_type(key),
-				allocator,
-			)
+		build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)] = assets.prepare_representation(
+			transmute([]u8)source,
+			build_content_type(key),
+		)
+	}
+	{
+		// Neither map gains a key until the batch is done.
+		encode := make([dynamic]^assets.Prepared_Representation, 0, len(build.files) + len(pending), context.temp_allocator)
+		for _, &doc in build.documents {
+			for _, &variant in doc.variants {
+				append(&encode, &variant)
+			}
 		}
+		for _, &file in build.files {
+			append(&encode, &file)
+		}
+		for prepared in encode {
+			prepared.prepared = true
+		}
+		assets.prepare_variants_batch(
+			encode[:],
+			allocator,
+			level = core.BROTLI_DYNAMIC_LEVEL if development else core.BROTLI_PREPARED_LEVEL,
+		)
 	}
 	if config.archive_directory != "" {
 		if !archive_build(&build, linked, config.archive_directory, config.archive_retention, allocator) {

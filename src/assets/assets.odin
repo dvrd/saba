@@ -14,6 +14,9 @@ import "core:mem"
 import "core:slice"
 import "core:os"
 import "core:time"
+import "core:sync"
+import "core:thread"
+import compress "shared:async/compress"
 
 // Configured mounts own their URL prefix. Development reads current files so
 // edits and additions work with hot reload; production serves only preloaded data.
@@ -216,33 +219,129 @@ prepare_variants :: proc(
 ) -> (
 	retained: int,
 ) {
-	body := prepared.body
+	return attach_candidates(prepared, encode_candidates(prepared.body, prepared.content_type, level), allocator, budget)
+}
 
-	if len(body) < core.GZIP_MIN_BYTES || len(body) > core.GZIP_MAX_INPUT || !core.compressible_type(prepared.content_type) {
+// Most threads one batch encodes on, the calling thread included. Brotli at its
+// best level is the slow part of a start, and each body encodes independently.
+PREPARE_THREADS_MAX :: 16
+
+// prepare_variants for many representations at once. Encoding runs on several
+// threads; the variants are attached in slice order on the calling thread, so
+// `budget` keeps exactly what prepare_variants called on each in turn would.
+// `allocator` is touched only by the calling thread. Returns the bytes retained.
+prepare_variants_batch :: proc(
+	representations: []^Prepared_Representation,
+	allocator: mem.Allocator,
+	budget := max(int),
+	level := core.BROTLI_PREPARED_LEVEL,
+) -> (
+	retained: int,
+) {
+	if len(representations) == 0 {
 		return
 	}
+	heap := rt.heap_allocator()
+	candidates, candidates_err := make([]Variant_Candidates, len(representations), heap)
+	if candidates_err != nil {
+		// Too little memory to batch is still enough to go one at a time.
+		for prepared in representations {
+			retained += prepare_variants(prepared, allocator, budget - retained, level)
+		}
+		return
+	}
+	defer delete(candidates, heap)
+	batch := Encode_Batch{representations, candidates, level, 0}
+	helpers: [PREPARE_THREADS_MAX - 1]^thread.Thread
+	started := 0
+	wanted := min(len(representations), os.get_processor_core_count(), PREPARE_THREADS_MAX) - 1
+	for started < wanted {
+		helper := thread.create_and_start_with_poly_data(&batch, encode_batch)
+		if helper == nil {
+			break // the threads already started, and this one, finish the batch
+		}
+		helpers[started] = helper
+		started += 1
+	}
+	encode_batch(&batch)
+	for helper in helpers[:started] {
+		thread.join(helper)
+		thread.destroy(helper)
+	}
+	for prepared, index in representations {
+		retained += attach_candidates(prepared, candidates[index], allocator, budget - retained)
+	}
+	return
+}
 
+// Both encodings of one body, heap-owned; nil where a coding is not smaller.
+@(private)
+Variant_Candidates :: struct {
+	brotli, gzip: []u8,
+}
+
+@(private)
+Encode_Batch :: struct {
+	representations: []^Prepared_Representation,
+	candidates:      []Variant_Candidates,
+	level:           compress.Brotli_Level,
+	next:            int,
+}
+
+@(private)
+encode_batch :: proc(batch: ^Encode_Batch) {
+	for {
+		index := sync.atomic_add(&batch.next, 1)
+		if index >= len(batch.representations) {
+			return
+		}
+		prepared := batch.representations[index]
+		batch.candidates[index] = encode_candidates(prepared.body, prepared.content_type, batch.level)
+	}
+}
+
+// Safe on any thread: it allocates only from the heap.
+@(private)
+encode_candidates :: proc(body: []u8, content_type: string, level: compress.Brotli_Level) -> (candidates: Variant_Candidates) {
+	if len(body) < core.GZIP_MIN_BYTES || len(body) > core.GZIP_MAX_INPUT || !core.compressible_type(content_type) {
+		return
+	}
+	heap := rt.heap_allocator()
+	candidates.brotli = core.encode_smaller(.Brotli, body, level, heap)
+	candidates.gzip = core.encode_smaller(.Gzip, body, level, heap)
+	return
+}
+
+// Copies each candidate that fits what is left of `budget` into `allocator`,
+// Brotli first, and releases both.
+@(private)
+attach_candidates :: proc(
+	prepared: ^Prepared_Representation,
+	candidates: Variant_Candidates,
+	allocator: mem.Allocator,
+	budget: int,
+) -> (
+	retained: int,
+) {
+	heap := rt.heap_allocator()
+	defer {
+		delete(candidates.brotli, heap)
+		delete(candidates.gzip, heap)
+	}
 	remaining := budget
-
-	if smaller := core.encode_smaller(.Brotli, body, level, allocator); smaller != nil {
-		if len(smaller) <= remaining {
-			prepared.brotli = encoded_representation(prepared, smaller, "-br\"")
-			remaining -= len(smaller)
-			retained += len(smaller)
-		} else {
-			delete(smaller, allocator)
+	if candidates.brotli != nil && len(candidates.brotli) <= remaining {
+		if body, err := slice.clone(candidates.brotli, allocator); err == nil {
+			prepared.brotli = encoded_representation(prepared, body, "-br\"")
+			remaining -= len(body)
+			retained += len(body)
 		}
 	}
-
-	if smaller := core.encode_smaller(.Gzip, body, core.BROTLI_PREPARED_LEVEL, allocator); smaller != nil {
-		if len(smaller) <= remaining {
-			prepared.gzip = encoded_representation(prepared, smaller, "-gzip\"")
-			retained += len(smaller)
-		} else {
-			delete(smaller, allocator)
+	if candidates.gzip != nil && len(candidates.gzip) <= remaining {
+		if body, err := slice.clone(candidates.gzip, allocator); err == nil {
+			prepared.gzip = encoded_representation(prepared, body, "-gzip\"")
+			retained += len(body)
 		}
 	}
-
 	return
 }
 
@@ -265,10 +364,15 @@ add_variants :: proc(
 
 	slice.sort(keys[:])
 
+	// The map gains no keys below, so pointers to its values stay valid.
+	batch := make([dynamic]^Prepared_Representation, 0, len(keys), context.allocator)
+	defer delete(batch)
+
 	for key in keys {
-		prepared := &files^[key]
-		counts.bytes += prepare_variants(prepared, allocator, l.max_total_bytes - counts.bytes)
+		append(&batch, &files^[key])
 	}
+
+	counts.bytes += prepare_variants_batch(batch[:], allocator, l.max_total_bytes - counts.bytes)
 }
 
 encoded_representation :: proc(base: ^Prepared_Representation, body: []u8, suffix: string) -> Encoded_Representation {

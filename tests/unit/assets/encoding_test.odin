@@ -304,3 +304,47 @@ asset_mounts_give_spare_bytes_to_the_first_file_in_sorted_order :: proc(t: ^test
 		testing.expect_value(t, kept, name == "a.js")
 	}
 }
+
+@(test)
+prepared_batch_keeps_what_one_at_a_time_keeps :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	COUNT :: 24
+	sequential, batched: [COUNT]Prepared_Representation
+	pointers: [COUNT]^Prepared_Representation
+	for index in 0 ..< COUNT {
+		// Mixed sizes, including bodies too small to encode and an image.
+		body := encoding_text(256 + index * 1500, allocator)
+		content_type := "image/png" if index == 5 else "text/javascript"
+		sequential[index] = prepare_representation(body, content_type)
+		batched[index] = sequential[index]
+		pointers[index] = &batched[index]
+	}
+	unlimited := 0
+	for &prepared in sequential {
+		unlimited += prepare_variants(&prepared, allocator)
+	}
+	// A budget that runs out partway through the list.
+	budget := unlimited / 2
+	for &prepared in sequential {
+		prepared.brotli, prepared.gzip = {}, {}
+	}
+	expected := 0
+	for &prepared in sequential {
+		expected += prepare_variants(&prepared, allocator, budget - expected)
+	}
+	retained := prepare_variants_batch(pointers[:], allocator, budget)
+	testing.expect_value(t, retained, expected)
+	testing.expect(t, retained <= budget && retained > 0)
+	for index in 0 ..< COUNT {
+		want, got := sequential[index], batched[index]
+		testing.expectf(t, string(want.brotli.body) == string(got.brotli.body), "brotli %d differs", index)
+		testing.expectf(t, string(want.gzip.body) == string(got.gzip.body), "gzip %d differs", index)
+		if got.brotli.body != nil {
+			encoding_decode_brotli(t, got.brotli.body, got.body)
+		}
+	}
+	testing.expect_value(t, prepare_variants_batch(nil, allocator), 0)
+}

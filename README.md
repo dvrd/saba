@@ -246,7 +246,10 @@ below.
 - **Recovery link.** The served document carries a reload link with the
   variant's `recovery_label`, so a reader still has a way out when the entry
   script never loads. It stays invisible for four seconds and shows at once if
-  startup fails. A page that starts in time hides it before it shows.
+  startup fails. A page that starts in time hides it before it shows. Its rule
+  is a stylesheet in the build generation, linked from the head, so a page
+  holds no inline style or script and works under `style-src 'self'` and
+  `script-src 'self'`.
 - **Text holes.** A value the compiler can't prove is text is drawn between two
   comment markers, so the element's `firstChild` is a comment. Write
   `` {`${x}`} `` when the hole must be a single text node.

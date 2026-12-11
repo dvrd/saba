@@ -327,7 +327,12 @@ below.
 ## Branches and releases
 
 Work lands on `develop`. Releases reach `main` through a pull request from
-`develop`.
+`develop`. When that merge reaches `main` and the pull request's `test` check
+has passed, `.github/workflows/release.yml` publishes a GitHub release and its
+tag. The version follows the commit subjects since the last release: a
+breaking change (`type!:` or a `BREAKING CHANGE:` line) raises the minor
+number before v1.0.0, a `feat:` raises the minor, anything else the patch.
+Nobody tags by hand.
 
 ## License
 

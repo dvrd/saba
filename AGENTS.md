@@ -27,4 +27,4 @@ Saba is an Odin HTTP/1.1, HTTP/2 and HTTP/3 server and a build-time JSX UI. It b
 
 - Commit subjects look like `fix(core): an idle HTTP/2 connection holds 200 KiB, down from 284`.
 - Do not mention an AI tool, and do not add a Co-Authored-By or Generated-with trailer.
-- `develop` merges to `main` by pull request. The merge publishes the release and its tag (`.github/workflows/release.yml`, the same as surf); never tag by hand.
+- `develop` merges to `main` by pull request, as a merge commit with GitHub's default subject (`gh pr merge N --merge`); a squash, rebase or edited subject publishes nothing. The merge publishes the release and its tag (`.github/workflows/release.yml`, the same as surf); never tag by hand.

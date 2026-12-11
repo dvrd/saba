@@ -15,7 +15,7 @@ jobs:
       group: saba-main-releases
       cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -94,7 +94,8 @@ jobs:
 
           # Saba's test job id is test. Publish only after that check succeeds.
           # A failed, cancelled, or timed out run must not release.
-          deadline=$((SECONDS + 50 * 60))
+          # test.yml allows the job 90 minutes.
+          deadline=$((SECONDS + 92 * 60))
           while true; do
             match=$(gh api --paginate --slurp \
               "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs?per_page=100&filter=all" \

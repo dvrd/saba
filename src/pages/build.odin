@@ -63,9 +63,14 @@ Compiled_Page :: struct {
 }
 
 // The recovery link is in the document before any script runs, so it still
-// works when the entry never loads. It stays invisible for RECOVERY_DELAY
+// works when the entry never loads. It stays invisible for four seconds
 // unless startup fails first; a page that starts in time never shows it.
-RECOVERY_STYLE :: `<style>@keyframes saba-recover{from{visibility:hidden}to{visibility:visible}}[data-saba-recover]{animation:saba-recover 0s 4s both}</style>`
+// The rule is a build file, not an inline <style>, so a Content-Security-Policy
+// of style-src 'self' allows it. Like the build's modules it is immutable under
+// the generation's URL, and the page links it from the head so it applies
+// before the link is first painted.
+RECOVERY_STYLESHEET_PATH :: "/__saba/recover.css"
+RECOVERY_STYLESHEET :: `@keyframes saba-recover{from{visibility:hidden}to{visibility:visible}}[data-saba-recover]{animation:saba-recover 0s 4s both}`
 
 // Saba writes these itself; an application head may not.
 HEAD_REFUSED :: [?]string{"<title", "<base", "<meta charset", "<html", "</head", "<body"}
@@ -304,6 +309,11 @@ prepare_templates :: proc(
 	linker.input[modules.EDITOR_URL] = modules.EDITOR
 	linker.input[modules.ATTACH_URL] = modules.ATTACH
 	linker.input["/__saba/template-entry.js"] = BUILD_START
+	linker.output[RECOVERY_STYLESHEET_PATH] = RECOVERY_STYLESHEET
+	recovery_stylesheet := fmt.aprintf(
+		`<link rel="stylesheet" href="%s">`,
+		page_attribute(build_asset_url(prefix, RECOVERY_STYLESHEET_PATH, allocator), allocator),
+	)
 
 	configs := make(map[string]Compiled_Page)
 	failed_pages := make(map[string]bool)
@@ -499,7 +509,7 @@ prepare_templates :: proc(
 				page_attribute(variant.language, allocator),
 				page_attribute(template.title, allocator),
 				head,
-				RECOVERY_STYLE,
+				recovery_stylesheet,
 				preload_tags(&linker, start),
 				host_open,
 				"" if page.host == .Body else ` aria-busy="true"`,

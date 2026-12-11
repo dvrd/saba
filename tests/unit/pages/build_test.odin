@@ -126,11 +126,25 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	)
 	testing.expect(t, strings.contains(body, `lang="en"`) && strings.contains(body, " data-saba-pending") && !strings.contains(body, " inert"))
 	testing.expect(t, strings.contains(body, `<body><div id="app" data-saba-host `), "the default host is #app")
+	recovery_url := fmt.tprintf("%s%s%s", pages.BUILD_PATH, old.build.id, pages.RECOVERY_STYLESHEET_PATH)
 	testing.expect(
 		t,
-		strings.contains(body, pages.RECOVERY_STYLE) && strings.contains(body, `<a data-saba-recover href="">`),
+		strings.contains(body, fmt.tprintf(`<link rel="stylesheet" href="%s">`, recovery_url)) &&
+		strings.index(body, recovery_url) < strings.index(body, "</head>") &&
+		strings.contains(body, `<a data-saba-recover href="">`),
 		"the recovery link waits before it shows",
 	)
+	// Nothing inline that a style-src 'self' policy would block.
+	testing.expect(t, !strings.contains(body, "<style") && !strings.contains(body, " style="))
+	recovery_request := core.Request {
+		method    = "GET",
+		path      = recovery_url,
+		allocator = allocator,
+	}
+	sheet, sheet_found := pages.serve_build_asset(&recovery_request, old)
+	testing.expect(t, sheet_found && sheet.status == .OK && string(sheet.body) == pages.RECOVERY_STYLESHEET)
+	testing.expect_value(t, field(sheet, "Content-Type"), "text/css; charset=utf-8")
+	testing.expect_value(t, field(sheet, "Cache-Control"), "public, max-age=31536000, immutable")
 	testing.expect(t, strings.contains(body, old.build.id))
 	testing.expect(
 		t,

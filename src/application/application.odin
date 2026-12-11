@@ -28,6 +28,14 @@ Config :: struct {
 	// Paths owned by the application handler ahead of asset, module and page
 	// mounts. An entry ending in "/" also owns descendants of that directory.
 	handler_routes:       []string,
+	// Added to every response Saba answers itself: framework modules and other
+	// files under /__saba/, asset and module mounts, and pages, including their
+	// 304s and 404s. Security policy belongs here (Content-Security-Policy,
+	// X-Frame-Options, Referrer-Policy). A field the response already carries
+	// keeps its own value. Responses from the application handler get none of
+	// these: the handler sets its own. Names and values are borrowed until serve
+	// returns.
+	response_headers:     []core.Header,
 	development:          bool,
 	hot_reload_directory: string,
 	// Optional handler adapter; mutually exclusive with server.handler.
@@ -128,6 +136,24 @@ prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 			return false
 		}
 	}
+	header_bytes := 0
+	for field in config.response_headers {
+		// The server frames the body itself, so a configured length is always wrong.
+		if strings.equal_fold(field.name, "Content-Length") {
+			log.error("Response header Content-Length cannot be configured")
+			return false
+		}
+		// An empty name is a fault with no name to report, so test the reason.
+		if name, reason := core.response_header_fault({field}, .Close, 0); reason != "" {
+			log.errorf("Invalid response header %q: %s", name, reason)
+			return false
+		}
+		header_bytes += len(field.name) + len(field.value) + len(": \r\n")
+	}
+	if header_bytes > RESPONSE_HEADERS_MAX_BYTES {
+		log.errorf("Response headers take %d bytes; at most %d fit beside Saba's own", header_bytes, RESPONSE_HEADERS_MAX_BYTES)
+		return false
+	}
 	// Hash and compress the framework modules now rather than on a request.
 	modules_api.prepare_builtin_modules()
 	valid: bool
@@ -163,6 +189,46 @@ prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 		log.error("Could not prepare pages")
 	}
 	return valid
+}
+
+// The configured fields' share of the encoded response head. The rest of
+// core.RESPONSE_HEADER_LIMIT is left for the status line, Date, framing and the
+// representation fields Saba sets (type, encoding, ETag, cache, Vary): a head
+// over the limit would turn every response Saba serves into a bodyless 500.
+RESPONSE_HEADERS_MAX_BYTES :: core.RESPONSE_HEADER_LIMIT - 2048
+
+// Appends each field the response does not already carry, compared without
+// case. The list is copied into the request's allocator: a prepared response
+// may share its header storage.
+add_response_headers :: proc(request: ^core.Request, response: ^core.Response, fields: []core.Header) -> bool {
+	missing := 0
+	for field in fields {
+		if !carries_header(response.headers, field.name) { missing += 1 }
+	}
+	if missing == 0 {
+		return true
+	}
+	stored, err := make([]core.Header, len(response.headers) + missing, request.allocator)
+	if err != nil {
+		return false
+	}
+	copy(stored, response.headers)
+	count := len(response.headers)
+	for field in fields {
+		if !carries_header(response.headers, field.name) {
+			stored[count] = field
+			count += 1
+		}
+	}
+	response.headers = stored
+	return true
+}
+
+carries_header :: proc(headers: []core.Header, name: string) -> bool {
+	for header in headers {
+		if strings.equal_fold(header.name, name) { return true }
+	}
+	return false
 }
 
 // A reservation owns a path however the client spelled it. Asset, module and
@@ -218,6 +284,11 @@ handle_request :: proc(data: rawptr, connection: ^core.Connection, request: ^cor
 	state := cast(^State)data
 	response, matched := builtin_response(state, request)
 
+	if matched && !add_response_headers(request, &response, state.config.response_headers) {
+		response.status = .Internal_Server_Error
+		response.headers, response.body = nil, nil
+		return response // Preserve transferred owners for the core's rejection disposal.
+	}
 	if !matched {
 		if state.config.dispatch != nil {
 			view := Dispatch_Context {

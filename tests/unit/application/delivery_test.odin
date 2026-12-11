@@ -221,3 +221,128 @@ development_diagnostics_keep_filesystem_paths_private :: proc(t: ^testing.T) {
 	testing.expect(t, strings.has_prefix(string(direct.body), "view.jsx:1:"), string(direct.body))
 	testing.expect(t, !strings.contains(string(direct.body), dir))
 }
+
+delivery_test_handler :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request) -> core.Response {
+	return core.make_response(request, .OK, {{"X-Frame-Options", "SAMEORIGIN"}}, transmute([]u8)string("handler"))
+}
+
+// Saba's own responses carry the configured fields; the handler's are its own.
+@(test)
+response_headers_reach_every_builtin_response :: proc(t: ^testing.T) {
+	dir, err := os.make_directory_temp("", "saba-headers-*", context.allocator)
+	assert(err == nil)
+	defer delete(dir)
+	defer os.remove_all(dir)
+	for sub in ([]string{"pages", "files"}) {
+		assert(os.make_directory(fmt.tprintf("%s/%s", dir, sub)) == nil)
+	}
+	assert(os.write_entire_file(fmt.tprintf("%s/pages/open.jsx", dir), "export default () => null;") == nil)
+	assert(os.write_entire_file(fmt.tprintf("%s/shell.html", dir), "<html><head></head><body><!--saba:page--></body></html>") == nil)
+	assert(os.write_entire_file(fmt.tprintf("%s/files/public.txt", dir), "everyone") == nil)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	policy := "default-src 'self'; style-src 'self'"
+	state := State {
+		config = {
+			server = {handler = delivery_test_handler},
+			response_headers = {
+				{"Content-Security-Policy", policy},
+				{"X-Frame-Options", "DENY"},
+				{"cache-control", "no-store"},
+			},
+			assets = {{directory = fmt.tprintf("%s/files", dir), prefix = "/files/"}},
+			pages = {
+				directory = fmt.tprintf("%s/pages", dir),
+				shell = fmt.tprintf("%s/shell.html", dir),
+				module_prefix = "/p/",
+			},
+		},
+	}
+	defer {release_page_arena(state.page_arena)}
+	if !testing.expect(t, prepare(&state, allocator)) {
+		return
+	}
+	request := core.Request {
+		method    = "GET",
+		allocator = allocator,
+	}
+	module_url := modules_api.PAGE_ENTRY_URL
+	for item in ([]struct {
+			path:   string,
+			status: core.HTTP_Status,
+		} {
+			{module_url, .OK},
+			{"/__saba/missing.js", .Not_Found},
+			{"/files/public.txt", .OK},
+			{"/open", .OK},
+		}) {
+		request.path = item.path
+		request.headers = nil
+		response := handle_request(&state, nil, &request)
+		testing.expectf(t, response.status == item.status, "%s answered %v", item.path, response.status)
+		testing.expectf(t, delivery_test_field(response, "Content-Security-Policy") == policy, "%s has no policy", item.path)
+		testing.expect_value(t, delivery_test_field(response, "X-Frame-Options"), "DENY")
+		// The response's own Cache-Control wins over a configured one.
+		if item.status == .OK {
+			testing.expectf(t, delivery_test_field(response, "Cache-Control") != "no-store", "%s lost its cache policy", item.path)
+		}
+	}
+	// A revalidation carries the policy too.
+	request.path = module_url
+	first := handle_request(&state, nil, &request)
+	request.headers = {{"If-None-Match", delivery_test_field(first, "ETag")}}
+	revalidated := handle_request(&state, nil, &request)
+	testing.expect_value(t, revalidated.status, core.HTTP_Status.Not_Modified)
+	testing.expect_value(t, delivery_test_field(revalidated, "Content-Security-Policy"), policy)
+	// The prepared module's shared header storage was not written through.
+	request.headers = nil
+	direct, _ := builtin_response(&State{}, &request)
+	testing.expect_value(t, delivery_test_field(direct, "Content-Security-Policy"), "")
+	// The application handler's response is left as it made it.
+	request.path = "/elsewhere"
+	own := handle_request(&state, nil, &request)
+	testing.expect_value(t, string(own.body), "handler")
+	testing.expect_value(t, delivery_test_field(own, "X-Frame-Options"), "SAMEORIGIN")
+	testing.expect_value(t, delivery_test_field(own, "Content-Security-Policy"), "")
+}
+
+@(test)
+response_headers_are_checked_before_serving :: proc(t: ^testing.T) {
+	context.logger = log.nil_logger()
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	for fields, index in ([][]core.Header {
+			{{"Content-Length", "0"}},
+			{{"Bad Name", "x"}},
+			{{"X-Policy", "a\r\nInjected: b"}},
+			{{"", "x"}},
+			{{"X-Policy", strings.repeat("a", RESPONSE_HEADERS_MAX_BYTES, context.temp_allocator)}},
+		}) {
+		state := State {
+			config = {response_headers = fields},
+		}
+		testing.expectf(t, !prepare(&state, mem.dynamic_arena_allocator(&arena)), "case %d was accepted", index)
+	}
+	// A policy near the budget is still accepted.
+	state := State {
+		config = {response_headers = {{"Content-Security-Policy", strings.repeat("a", RESPONSE_HEADERS_MAX_BYTES - 64, context.temp_allocator)}}},
+	}
+	if !testing.expect(t, prepare(&state, mem.dynamic_arena_allocator(&arena))) {
+		return
+	}
+	// ...and the largest head Saba then sends still encodes within the limit.
+	request := core.Request {
+		method    = "GET",
+		path      = modules_api.PAGE_ENTRY_URL,
+		headers   = {{"Accept-Encoding", "br"}},
+		allocator = mem.dynamic_arena_allocator(&arena),
+	}
+	response := handle_request(&state, nil, &request)
+	testing.expect_value(t, response.status, core.HTTP_Status.OK)
+	buffer: [core.RESPONSE_HEADER_LIMIT]u8
+	_, encoded := core.response_headers(response, buffer[:], keep_alive = true)
+	testing.expect(t, encoded, "the head passed the response limit")
+}

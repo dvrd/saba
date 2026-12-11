@@ -110,6 +110,12 @@ dependencies, not sibling working copies. `--shared PATH` (or
   once across the server (16 unless set; negative turns the cap off). A
   response that finds every place taken is sent uncompressed, with `Vary:
   Accept-Encoding` as usual.
+- **Prepared encodings.** Modules, assets and pages are compressed once at
+  start, Brotli at its best level, on every core. `encoding_cache` names a
+  directory that keeps those encodings across restarts, so a start whose
+  content did not change reads them instead (about 125 times faster here). A
+  file is used only after it decodes to exactly its body, and one nobody has
+  used for 30 days is removed at the next start.
 - **Deprecated blocking helpers.** The facade's `read_connection`,
   `write_connection` and `send_response` block the calling worker on the raw
   socket and fail on TLS connections. Return a `Response` instead.

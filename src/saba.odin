@@ -364,6 +364,8 @@ Server :: struct {
 	// Size limits for module mounts; zero selects the module defaults.
 	module_limits:                        Asset_Limits,
 	pages:                                Page_Mount,
+	// Keeps prepared encodings across restarts. See application.Config.encoding_cache.
+	encoding_cache:                       string,
 	handler_routes:                       []string,
 	// Added to every response Saba answers itself (modules, assets, pages and
 	// /__saba/). See application.Config.response_headers.
@@ -438,6 +440,7 @@ serve :: proc(config: Server) -> bool {
 			asset_limits = config.asset_limits,
 			module_limits = config.module_limits,
 			pages = config.pages,
+			encoding_cache = config.encoding_cache,
 			handler_routes = config.handler_routes,
 			response_headers = config.response_headers,
 			development = config.development,
@@ -490,6 +493,7 @@ Template_Variant :: pages.Template_Variant
 prepare_pages :: pages.prepare_pages
 serve_prepared_pages :: pages.serve_prepared_pages
 import_map_source :: pages.import_map_source
+set_encoding_cache :: assets.set_encoding_cache
 transform_jsx :: jsx.transform_jsx
 Development :: dev.Development
 develop :: dev.develop

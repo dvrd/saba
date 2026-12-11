@@ -25,6 +25,11 @@ Config :: struct {
 	assets:               []assets_api.Asset_Mount,
 	asset_limits:         assets_api.Asset_Limits,
 	pages:                pages_api.Page_Mount,
+	// A directory where the Brotli and gzip encodings of modules, assets and
+	// pages are kept across restarts, so a start whose content did not change
+	// does not compress it again. Each file is checked against its body before
+	// use. Empty keeps nothing between starts.
+	encoding_cache:       string,
 	// Paths owned by the application handler ahead of asset, module and page
 	// mounts. An entry ending in "/" also owns descendants of that directory.
 	handler_routes:       []string,
@@ -152,6 +157,9 @@ prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 	}
 	if header_bytes > RESPONSE_HEADERS_MAX_BYTES {
 		log.errorf("Response headers take %d bytes; at most %d fit beside Saba's own", header_bytes, RESPONSE_HEADERS_MAX_BYTES)
+		return false
+	}
+	if !assets_api.set_encoding_cache(config.encoding_cache) {
 		return false
 	}
 	// Hash and compress the framework modules now rather than on a request.

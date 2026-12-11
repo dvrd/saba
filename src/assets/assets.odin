@@ -219,7 +219,7 @@ prepare_variants :: proc(
 ) -> (
 	retained: int,
 ) {
-	return attach_candidates(prepared, encode_candidates(prepared.body, prepared.content_type, level), allocator, budget)
+	return attach_candidates(prepared, encode_candidates(prepared, level), allocator, budget)
 }
 
 // Most threads one batch encodes on, the calling thread included. Brotli at its
@@ -295,20 +295,30 @@ encode_batch :: proc(batch: ^Encode_Batch) {
 		if index >= len(batch.representations) {
 			return
 		}
-		prepared := batch.representations[index]
-		batch.candidates[index] = encode_candidates(prepared.body, prepared.content_type, batch.level)
+		batch.candidates[index] = encode_candidates(batch.representations[index], batch.level)
 	}
 }
 
 // Safe on any thread: it allocates only from the heap.
 @(private)
-encode_candidates :: proc(body: []u8, content_type: string, level: compress.Brotli_Level) -> (candidates: Variant_Candidates) {
-	if len(body) < core.GZIP_MIN_BYTES || len(body) > core.GZIP_MAX_INPUT || !core.compressible_type(content_type) {
+encode_candidates :: proc(prepared: ^Prepared_Representation, level: compress.Brotli_Level) -> (candidates: Variant_Candidates) {
+	body := prepared.body
+	if len(body) < core.GZIP_MIN_BYTES || len(body) > core.GZIP_MAX_INPUT || !core.compressible_type(prepared.content_type) {
 		return
 	}
 	heap := rt.heap_allocator()
-	candidates.brotli = core.encode_smaller(.Brotli, body, level, heap)
-	candidates.gzip = core.encode_smaller(.Gzip, body, level, heap)
+	// The identity tag is the body's SHA-256, which names its cached encodings.
+	digest := string(prepared.tag[1:65])
+	candidates.brotli = cached_encoding(.Brotli, digest, level, body)
+	if candidates.brotli == nil {
+		candidates.brotli = core.encode_smaller(.Brotli, body, level, heap)
+		store_encoding(.Brotli, digest, level, candidates.brotli)
+	}
+	candidates.gzip = cached_encoding(.Gzip, digest, level, body)
+	if candidates.gzip == nil {
+		candidates.gzip = core.encode_smaller(.Gzip, body, level, heap)
+		store_encoding(.Gzip, digest, level, candidates.gzip)
+	}
 	return
 }
 

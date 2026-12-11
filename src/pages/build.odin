@@ -461,7 +461,7 @@ prepare_templates :: proc(
 				log.errorf(
 					"Cannot compile template %s: %s%s",
 					name,
-					diagnostic.message,
+					diagnostic.message if diagnostic.message != "" else template.reason,
 					ISOLATED_SUFFIX if config.isolate_page_failures else "",
 				)
 				if content_failed(config.isolate_page_failures, &failed) {continue}

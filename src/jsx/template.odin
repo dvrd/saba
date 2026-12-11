@@ -8,9 +8,11 @@ import k "shared:kessel"
 
 // html is inserted inside the inert page host. javascript preserves the normal
 // module exports and adds __sabaAttach(host, props) on supported pages.
+// reason says why a page without a compile error is not supported.
 Page_Template :: struct {
 	supported:                         bool,
 	html, javascript, title, manifest: string,
+	reason:                            string,
 }
 
 Template_Function :: struct {
@@ -165,6 +167,7 @@ extract_page :: proc(
 	// Reserve the public attachment export. Reuse the legacy entry if authored
 	// code already owns that spelling (including an escaped identifier).
 	if jsx_helper_name(p.source, "__sabaAttach") != "__sabaAttach" {
+		page.reason = "the module already declares __sabaAttach"
 		return
 	}
 	b := Template_Build {
@@ -179,6 +182,7 @@ extract_page :: proc(
 	}
 	root: Template_Function
 	root_name, title: string
+	has_default := false
 	for s in program.body {
 		#partial switch st in s^ {
 		case ^k.FunctionDeclaration:
@@ -199,6 +203,7 @@ extract_page :: proc(
 				}
 			}
 		case ^k.ExportDefaultDeclaration:
+			has_default = true
 			switch decl in st.declaration^ {
 			case ^k.Expression:
 				root = template_function(decl)
@@ -216,7 +221,22 @@ extract_page :: proc(
 	if root_name != "" && b.names[root_name] == 2 {
 		root = b.components[root_name]
 	}
-	if root.root == nil || b.names["eval"] != 0 || !template_intrinsic(root.root, "") {
+	switch {
+	case !has_default:
+		page.reason = "the module has no default export"
+		return
+	case root.root == nil:
+		page.reason = "the default export must be a synchronous function, declared once, whose last statement is return <element> after only declarations and expression statements"
+		return
+	case b.names["eval"] != 0:
+		page.reason = "the module uses eval"
+		return
+	case !template_intrinsic(root.root, ""):
+		page.reason = fmt.aprintf(
+			"the root element <%s> cannot be a template root; use main, div, section, article, form or another plain block element",
+			tag_of(root.root),
+			allocator = allocator,
+		)
 		return
 	}
 	setup := template_instance(&b, root, -1)

@@ -457,6 +457,30 @@ export default function Page({Shadowed}) {
 }
 
 @(test)
+template_unsupported_page_says_why :: proc(t: ^testing.T) {
+	Case :: struct {
+		source, reason: string,
+	}
+	cases := []Case {
+		{"export const title = \"x\";", "the module contains no JSX"},
+		{"export function Page() { return <main/> }", "the module has no default export"},
+		{"const fallback = <b/>;\nexport default function Page() { return choosePage(fallback) }", "the default export must be a synchronous function"},
+		{"export default async function Page() { return <main/> }", "the default export must be a synchronous function"},
+		{"export default function Page() { eval(\"1\"); return <main/> }", "the module uses eval"},
+		{"export default function Page() { return <li>x</li> }", "the root element <li> cannot be a template root"},
+		{"const __sabaAttach = 1;\nexport default function Page() { return <main/> }", "the module already declares __sabaAttach"},
+	}
+	for c in cases {
+		page, failure := compile_page_template(c.source, "page.jsx", context.temp_allocator)
+		testing.expectf(t, failure.message == "", "%q: %s", c.source, failure.message)
+		testing.expectf(t, !page.supported, "%q compiled as a template", c.source)
+		testing.expectf(t, strings.has_prefix(page.reason, c.reason), "%q: reason %q", c.source, page.reason)
+	}
+	page, _ := compile_page_template("export default function Page() { return <main/> }", "page.jsx", context.temp_allocator)
+	testing.expect(t, page.supported && page.reason == "")
+}
+
+@(test)
 template_preserves_recursive_components_and_html_parser_structure :: proc(t: ^testing.T) {
 	source :: `function Tree(props) { return <b>{props.deep && <Tree/>}</b> }
 export default function Page() { return <form><div><form/><Tree/></div><table>fostered text</table><span class="first" className="last" data-ready>{"\x3cHi>"}</span></form> }`

@@ -216,6 +216,15 @@ below.
   off. Generations loaded this way live until `release_build`, which the
   facade calls; an application that prepares pages itself calls it once no
   request can reach the build.
+- **Page routes.** `Compiled_Page.path` is literal segments and captures:
+  `/items/[id]` takes one segment, a last `[...rest]` takes the rest of the
+  path (one or more segments) and `[[...rest]]` also matches the path without
+  it, so one document serves a whole subtree. A literal wins at each
+  position, then a single capture, then a catch-all. The page reads captures
+  as `props.params`; a catch-all's value keeps its slashes, such as
+  `guide/intro`. The core matcher spells them `:id`, `*rest` and `*rest?`.
+  A catch-all page answers any GET under it that no mount serves, so list the
+  handler's own paths in `handler_routes`.
 - **Page host.** A compiled page attaches to `<div id="app">` inside body.
   With `Compiled_Page.host = .Body` it attaches to body itself, so the page's
   root nodes are body's children. The startup script finds the host by its

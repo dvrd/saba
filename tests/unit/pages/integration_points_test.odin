@@ -289,6 +289,78 @@ a_page_preloads_what_it_names :: proc(t: ^testing.T) {
 	}
 }
 
+// [...name] serves one document for the rest of the path, [[...name]] for the
+// path without it too. A literal, then a single capture, wins first.
+@(test)
+catch_all_pages_share_one_document :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	original := fixture.mount.templates.pages
+	defer fixture.mount.templates.pages = original
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+
+	paths := []string{"/docs/[[...rest]]", "/docs/new", "/docs/[id]/edit", "/[...all]"}
+	routes := make([]pages.Compiled_Page, len(paths), allocator)
+	for path, index in paths {
+		variants := make([]pages.Template_Variant, 1, allocator)
+		variants[0] = original[0].variants[0]
+		variants[0].module_url = fmt.aprintf("/ui/page-%d.js", index, allocator = allocator)
+		routes[index] = {path = path, variants = variants}
+	}
+	fixture.mount.templates.pages = routes
+	cache, ok := delivery_prepare(fixture, allocator)
+	if !testing.expect(t, ok, "prepare failed") {
+		return
+	}
+	Case :: struct {
+		path, route, name, value: string,
+	}
+	for c in ([]Case{
+		{"/docs", "/docs/*rest?", "rest", ""},
+		{"/docs/guide/intro", "/docs/*rest?", "rest", "guide/intro"},
+		{"/docs/new", "/docs/new", "", ""},
+		{"/docs/7/edit", "/docs/:id/edit", "id", "7"},
+		{"/docs/a%20b/c", "/docs/*rest?", "rest", "a b/c"},
+		{"/about/team", "/*all", "all", "about/team"},
+		{"/", "", "", ""},
+	}) {
+		request := core.Request {
+			method    = "GET",
+			path      = c.path,
+			allocator = allocator,
+		}
+		response, matched := pages.serve_prepared_pages(&request, cache, false)
+		if c.route == "" {
+			testing.expectf(t, !matched, "%s matched a page", c.path)
+			continue
+		}
+		body := string(response.body)
+		testing.expectf(t, matched && strings.contains(body, fmt.tprintf(`data-route="%s"`, c.route)), "%s did not serve %s", c.path, c.route)
+		if c.name != "" {
+			testing.expectf(t, core.path_value(&request, c.name) == c.value, "%s: %s is %q", c.path, c.name, core.path_value(&request, c.name))
+		}
+	}
+
+	context.logger = log.nil_logger()
+	for refused in ([]string{"/[...rest]/edit", "/docs/[...]", "/docs/[...a-b]", "/[id]/[...id]"}) {
+		bad := make([]pages.Compiled_Page, 1, allocator)
+		bad[0] = routes[0]
+		bad[0].path = refused
+		fixture.mount.templates.pages = bad
+		_, prepared := delivery_prepare(fixture, allocator)
+		testing.expectf(t, !prepared, "page path %q was accepted", refused)
+	}
+	clash := make([]pages.Compiled_Page, 2, allocator)
+	clash[0], clash[1] = routes[0], routes[3]
+	clash[1].path = "/docs/[...other]"
+	fixture.mount.templates.pages = clash
+	_, prepared := delivery_prepare(fixture, allocator)
+	testing.expect(t, !prepared, "two catch-alls at one position were accepted")
+}
+
 // With isolation one broken page answers 503 and the others serve. Without it
 // the build fails, as before. A configuration error fails either way.
 @(test)

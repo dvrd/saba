@@ -129,3 +129,51 @@ absolute_form_without_host_publishes_its_authority :: proc(t: ^testing.T) {
 	testing.expect_value(t, request.headers[1].name, "Host")
 	testing.expect_value(t, request.headers[1].value, "a.example")
 }
+
+// A last *name takes the rest of the path with its slashes; *name? may take
+// none. Neither matches an empty segment, a trailing slash or a later segment.
+@(test)
+catch_all_routes_take_the_rest_of_the_path :: proc(t: ^testing.T) {
+	Case :: struct {
+		pattern, path, value: string,
+		matches:             bool,
+	}
+	cases := []Case {
+		{"/docs/*rest", "/docs/a", "a", true},
+		{"/docs/*rest", "/docs/a/b/c", "a/b/c", true},
+		{"/docs/*rest", "/docs", "", false},
+		{"/docs/*rest", "/docs/", "", false},
+		{"/docs/*rest", "/docs/a/", "", false},
+		{"/docs/*rest", "/docs/a//b", "", false},
+		{"/docs/*rest", "/other/a", "", false},
+		{"/docs/*rest?", "/docs", "", true},
+		{"/docs/*rest?", "/docs/a/b", "a/b", true},
+		{"/*rest?", "/", "", true},
+		{"/*rest", "/", "", false},
+		{"/*rest", "/x/y", "x/y", true},
+		{"/:team/*rest", "/red/a/b", "a/b", true},
+		{"/docs/*rest/edit", "/docs/a/edit", "", false},
+		{"/docs/*", "/docs/a", "", false},
+		{"/:rest/*rest", "/a/b", "", false},
+	}
+	for c in cases {
+		request := Request {
+			method = "GET",
+			path   = c.path,
+		}
+		matched := match_route(&request, "GET", c.pattern)
+		testing.expectf(t, matched == c.matches, "%s against %s: matched %v", c.pattern, c.path, matched)
+		if matched {
+			testing.expectf(t, path_value(&request, "rest") == c.value, "%s against %s: rest %q", c.pattern, c.path, path_value(&request, "rest"))
+		} else {
+			testing.expect_value(t, request.path_parameter_count, 0)
+		}
+	}
+	request := Request {
+		method = "GET",
+		path   = "/red/a/b",
+	}
+	if testing.expect(t, match_route(&request, "GET", "/:team/*rest")) {
+		testing.expect_value(t, path_value(&request, "team"), "red")
+	}
+}

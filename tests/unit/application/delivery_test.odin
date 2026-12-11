@@ -1,5 +1,6 @@
 package saba_application
 
+import assets_api "../assets"
 import core "../core"
 import modules_api "../modules"
 import pages "../pages"
@@ -345,4 +346,49 @@ response_headers_are_checked_before_serving :: proc(t: ^testing.T) {
 	buffer: [core.RESPONSE_HEADER_LIMIT]u8
 	_, encoded := core.response_headers(response, buffer[:], keep_alive = true)
 	testing.expect(t, encoded, "the head passed the response limit")
+}
+
+// encoding_cache reaches every prepared asset: a second start reads what the
+// first one wrote.
+@(test)
+encoding_cache_keeps_prepared_encodings_between_starts :: proc(t: ^testing.T) {
+	dir, made := os.make_directory_temp("", "saba-encoding-start-*", context.allocator)
+	if !testing.expect(t, made == nil) {
+		return
+	}
+	defer delete(dir)
+	defer os.remove_all(dir)
+	defer assets_api.set_encoding_cache("")
+	assert(os.make_directory(fmt.tprintf("%s/files", dir)) == nil)
+	text := strings.repeat("Saba keeps its prepared encodings between starts. ", 200, context.temp_allocator)
+	assert(os.write_entire_file(fmt.tprintf("%s/files/app.js", dir), text) == nil)
+	cache := fmt.tprintf("%s/encodings", dir)
+	for start in 0 ..< 2 {
+		arena: mem.Dynamic_Arena
+		mem.dynamic_arena_init(&arena)
+		defer mem.dynamic_arena_destroy(&arena)
+		allocator := mem.dynamic_arena_allocator(&arena)
+		state := State {
+			config = {
+				server = {handler = delivery_test_handler},
+				assets = {{directory = fmt.tprintf("%s/files", dir), prefix = "/files/"}},
+				encoding_cache = cache,
+			},
+		}
+		if !testing.expectf(t, prepare(&state, allocator), "start %d failed", start) {
+			return
+		}
+		handle, open_err := os.open(cache)
+		if !testing.expect(t, open_err == nil, "the cache directory was not created") {
+			return
+		}
+		entries, _ := os.read_directory(handle, -1, context.temp_allocator)
+		os.close(handle)
+		brotli, gzip := 0, 0
+		for entry in entries {
+			if strings.has_suffix(entry.name, ".br11") {brotli += 1}
+			if strings.has_suffix(entry.name, ".gz") {gzip += 1}
+		}
+		testing.expectf(t, brotli >= 1 && gzip >= 1, "start %d left %d Brotli and %d gzip entries", start, brotli, gzip)
+	}
 }

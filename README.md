@@ -110,6 +110,12 @@ dependencies, not sibling working copies. `--shared PATH` (or
   once across the server (16 unless set; negative turns the cap off). A
   response that finds every place taken is sent uncompressed, with `Vary:
   Accept-Encoding` as usual.
+- **Prepared encodings.** Modules, assets and pages are compressed once at
+  start, Brotli at its best level, on every core. `encoding_cache` names a
+  directory that keeps those encodings across restarts, so a start whose
+  content did not change reads them instead (about 125 times faster here). A
+  file is used only after it decodes to exactly its body, and one nobody has
+  used for 30 days is removed at the next start.
 - **Deprecated blocking helpers.** The facade's `read_connection`,
   `write_connection` and `send_response` block the calling worker on the raw
   socket and fail on TLS connections. Return a `Response` instead.
@@ -216,6 +222,15 @@ below.
   off. Generations loaded this way live until `release_build`, which the
   facade calls; an application that prepares pages itself calls it once no
   request can reach the build.
+- **Page routes.** `Compiled_Page.path` is literal segments and captures:
+  `/items/[id]` takes one segment, a last `[...rest]` takes the rest of the
+  path (one or more segments) and `[[...rest]]` also matches the path without
+  it, so one document serves a whole subtree. A literal wins at each
+  position, then a single capture, then a catch-all. The page reads captures
+  as `props.params`; a catch-all's value keeps its slashes, such as
+  `guide/intro`. The core matcher spells them `:id`, `*rest` and `*rest?`.
+  A catch-all page answers any GET under it that no mount serves, so list the
+  handler's own paths in `handler_routes`.
 - **Page host.** A compiled page attaches to `<div id="app">` inside body.
   With `Compiled_Page.host = .Body` it attaches to body itself, so the page's
   root nodes are body's children. The startup script finds the host by its
@@ -236,6 +251,21 @@ below.
   shares one module instance with the application's other pages; it is not
   bundled, preloaded or versioned. An alias key ending in `/` replaces that
   prefix; an exact key wins, then the longest prefix.
+- **Import map.** `Template_Build.import_map` maps bare specifiers to modules
+  that carry their own version, such as `"mesa" -> "/vendor/mesa.js?v=3"`; a
+  key ending in `/` maps a prefix. A value is a root-absolute path outside
+  `/__saba/`, which may have a query, or an `https://` URL. Saba writes the
+  map into every compiled page before the head's own scripts, and an import
+  matching a key stays as written, so every module on the page shares the
+  mapped instance. A static mapped import is preloaded at its URL. The map is
+  an inline script: add `import_map_source(build)`, its `'sha256-...'`
+  source, to the application's `script-src`. A head may not hold another
+  import map.
+- **Preloads.** Saba preloads each page's static build imports.
+  `Compiled_Page.preload` names more, such as a module the page imports
+  dynamically: each is resolved as an import from the variant's `module_url`,
+  and a build module brings its static imports along. One that does not
+  resolve fails the build.
 - **Failure isolation.** With `Template_Build.isolate_page_failures` and
   `Module_Mount.isolate_failures`, a page or JSX module that fails to read,
   compile or link is logged, and the page's route answers 503 with

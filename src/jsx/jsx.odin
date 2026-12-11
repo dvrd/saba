@@ -501,7 +501,11 @@ compile_module :: proc(
 		return {}, p.error
 	}
 	if len(nodes) == 0 {
-		return Page_Template{javascript = strings.clone(source, allocator)}, {}
+		return Page_Template {
+				javascript = strings.clone(source, allocator),
+				reason = "the module contains no JSX" if template else "",
+			},
+			{}
 	}
 	lower_closed(&p, job.program, &nodes)
 	if p.error.message != "" {

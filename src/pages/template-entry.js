@@ -33,14 +33,26 @@ function start(generation, route, locale, attach) {
   const recovery = document.querySelector("[data-saba-recover]");
   if (!host || host.dataset.generation !== generation || host.dataset.route !== route ||
       document.documentElement.lang !== locale || !recovery) throw new Error("Incompatible page document.");
-  const parts = location.pathname.slice(1).split("/").map(decodeURIComponent);
-  const pattern = route.slice(1).split("/");
-  if (parts.length !== pattern.length) throw new Error("Unexpected page path.");
+  const path = location.pathname.slice(1);
+  const parts = path === "" ? [] : path.split("/").map(decodeURIComponent);
+  const pattern = route === "/" ? [] : route.slice(1).split("/");
+  // A last *name takes the rest of the path, one or more segments; *name? may
+  // take none. The value keeps its slashes, as on the server.
+  const rest = pattern.at(-1)?.startsWith("*") ? pattern.pop() : null;
+  if (rest ? parts.length < pattern.length : parts.length !== pattern.length) throw new Error("Unexpected page path.");
   const params = Object.create(null);
   for (const [index, name] of pattern.entries()) {
     const value = parts[index];
     if (name.startsWith(":") && value && !value.includes("/") && !value.includes("\\")) params[name.slice(1)] = value;
     else if (value !== name) throw new Error("Unexpected page segment.");
+  }
+  if (rest) {
+    const optional = rest.endsWith("?");
+    const values = parts.slice(pattern.length);
+    if ((!values.length && !optional) || values.some(value => !value || value.includes("/") || value.includes("\\"))) {
+      throw new Error("Unexpected page path.");
+    }
+    params[rest.slice(1, optional ? -1 : undefined)] = values.join("/");
   }
   let dispose;
   try {

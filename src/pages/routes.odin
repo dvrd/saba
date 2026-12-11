@@ -6,7 +6,10 @@ import "core:net"
 import "core:strings"
 import "core:unicode/utf8"
 
-// The shape ignores capture names so sibling [id] and [slug] routes collide.
+// [name] captures one segment. A last segment [...name] captures the rest of
+// the path, one or more segments; [[...name]] also matches the path without
+// it. They become core's :name, *name and *name?. The shape ignores capture
+// names so sibling [id] and [slug] routes collide, and so do two catch-alls.
 page_pattern :: proc(
 	route: string,
 	allocator: mem.Allocator,
@@ -23,6 +26,12 @@ page_pattern :: proc(
 	signature := strings.builder_make(allocator)
 	rest := route[1:]
 	for segment in strings.split_iterator(&rest, "/") {
+		catch_all := ""
+		if strings.has_prefix(segment, "[[...") && strings.has_suffix(segment, "]]") {
+			catch_all = "?"
+		} else if strings.has_prefix(segment, "[...") && strings.has_suffix(segment, "]") {
+			catch_all = "+"
+		}
 		strings.write_byte(&output, '/')
 		strings.write_byte(&signature, '/')
 		if !strings.contains_any(segment, "[]") {
@@ -30,10 +39,19 @@ page_pattern :: proc(
 			strings.write_string(&signature, segment)
 			continue
 		}
+		if catch_all != "" && len(rest) > 0 {
+			return // only the last segment may take the rest of the path
+		}
 		if len(segment) < 3 || segment[0] != '[' || segment[len(segment) - 1] != ']' {
 			return
 		}
 		name := segment[1:len(segment) - 1]
+		switch catch_all {
+		case "?":
+			name = segment[5:len(segment) - 2]
+		case "+":
+			name = segment[4:len(segment) - 1]
+		}
 		if count == len(names) || !core.route_parameter_name(name) {
 			return
 		}
@@ -44,27 +62,46 @@ page_pattern :: proc(
 		}
 		names[count] = name
 		count += 1
-		strings.write_byte(&output, ':')
-		strings.write_string(&output, name)
-		strings.write_byte(&signature, ':')
+		if catch_all == "" {
+			strings.write_byte(&output, ':')
+			strings.write_string(&output, name)
+			strings.write_byte(&signature, ':')
+		} else {
+			strings.write_byte(&output, '*')
+			strings.write_string(&output, name)
+			if catch_all == "?" {
+				strings.write_byte(&output, '?')
+			}
+			strings.write_byte(&signature, '*')
+		}
 	}
 	return strings.to_string(output), strings.to_string(signature), true
 }
 
-// Compare literal positions first. Only one of two different literals can
-// match a request at that position.
+// Compare positions first: a literal before a capture, a capture before a
+// catch-all. Only one of two different literals can match a request at that
+// position.
 literal_first :: proc(a, b: string) -> bool {
+	kind :: proc(segment: string) -> int {
+		switch {
+		case strings.has_prefix(segment, "*"):
+			return 2
+		case strings.has_prefix(segment, ":"):
+			return 1
+		}
+		return 0
+	}
 	left, right := a[1:], b[1:]
 	for l in strings.split_iterator(&left, "/") {
 		r, exists := strings.split_iterator(&right, "/")
 		if !exists {
 			return false
 		}
-		lp, rp := strings.has_prefix(l, ":"), strings.has_prefix(r, ":")
-		if lp != rp {
-			return !lp
+		lk, rk := kind(l), kind(r)
+		if lk != rk {
+			return lk < rk
 		}
-		if !lp && l != r {
+		if lk == 0 && l != r {
 			return l < r
 		}
 	}

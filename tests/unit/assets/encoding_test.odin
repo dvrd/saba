@@ -7,6 +7,7 @@ import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 encoding_text :: proc(count: int, allocator: mem.Allocator) -> []u8 {
 	phrase := "Saba serves each prepared asset from the representation that fits the client. "
@@ -303,4 +304,107 @@ asset_mounts_give_spare_bytes_to_the_first_file_in_sorted_order :: proc(t: ^test
 		kept := file.brotli.body != nil || file.gzip.body != nil
 		testing.expect_value(t, kept, name == "a.js")
 	}
+}
+
+@(test)
+prepared_batch_keeps_what_one_at_a_time_keeps :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	COUNT :: 24
+	sequential, batched: [COUNT]Prepared_Representation
+	pointers: [COUNT]^Prepared_Representation
+	for index in 0 ..< COUNT {
+		// Mixed sizes, including bodies too small to encode and an image.
+		body := encoding_text(256 + index * 1500, allocator)
+		content_type := "image/png" if index == 5 else "text/javascript"
+		sequential[index] = prepare_representation(body, content_type)
+		batched[index] = sequential[index]
+		pointers[index] = &batched[index]
+	}
+	unlimited := 0
+	for &prepared in sequential {
+		unlimited += prepare_variants(&prepared, allocator)
+	}
+	// A budget that runs out partway through the list.
+	budget := unlimited / 2
+	for &prepared in sequential {
+		prepared.brotli, prepared.gzip = {}, {}
+	}
+	expected := 0
+	for &prepared in sequential {
+		expected += prepare_variants(&prepared, allocator, budget - expected)
+	}
+	retained := prepare_variants_batch(pointers[:], allocator, budget)
+	testing.expect_value(t, retained, expected)
+	testing.expect(t, retained <= budget && retained > 0)
+	for index in 0 ..< COUNT {
+		want, got := sequential[index], batched[index]
+		testing.expectf(t, string(want.brotli.body) == string(got.brotli.body), "brotli %d differs", index)
+		testing.expectf(t, string(want.gzip.body) == string(got.gzip.body), "gzip %d differs", index)
+		if got.brotli.body != nil {
+			encoding_decode_brotli(t, got.brotli.body, got.body)
+		}
+	}
+	testing.expect_value(t, prepare_variants_batch(nil, allocator), 0)
+}
+
+@(test)
+encoding_cache_reuses_only_what_decodes_to_the_body :: proc(t: ^testing.T) {
+	directory, made := os.make_directory_temp("", "saba-encoding-cache-*", context.allocator)
+	if !testing.expect(t, made == nil) {
+		return
+	}
+	defer delete(directory)
+	defer os.remove_all(directory)
+	// Entries untouched longer than the maximum age leave at the next start.
+	expired := fmt.tprintf("%s/%s.gz", directory, strings.repeat("0", 64, context.temp_allocator))
+	testing.expect(t, os.write_entire_file(expired, "old") == nil)
+	long_ago := time.time_add(time.now(), -ENCODING_CACHE_MAX_AGE - time.Hour)
+	testing.expect(t, os.change_times(expired, long_ago, long_ago) == nil)
+	testing.expect(t, set_encoding_cache(directory))
+	defer set_encoding_cache("")
+	testing.expect(t, !os.exists(expired), "an expired entry was kept")
+
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	body := encoding_text(20000, allocator)
+	prepare :: proc(body: []u8, allocator: mem.Allocator) -> Prepared_Representation {
+		prepared := prepare_representation(body, "text/javascript")
+		pointer := &prepared
+		prepare_variants_batch({pointer}, allocator)
+		return prepared
+	}
+	first := prepare(body, allocator)
+	digest := string(first.tag[1:65])
+	brotli_path := fmt.tprintf("%s/%s.br11", directory, digest)
+	gzip_path := fmt.tprintf("%s/%s.gz", directory, digest)
+	stored, read := os.read_entire_file(brotli_path, allocator)
+	testing.expect(t, read == nil && string(stored) == string(first.brotli.body), "the Brotli encoding was not stored")
+	testing.expect(t, os.exists(gzip_path), "the gzip encoding was not stored")
+
+	// A different stream that decodes to the same body is what a start uses.
+	planted: [dynamic]u8
+	defer delete(planted)
+	testing.expect_value(t, compress.brotli_compress(&planted, body, compress.Brotli_Level(1)), nil)
+	testing.expect(t, string(planted[:]) != string(first.brotli.body))
+	testing.expect(t, os.write_entire_file(brotli_path, planted[:]) == nil)
+	reused := prepare(body, allocator)
+	testing.expect(t, string(reused.brotli.body) == string(planted[:]), "a valid cached encoding was not used")
+
+	// One that does not decode to the body is replaced and never served.
+	other := encoding_text(20001, allocator)
+	wrong: [dynamic]u8
+	defer delete(wrong)
+	testing.expect_value(t, compress.brotli_compress(&wrong, other[1:], compress.Brotli_Level(5)), nil)
+	testing.expect(t, os.write_entire_file(brotli_path, wrong[:]) == nil)
+	testing.expect(t, os.write_entire_file(gzip_path, "not gzip at all") == nil)
+	repaired := prepare(body, allocator)
+	testing.expect(t, string(repaired.brotli.body) == string(first.brotli.body), "a foreign encoding was served")
+	encoding_decode_gzip(t, repaired.gzip.body, body)
+	again, _ := os.read_entire_file(brotli_path, allocator)
+	testing.expect(t, string(again) == string(first.brotli.body), "a foreign entry was not replaced")
 }

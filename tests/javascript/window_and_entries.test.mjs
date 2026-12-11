@@ -216,3 +216,34 @@ test('the template entry starts only on a path its route matches', async () => {
     assert.equal(attached, false, `${pathname} reached the page`);
   }
 });
+
+test('the template entry gives a catch-all the rest of the path, slashes kept', async () => {
+  const { startPage } = await load('template-entry.js');
+  const cases = [
+    ['/docs/*rest', '/docs/guide/a%20b', { rest: 'guide/a b' }],
+    ['/docs/*rest?', '/docs', { rest: '' }],
+    ['/docs/*rest?', '/docs/x', { rest: 'x' }],
+    ['/*all?', '/', { all: '' }],
+    ['/:team/*rest', '/red/a/b', { team: 'red', rest: 'a/b' }],
+  ];
+  for (const [route, pathname, params] of cases) {
+    const doc = documentOf({ recover: true });
+    doc.app.dataset.route = route;
+    globalThis.location = { pathname };
+    let received;
+    startPage('g1', route, 'en', (host, props) => { received = props; return () => {}; });
+    assert.deepEqual({ ...received.params }, params, `${route} at ${pathname}`);
+  }
+  for (const [route, pathname] of [
+    ['/docs/*rest', '/docs'], ['/docs/*rest', '/docs/'], ['/docs/*rest', '/docs/a//b'],
+    ['/docs/*rest', '/docs/a%2Fb'], ['/docs/*rest?', '/other/a'], ['/*all', '/'],
+  ]) {
+    const doc = documentOf({ recover: true });
+    doc.app.dataset.route = route;
+    globalThis.location = { pathname };
+    let attached = false;
+    assert.throws(() => startPage('g1', route, 'en', () => { attached = true; return () => {}; }),
+      /Unexpected page/, `${route} at ${pathname}`);
+    assert.equal(attached, false, `${pathname} reached the page`);
+  }
+});

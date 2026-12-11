@@ -21,6 +21,29 @@ function owningTarget(node, host) {
   return host;
 }
 
+// Every marked node under the host in document order: the marked elements from
+// a selector and the marked comments from a walk that shows only comments, so
+// a static subtree is crossed natively instead of node by node here.
+function markedNodes(host) {
+  const elements = host.querySelectorAll("[data-saba-node]");
+  const comments = [];
+  const walker = host.ownerDocument.createTreeWalker(host, NodeFilter.SHOW_COMMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (marked(node)) comments.push(node);
+  }
+  const nodes = [];
+  let e = 0, c = 0;
+  while (e < elements.length || c < comments.length) {
+    if (c === comments.length ||
+        (e < elements.length && comments[c].compareDocumentPosition(elements[e]) & Node.DOCUMENT_POSITION_PRECEDING)) {
+      nodes.push(elements[e++]);
+    } else {
+      nodes.push(comments[c++]);
+    }
+  }
+  return nodes;
+}
+
 // Validate the browser's parsed DOM and resolve every target before entering
 // any application setup. HTML parsing can insert parents or reparent children.
 // A marked node that is missing, duplicated, misplaced or altered still fails.
@@ -28,9 +51,7 @@ function resolveTargets(host, manifest) {
   const found = [];
   const instances = new Map();
   let open;
-  const walker = host.ownerDocument.createTreeWalker(host, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!marked(node)) continue;
+  for (const node of markedNodes(host)) {
     if (open) {
       // Foreign siblings between the boundaries are replaced by the range's
       // first write. The boundaries themselves must still be siblings.

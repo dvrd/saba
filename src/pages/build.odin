@@ -6,6 +6,7 @@ import jsx "../jsx"
 import modules "../modules"
 import "core:crypto"
 import "core:crypto/sha2"
+import "core:encoding/base64"
 import "core:encoding/endian"
 import "core:encoding/json"
 import "core:fmt"
@@ -60,6 +61,11 @@ Compiled_Page :: struct {
 	host:       Page_Host,
 	// HTML added to this page's head, after the build's head.
 	head:       string,
+	// Modules to preload beyond the page's static imports, such as one it
+	// imports dynamically or one an external module loads. Each is resolved as
+	// an import written in the variant's module_url; a build module brings its
+	// own static imports with it. One that does not resolve fails the build.
+	preload:    []string,
 }
 
 // The recovery link is in the document before any script runs, so it still
@@ -99,6 +105,16 @@ Template_Build :: struct {
 	// the page shares one module instance with the rest of the application.
 	// They are not bundled, preloaded or versioned with the generation.
 	externals:           []string,
+	// An import map Saba writes into every compiled page before any other
+	// script, for modules that carry their own version, such as
+	// "mesa" -> "/vendor/mesa.js?v=3". A key is a bare specifier; one ending in
+	// / maps a prefix, and its value must end in / too. A value is a
+	// root-absolute path outside /__saba/, which may have a query, or an
+	// https:// URL. An import matching a key stays as written, so every module
+	// on the page shares the mapped instance, and a static one is preloaded.
+	// The map is an inline script: put import_map_source(build) in script-src.
+	// A head may not hold an import map of its own.
+	import_map:          map[string]string,
 	// A page whose source cannot be read, compiled or linked answers 503 and
 	// is logged, and every other route still serves. Without it the build
 	// fails. A configuration error (path, language, label, module URL,
@@ -265,6 +281,12 @@ prepare_templates :: proc(
 			return false
 		}
 	}
+	for key, url in config.import_map {
+		if reason := import_map_entry_problem(key, url); reason != "" {
+			log.errorf("Import map entry %q -> %q: %s", key, url, reason)
+			return false
+		}
+	}
 	context.allocator = allocator
 	// Unpredictable, so no source text can already contain it.
 	nonce: [16]u8
@@ -279,7 +301,13 @@ prepare_templates :: proc(
 		aliases   = config.aliases,
 		externals = config.immutable_externals,
 		same_origin = config.externals,
+		import_map = config.import_map,
 		startup   = make(map[string][]string),
+		mapped    = make(map[string][]string),
+	}
+	import_map_tag := ""
+	if len(config.import_map) > 0 {
+		import_map_tag = fmt.aprintf(`<script type="importmap">%s</script>`, import_map_json(config.import_map, allocator))
 	}
 	source_maps := make(map[string]string)
 	for mount in mounts {
@@ -412,6 +440,10 @@ prepare_templates :: proc(
 			}
 			languages[variant.language] = true
 			head := strings.concatenate({config.head, page.head, variant.head})
+			if len(config.import_map) > 0 && strings.contains(strings.to_lower(head, context.temp_allocator), "importmap") {
+				log.errorf("Compiled page %s (%s): the head holds an import map; use Template_Build.import_map", page.path, variant.language)
+				return false
+			}
 			if !head_ok(head) {
 				log.errorf(
 					"Compiled page %s (%s): head must stay under %d bytes and leave title, base, charset, html, head and body to Saba",
@@ -461,7 +493,7 @@ prepare_templates :: proc(
 				log.errorf(
 					"Cannot compile template %s: %s%s",
 					name,
-					diagnostic.message,
+					diagnostic.message if diagnostic.message != "" else template.reason,
 					ISOLATED_SUFFIX if config.isolate_page_failures else "",
 				)
 				if content_failed(config.isolate_page_failures, &failed) {continue}
@@ -499,18 +531,45 @@ prepare_templates :: proc(
 				if content_failed(config.isolate_page_failures, &failed) {continue}
 				return false
 			}
+			extra := make([dynamic]string)
+			urls := make([dynamic]string)
+			preloads_resolved := true
+			for specifier in page.preload {
+				module, url, resolved := resolve_preload(&linker, variant.module_url, specifier)
+				if !resolved {
+					log.errorf(
+						"Compiled page %s (%s): cannot preload %q%s",
+						page.path,
+						variant.language,
+						specifier,
+						ISOLATED_SUFFIX if config.isolate_page_failures else "",
+					)
+					preloads_resolved = false
+					break
+				}
+				if module != "" {
+					append(&extra, module)
+				} else {
+					append(&urls, url)
+				}
+			}
+			if !preloads_resolved {
+				if content_failed(config.isolate_page_failures, &failed) {continue}
+				return false
+			}
 			host_open, host_close := `<body><div id="app" data-saba-host `, `</div>`
 			if page.host == .Body {
 				// The recovery link is inside body, so body is never announced as busy.
 				host_open, host_close = `<body data-saba-host `, ``
 			}
 			document := fmt.aprintf(
-				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s%s</head>%sdata-saba-pending%s data-generation="%s" data-route="%s">%s%s<a data-saba-recover href="">%s</a>%s<script type="module" src="%s"></script></body></html>`,
+				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s%s%s</head>%sdata-saba-pending%s data-generation="%s" data-route="%s">%s%s<a data-saba-recover href="">%s</a>%s<script type="module" src="%s"></script></body></html>`,
 				page_attribute(variant.language, allocator),
 				page_attribute(template.title, allocator),
+				import_map_tag,
 				head,
 				recovery_stylesheet,
-				preload_tags(&linker, start),
+				preload_tags(&linker, start, extra[:], urls[:]),
 				host_open,
 				"" if page.host == .Body else ` aria-busy="true"`,
 				placeholder,
@@ -600,42 +659,43 @@ prepare_templates :: proc(
 			variants = make(map[string]assets.Prepared_Representation),
 		}
 	}
+	// Identity first; the encodings of the whole generation then share threads.
 	for document in pending {
 		html, _ := strings.replace_all(document.html, placeholder, id)
 		doc := &build.documents[document.pattern]
-		if development {
-			doc.variants[document.language], _ = assets.prepare_encoded_representation(
-				transmute([]u8)html,
-				"text/html; charset=utf-8",
-				allocator,
-				level = core.BROTLI_DYNAMIC_LEVEL,
-			)
-		} else {
-			doc.variants[document.language], _ = assets.prepare_encoded_representation(
-				transmute([]u8)html,
-				"text/html; charset=utf-8",
-				allocator,
-			)
-		}
+		doc.variants[document.language] = assets.prepare_representation(
+			transmute([]u8)html,
+			"text/html; charset=utf-8",
+		)
 	}
 	linked := make(map[string]string)
 	for key in keys {
 		source, _ := strings.replace_all(linker.output[key], placeholder, id)
 		linked[key] = source
-		if development {
-			build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
-				transmute([]u8)source,
-				build_content_type(key),
-				allocator,
-				level = core.BROTLI_DYNAMIC_LEVEL,
-			)
-		} else {
-			build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)], _ = assets.prepare_encoded_representation(
-				transmute([]u8)source,
-				build_content_type(key),
-				allocator,
-			)
+		build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)] = assets.prepare_representation(
+			transmute([]u8)source,
+			build_content_type(key),
+		)
+	}
+	{
+		// Neither map gains a key until the batch is done.
+		encode := make([dynamic]^assets.Prepared_Representation, 0, len(build.files) + len(pending), context.temp_allocator)
+		for _, &doc in build.documents {
+			for _, &variant in doc.variants {
+				append(&encode, &variant)
+			}
 		}
+		for _, &file in build.files {
+			append(&encode, &file)
+		}
+		for prepared in encode {
+			prepared.prepared = true
+		}
+		assets.prepare_variants_batch(
+			encode[:],
+			allocator,
+			level = core.BROTLI_DYNAMIC_LEVEL if development else core.BROTLI_PREPARED_LEVEL,
+		)
 	}
 	if config.archive_directory != "" {
 		if !archive_build(&build, linked, config.archive_directory, config.archive_retention, allocator) {
@@ -723,6 +783,7 @@ drop_new_linker_keys :: proc(linker: ^Module_Linker, before: Linker_Keys) {
 	for key in drop {
 		delete_key(&linker.output, key)
 		delete_key(&linker.startup, key)
+		delete_key(&linker.mapped, key)
 	}
 	clear(&drop)
 	for key in linker.input {
@@ -733,6 +794,66 @@ drop_new_linker_keys :: proc(linker: ^Module_Linker, before: Linker_Keys) {
 	for key in drop {
 		delete_key(&linker.input, key)
 	}
+}
+
+// The import map's JSON, keys sorted so the bytes and their hash are stable.
+import_map_json :: proc(imports: map[string]string, allocator: mem.Allocator) -> string {
+	keys := make([dynamic]string, 0, len(imports), context.temp_allocator)
+	for key in imports {
+		append(&keys, key)
+	}
+	slice.sort(keys[:])
+	out := strings.builder_make(allocator)
+	strings.write_string(&out, `{"imports":{`)
+	for key, index in keys {
+		if index > 0 {
+			strings.write_byte(&out, ',')
+		}
+		// JSON may escape <, so the script cannot close early.
+		name, _ := strings.replace_all(js_literal(key, context.temp_allocator), "<", `\u003c`, context.temp_allocator)
+		url, _ := strings.replace_all(js_literal(imports[key], context.temp_allocator), "<", `\u003c`, context.temp_allocator)
+		fmt.sbprintf(&out, "%s:%s", name, url)
+	}
+	strings.write_string(&out, "}}")
+	return strings.to_string(out)
+}
+
+// The Content-Security-Policy source that allows the import map Saba writes
+// for this build, such as 'sha256-...', for script-src. Empty without one.
+// It depends only on import_map, so it can be computed before preparing.
+import_map_source :: proc(build: Template_Build, allocator := context.allocator) -> string {
+	if len(build.import_map) == 0 {
+		return ""
+	}
+	text := import_map_json(build.import_map, context.temp_allocator)
+	digest: [sha2.DIGEST_SIZE_256]u8
+	hasher: sha2.Context_256
+	sha2.init_256(&hasher)
+	sha2.update(&hasher, transmute([]u8)text)
+	sha2.final(&hasher, digest[:])
+	encoded, _ := base64.encode(digest[:], allocator = context.temp_allocator)
+	return fmt.aprintf("'sha256-%s'", encoded, allocator = allocator)
+}
+
+@(private)
+import_map_entry_problem :: proc(key, url: string) -> string {
+	switch {
+	case key == "" || strings.contains_any(key, " \t\n\r\\"):
+		return "a key is a bare specifier without spaces"
+	case strings.has_prefix(key, "/") || strings.has_prefix(key, "./") || strings.has_prefix(key, "../") || strings.contains(key, ":"):
+		return "a key is a bare specifier, not a path or URL; the build resolves those itself"
+	case strings.has_suffix(key, "/") != strings.has_suffix(url, "/"):
+		return "a prefix key and its value both end in /"
+	case strings.contains_any(url, " \t\n\r\\#"):
+		return "a value has no spaces, backslashes or fragment"
+	case strings.has_prefix(url, "https://") && len(url) > len("https://"):
+		return ""
+	case !strings.has_prefix(url, "/") || strings.has_prefix(url, "//") || strings.has_prefix(url, "/__saba/"):
+		return "a value is a root-absolute path outside /__saba/ or an https:// URL"
+	case strings.has_suffix(key, "/") && strings.contains(url, "?"):
+		return "a prefix value has no query"
+	}
+	return ""
 }
 
 head_ok :: proc(head: string) -> bool {

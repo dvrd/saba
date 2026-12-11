@@ -241,6 +241,9 @@ route_parameter_name :: proc(name: string) -> bool {
 	return true
 }
 
+// A pattern segment ":name" captures one path segment. A last segment "*name"
+// captures the rest of the path, one or more segments, as one value with its
+// slashes; "*name?" also matches when nothing is left and then captures "".
 match_route :: proc(request: ^Request, method, pattern: string) -> bool {
 	request.path_parameters = {}
 	request.path_parameter_count = 0
@@ -254,7 +257,9 @@ match_route :: proc(request: ^Request, method, pattern: string) -> bool {
 	if !strings.has_prefix(request.path, "/") {
 		return false
 	}
-	if strings.has_suffix(pattern, "/") != strings.has_suffix(request.path, "/") {
+	// "/" is the one path whose slash ends it; a root catch-all sees nothing left.
+	if strings.has_suffix(pattern, "/") != strings.has_suffix(request.path, "/") &&
+	   !(request.path == "/" && strings.has_prefix(pattern, "/*")) {
 		return false
 	}
 
@@ -265,7 +270,39 @@ match_route :: proc(request: ^Request, method, pattern: string) -> bool {
 
 	for {
 		pattern_segment, has_pattern := strings.split_iterator(&pattern_remaining, "/")
+		path_rest := path_remaining
 		path_segment, has_path := strings.split_iterator(&path_remaining, "/")
+
+		if has_pattern && strings.has_prefix(pattern_segment, "*") {
+			name := pattern_segment[1:]
+			optional := strings.has_suffix(name, "?")
+			if optional {
+				name = name[:len(name) - 1]
+			}
+			// The rest of the path, with no empty segment in it.
+			value := path_rest if has_path else ""
+			if !route_parameter_name(name) || len(pattern_remaining) > 0 || strings.has_suffix(pattern, "/") ||
+			   (value == "" && !optional) || (has_path && path_segment == "") || strings.contains(value, "//") {
+				return false
+			}
+			if count == len(parameters) {
+				return false
+			}
+			for parameter in parameters[:count] {
+				if parameter.name == name {
+					return false
+				}
+			}
+			parameters[count] = {name, value}
+			count += 1
+			request.path_parameters = parameters
+			request.path_parameter_count = count
+			if request._observe && len(pattern) <= MAX_EVENT_ROUTE_BYTES {
+				request.route = pattern
+			}
+
+			return true
+		}
 
 		if !has_pattern || !has_path {
 			if has_pattern != has_path {

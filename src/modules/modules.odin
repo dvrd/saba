@@ -353,13 +353,16 @@ builtin_once: sync.Once
 prepare_builtin_modules :: proc() {
 	sync.once_do(&builtin_once, proc() {
 		// Process-lifetime storage, deliberately outside any request or build arena.
+		batch: [len(BUILTIN_MODULES)]^assets.Prepared_Representation
 		for module, index in BUILTIN_MODULES {
-			builtin_prepared[index], _ = assets.prepare_encoded_representation(
+			builtin_prepared[index] = assets.prepare_representation(
 				transmute([]u8)module.source,
 				"text/javascript; charset=utf-8",
-				rt.heap_allocator(),
 			)
+			builtin_prepared[index].prepared = true
+			batch[index] = &builtin_prepared[index]
 		}
+		assets.prepare_variants_batch(batch[:], rt.heap_allocator())
 	})
 }
 

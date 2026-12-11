@@ -19,7 +19,12 @@ Module_Linker :: struct {
 	aliases:       map[string]string,
 	externals:     []string,
 	same_origin:   []string,
+	import_map:    map[string]string,
+	// Build modules each module imports statically, by key.
 	startup:       map[string][]string,
+	// URLs outside the build each module imports statically through the
+	// import map. They load at the same time as the build modules.
+	mapped:        map[string][]string,
 }
 
 Import_Site :: struct {
@@ -186,6 +191,7 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 	start := 0
 	recovery := ""
 	dependencies := make([dynamic]string, build.allocator)
+	mapped_urls := make([dynamic]string, build.allocator)
 	for site in sites {
 		if site.recovery {
 			if recovery == "" {
@@ -194,6 +200,14 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 			strings.write_string(&out, source[start:site.loc.start])
 			fmt.sbprintf(&out, ".catch(%s)", recovery)
 			start = int(site.loc.end)
+			continue
+		}
+		if url, mapped := import_map_url(build.import_map, site.path); mapped {
+			// Left as written: the browser resolves it through the import map,
+			// so every module on the page shares one instance.
+			if !site.is_dynamic {
+				append(&mapped_urls, strings.clone(url, build.allocator))
+			}
 			continue
 		}
 		path := resolve_alias(build.aliases, site.path)
@@ -269,15 +283,54 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 	}
 	build.output[key] = strings.to_string(out)
 	build.startup[key] = dependencies[:]
+	if len(mapped_urls) > 0 {
+		build.mapped[key] = mapped_urls[:]
+	}
 	return true
 }
 
-preload_tags :: proc(build: ^Module_Linker, entry: string) -> string {
+// The URL an import map entry gives a specifier. An exact key wins over a
+// prefix ending in /, and the longest prefix wins, as in the browser.
+import_map_url :: proc(imports: map[string]string, specifier: string) -> (string, bool) {
+	if url, exact := imports[specifier]; exact {
+		return url, true
+	}
+	best := ""
+	for key in imports {
+		if strings.has_suffix(key, "/") && strings.has_prefix(specifier, key) && len(key) > len(best) {
+			best = key
+		}
+	}
+	if best == "" {
+		return "", false
+	}
+	return strings.concatenate({imports[best], specifier[len(best):]}, context.temp_allocator), true
+}
+
+// Module preloads for a page: the entry's static build graph, then each extra
+// build module and its graph, then every URL those modules import through the
+// import map and each URL in `urls`, once each.
+preload_tags :: proc(build: ^Module_Linker, entry: string, extra: []string = nil, urls: []string = nil) -> string {
 	visited := make(map[string]bool, context.temp_allocator)
 	pending := make([dynamic]string, context.temp_allocator)
+	tags := strings.builder_make(build.allocator)
+	linked := make(map[string]bool, context.temp_allocator)
+	link :: proc(tags: ^strings.Builder, linked: ^map[string]bool, url: string) {
+		if url in linked {
+			return
+		}
+		linked[url] = true
+		fmt.sbprintf(tags, `<link rel="modulepreload" href="%s">`, page_attribute(url, context.temp_allocator))
+	}
 	append(&pending, entry)
 	visited[entry] = true
-	tags := strings.builder_make(build.allocator)
+	for module in extra {
+		if !visited[module] {
+			visited[module] = true
+			append(&pending, module)
+			link(&tags, &linked, build_asset_url(build.prefix, module, context.temp_allocator))
+		}
+	}
 	for i := 0; i < len(pending); i += 1 {
 		for module in build.startup[pending[i]] {
 			if visited[module] {
@@ -285,13 +338,46 @@ preload_tags :: proc(build: ^Module_Linker, entry: string) -> string {
 			}
 			visited[module] = true
 			append(&pending, module)
-			url := build_asset_url(build.prefix, module, context.temp_allocator)
-			fmt.sbprintf(
-				&tags,
-				`<link rel="modulepreload" href="%s">`,
-				page_attribute(url, context.temp_allocator),
-			)
+			link(&tags, &linked, build_asset_url(build.prefix, module, context.temp_allocator))
 		}
 	}
+	for module in pending {
+		for url in build.mapped[module] {
+			link(&tags, &linked, url)
+		}
+	}
+	for url in urls {
+		link(&tags, &linked, url)
+	}
 	return strings.to_string(tags)
+}
+
+// Resolves a page's preload entry as an import written in `base`: a build
+// module comes back as its key, anything outside the build as its URL.
+resolve_preload :: proc(build: ^Module_Linker, base, specifier: string) -> (module, url: string, ok: bool) {
+	if mapped, found := import_map_url(build.import_map, specifier); found {
+		return "", strings.clone(mapped, build.allocator), true
+	}
+	path := resolve_alias(build.aliases, specifier)
+	for allowed in build.externals {
+		if allowed == path && strings.has_prefix(allowed, "https://") {
+			return "", strings.clone(path, build.allocator), true
+		}
+	}
+	if strings.contains_any(path, "?#\\") ||
+	   strings.has_prefix(path, "//") ||
+	   !(strings.has_prefix(path, "/") || strings.has_prefix(path, "./") || strings.has_prefix(path, "../")) {
+		return
+	}
+	if !strings.has_prefix(path, "/") {
+		path = slashpath.join({slashpath.dir(base), path}, context.temp_allocator)
+	}
+	if same_origin_external(build.same_origin, path) {
+		return "", strings.clone(path, build.allocator), true
+	}
+	target, valid := document_path(path, build.allocator, borrow_plain = false)
+	if !valid || target not_in build.input || !link_module(build, target) {
+		return
+	}
+	return target, "", true
 }

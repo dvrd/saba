@@ -11,6 +11,7 @@ import core "../core"
 import rt "base:runtime"
 import "core:fmt"
 import "core:mem"
+import "core:slice"
 import "core:os"
 import "core:time"
 
@@ -200,8 +201,24 @@ prepare_encoded_representation :: proc(
 ) {
 	prepared = prepare_representation(body, content_type)
 	prepared.prepared = true
+	retained = prepare_variants(&prepared, allocator, budget, level)
+	return
+}
 
-	if len(body) < core.GZIP_MIN_BYTES || len(body) > core.GZIP_MAX_INPUT || !core.compressible_type(content_type) {
+// The variant half of prepare_encoded_representation, for an identity
+// representation that already exists: Brotli and gzip, each kept only when it
+// fits `budget`. Returns the bytes retained.
+prepare_variants :: proc(
+	prepared: ^Prepared_Representation,
+	allocator: mem.Allocator,
+	budget := max(int),
+	level := core.BROTLI_PREPARED_LEVEL,
+) -> (
+	retained: int,
+) {
+	body := prepared.body
+
+	if len(body) < core.GZIP_MIN_BYTES || len(body) > core.GZIP_MAX_INPUT || !core.compressible_type(prepared.content_type) {
 		return
 	}
 
@@ -209,7 +226,7 @@ prepare_encoded_representation :: proc(
 
 	if smaller := core.encode_smaller(.Brotli, body, level, allocator); smaller != nil {
 		if len(smaller) <= remaining {
-			prepared.brotli = encoded_representation(&prepared, smaller, "-br\"")
+			prepared.brotli = encoded_representation(prepared, smaller, "-br\"")
 			remaining -= len(smaller)
 			retained += len(smaller)
 		} else {
@@ -219,7 +236,7 @@ prepare_encoded_representation :: proc(
 
 	if smaller := core.encode_smaller(.Gzip, body, core.BROTLI_PREPARED_LEVEL, allocator); smaller != nil {
 		if len(smaller) <= remaining {
-			prepared.gzip = encoded_representation(&prepared, smaller, "-gzip\"")
+			prepared.gzip = encoded_representation(prepared, smaller, "-gzip\"")
 			retained += len(smaller)
 		} else {
 			delete(smaller, allocator)
@@ -227,6 +244,31 @@ prepare_encoded_representation :: proc(
 	}
 
 	return
+}
+
+// The second phase of a preload: once every identity body is counted, files are
+// visited in sorted key order and each keeps the variants that still fit the
+// bytes left under max_total_bytes. A variant that does not fit is skipped, so
+// the result does not depend on the order a directory was read.
+add_variants :: proc(
+	files: ^map[string]Prepared_Representation,
+	l: Asset_Limits,
+	counts: ^Asset_Counts,
+	allocator: mem.Allocator,
+) {
+	keys := make([dynamic]string, 0, len(files^), context.allocator)
+	defer delete(keys)
+
+	for key in files^ {
+		append(&keys, key)
+	}
+
+	slice.sort(keys[:])
+
+	for key in keys {
+		prepared := &files^[key]
+		counts.bytes += prepare_variants(prepared, allocator, l.max_total_bytes - counts.bytes)
+	}
 }
 
 encoded_representation :: proc(base: ^Prepared_Representation, body: []u8, suffix: string) -> Encoded_Representation {
@@ -861,6 +903,10 @@ prepare_assets_bounded :: proc(
 			return nil, error
 		}
 	}
+	// Every identity body is counted; only the bytes left go to variants.
+	for &cache in caches {
+		add_variants(&cache.files, l, &counts, allocator)
+	}
 	success = true
 	return caches, {}
 }
@@ -1102,12 +1148,8 @@ preload_directory :: proc(
 			return {kind = .Allocation_Failed, allocation = me}
 		}
 
-		prepared, extra := prepare_encoded_representation(
-			body,
-			asset_content_type(relative),
-			allocator,
-			remaining - len(body),
-		)
+		prepared := prepare_representation(body, asset_content_type(relative))
+		prepared.prepared = true
 		inserted, me := map_insert(&cache.files, key, prepared)
 
 		if me != nil || inserted == nil {
@@ -1118,7 +1160,7 @@ preload_directory :: proc(
 		}
 
 		counts.files += 1
-		counts.bytes += len(body) + extra
+		counts.bytes += len(body)
 	}
 	_, ie := os.read_directory_iterator_error(&iterator)
 	if ie != nil {
@@ -1201,12 +1243,8 @@ preload_files :: proc(
 			return {kind = .Allocation_Failed, allocation = me}
 		}
 
-		prepared, extra := prepare_encoded_representation(
-			body,
-			asset_content_type(file.name),
-			allocator,
-			remaining - len(body),
-		)
+		prepared := prepare_representation(body, asset_content_type(file.name))
+		prepared.prepared = true
 		inserted, me := map_insert(&cache.files, key, prepared)
 
 		if me != nil || inserted == nil {
@@ -1216,7 +1254,7 @@ preload_files :: proc(
 		}
 
 		counts.files += 1
-		counts.bytes += len(body) + extra
+		counts.bytes += len(body)
 	}
 
 	return {}

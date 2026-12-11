@@ -365,6 +365,9 @@ Server :: struct {
 	module_limits:                        Asset_Limits,
 	pages:                                Page_Mount,
 	handler_routes:                       []string,
+	// Added to every response Saba answers itself (modules, assets, pages and
+	// /__saba/). See application.Config.response_headers.
+	response_headers:                     []Header,
 	development:                          bool,
 	hot_reload_directory:                 string,
 	// Zero selects one worker per logical core, at least four. Handlers run on
@@ -436,6 +439,7 @@ serve :: proc(config: Server) -> bool {
 			module_limits = config.module_limits,
 			pages = config.pages,
 			handler_routes = config.handler_routes,
+			response_headers = config.response_headers,
 			development = config.development,
 			hot_reload_directory = config.hot_reload_directory,
 			dispatch = legacy_dispatch,

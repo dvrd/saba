@@ -250,6 +250,16 @@ below.
   is a stylesheet in the build generation, linked from the head, so a page
   holds no inline style or script and works under `style-src 'self'` and
   `script-src 'self'`.
+- **Response headers.** `Server.response_headers` (or
+  `application.Config.response_headers`) is added to every response Saba
+  answers itself: pages, their build files, asset and module mounts, and
+  everything under `/__saba/`, including 304s and 404s. Use it for the
+  security policy (`Content-Security-Policy`, `X-Frame-Options`,
+  `Referrer-Policy`). A field the response already carries keeps its own
+  value, so a configured `Cache-Control` does not override an asset's.
+  Responses from the application handler get none of these; the handler sets
+  its own. A field the server would refuse, or a `Content-Length`, fails
+  startup.
 - **Text holes.** A value the compiler can't prove is text is drawn between two
   comment markers, so the element's `firstChild` is a comment. Write
   `` {`${x}`} `` when the hole must be a single text node.

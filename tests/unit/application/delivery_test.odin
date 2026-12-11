@@ -314,14 +314,35 @@ response_headers_are_checked_before_serving :: proc(t: ^testing.T) {
 	arena: mem.Dynamic_Arena
 	mem.dynamic_arena_init(&arena)
 	defer mem.dynamic_arena_destroy(&arena)
-	for fields in ([][]core.Header {
+	for fields, index in ([][]core.Header {
 			{{"Content-Length", "0"}},
 			{{"Bad Name", "x"}},
 			{{"X-Policy", "a\r\nInjected: b"}},
+			{{"", "x"}},
+			{{"X-Policy", strings.repeat("a", RESPONSE_HEADERS_MAX_BYTES, context.temp_allocator)}},
 		}) {
 		state := State {
 			config = {response_headers = fields},
 		}
-		testing.expectf(t, !prepare(&state, mem.dynamic_arena_allocator(&arena)), "%v was accepted", fields)
+		testing.expectf(t, !prepare(&state, mem.dynamic_arena_allocator(&arena)), "case %d was accepted", index)
 	}
+	// A policy near the budget is still accepted.
+	state := State {
+		config = {response_headers = {{"Content-Security-Policy", strings.repeat("a", RESPONSE_HEADERS_MAX_BYTES - 64, context.temp_allocator)}}},
+	}
+	if !testing.expect(t, prepare(&state, mem.dynamic_arena_allocator(&arena))) {
+		return
+	}
+	// ...and the largest head Saba then sends still encodes within the limit.
+	request := core.Request {
+		method    = "GET",
+		path      = modules_api.PAGE_ENTRY_URL,
+		headers   = {{"Accept-Encoding", "br"}},
+		allocator = mem.dynamic_arena_allocator(&arena),
+	}
+	response := handle_request(&state, nil, &request)
+	testing.expect_value(t, response.status, core.HTTP_Status.OK)
+	buffer: [core.RESPONSE_HEADER_LIMIT]u8
+	_, encoded := core.response_headers(response, buffer[:], keep_alive = true)
+	testing.expect(t, encoded, "the head passed the response limit")
 }

@@ -136,16 +136,23 @@ prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 			return false
 		}
 	}
+	header_bytes := 0
 	for field in config.response_headers {
 		// The server frames the body itself, so a configured length is always wrong.
 		if strings.equal_fold(field.name, "Content-Length") {
 			log.error("Response header Content-Length cannot be configured")
 			return false
 		}
-		if name, reason := core.response_header_fault({field}, .Close, 0); name != "" {
+		// An empty name is a fault with no name to report, so test the reason.
+		if name, reason := core.response_header_fault({field}, .Close, 0); reason != "" {
 			log.errorf("Invalid response header %q: %s", name, reason)
 			return false
 		}
+		header_bytes += len(field.name) + len(field.value) + len(": \r\n")
+	}
+	if header_bytes > RESPONSE_HEADERS_MAX_BYTES {
+		log.errorf("Response headers take %d bytes; at most %d fit beside Saba's own", header_bytes, RESPONSE_HEADERS_MAX_BYTES)
+		return false
 	}
 	// Hash and compress the framework modules now rather than on a request.
 	modules_api.prepare_builtin_modules()
@@ -183,6 +190,12 @@ prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 	}
 	return valid
 }
+
+// The configured fields' share of the encoded response head. The rest of
+// core.RESPONSE_HEADER_LIMIT is left for the status line, Date, framing and the
+// representation fields Saba sets (type, encoding, ETag, cache, Vary): a head
+// over the limit would turn every response Saba serves into a bodyless 500.
+RESPONSE_HEADERS_MAX_BYTES :: core.RESPONSE_HEADER_LIMIT - 2048
 
 // Appends each field the response does not already carry, compared without
 // case. The list is copied into the request's allocator: a prepared response

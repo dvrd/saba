@@ -285,12 +285,58 @@ async function rootlessStartup(host) {
   check(seen.length === before, "a row effect outlived its mount");
 }
 
+// Disposal finds owners by walking the removed DOM, however the nodes got
+// there. A component that plain DOM code moved into a tree built with nothing
+// owned in it is released with that tree, and an owner between two such trees
+// is too. Any shortcut past static subtrees has to keep both true.
+function staticTrees(host) {
+  const show = signal(true), ticks = signal(0);
+  let cleanups = 0, runs = 0;
+  function Child() {
+    onCleanup(() => cleanups++);
+    effect(() => { ticks(); runs++; });
+    return jsx("i", null, "moved");
+  }
+  const big = () => jsx("div", null, ...Array.from({length: 1500}, (_, i) => jsx("p", null, "static " + i)));
+  let stage;
+  const release = mount(host, () => {
+    const moved = jsx(Child, null);
+    return jsx("main", null, binding(() => {
+      if (!show()) return null;
+      stage = big();
+      stage.lastChild.append(moved);
+      return stage;
+    }));
+  });
+  try {
+    check(stage.isConnected && stage.querySelector("i") && runs === 1, "the moved component did not render");
+    show.set(false);
+    check(!stage.isConnected && cleanups === 1, "a component moved into a static tree was not released with it");
+    const before = runs;
+    ticks.set(1);
+    check(runs === before, "an effect inside a removed static tree kept running");
+  } finally { release(); }
+  check(cleanups === 1, "the moved component was released twice");
+
+  // An untouched static tree is still removed whole, and its siblings' owners
+  // are still released.
+  let siblingCleanups = 0;
+  function Sibling() { onCleanup(() => siblingCleanups++); return jsx("b", null, "owned"); }
+  const visible = signal(true);
+  const second = mount(host, () => jsx("section", null, binding(() => visible() ? [big(), jsx(Sibling, null), big()] : "gone")));
+  try {
+    visible.set(false);
+    check(siblingCleanups === 1 && host.lastElementChild.textContent === "gone", "an owner between static trees was skipped");
+  } finally { second(); }
+}
+
 export async function verifyRegressions(host) {
   foreignNodes();
   stagedWrites();
   minimalMoves(host);
   attributeSinks(host);
   effectOwnership(host);
+  staticTrees(host);
   await rootlessStartup(host);
   return true;
 }

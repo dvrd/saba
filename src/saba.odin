@@ -489,6 +489,7 @@ Compiled_Page :: pages.Compiled_Page
 Template_Variant :: pages.Template_Variant
 prepare_pages :: pages.prepare_pages
 serve_prepared_pages :: pages.serve_prepared_pages
+import_map_source :: pages.import_map_source
 transform_jsx :: jsx.transform_jsx
 Development :: dev.Development
 develop :: dev.develop

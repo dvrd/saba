@@ -1,5 +1,7 @@
 package saba_pages_test
 
+import "core:crypto/sha2"
+import "core:encoding/base64"
 import "core:fmt"
 import "core:log"
 import "core:mem"
@@ -151,6 +153,140 @@ same_origin_externals_and_prefix_aliases :: proc(t: ^testing.T) {
 	fixture.mount.templates.externals = nil
 	_, prepared := delivery_prepare(fixture, allocator)
 	testing.expect(t, !prepared, "an unlisted /__mesa/ import linked")
+}
+
+// An import map entry stays as written in every module, the map lands in the
+// head before any other script, and a static mapped import is preloaded at
+// its versioned URL. The CSP source is the hash of the map's exact bytes.
+@(test)
+import_map_keeps_versioned_modules_as_written :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+
+	delivery_write(
+		fmt.tprintf("%s/data.js", fixture.work),
+		"import {mesa} from 'mesa'; export const later = () => import('mesa/extra.js'); export const extra = () => mesa",
+	)
+	imports := make(map[string]string, allocator)
+	imports["mesa"] = "/vendor/mesa.js?v=3"
+	imports["mesa/"] = "/vendor/mesa/"
+	fixture.mount.templates.import_map = imports
+	fixture.mount.templates.head = `<script type="module" src="/early.js"></script>`
+	cache, ok := delivery_prepare(fixture, allocator)
+	if !testing.expect(t, ok, "prepare failed") {
+		return
+	}
+	testing.expect(t, linked_contains(cache, "from 'mesa'"), "a mapped import was rewritten")
+	testing.expect(t, linked_contains(cache, "import('mesa/extra.js')"), "a mapped dynamic import was rewritten")
+	body := string(document(cache, "/", allocator).body)
+	script := `<script type="importmap">{"imports":{"mesa":"/vendor/mesa.js?v=3","mesa/":"/vendor/mesa/"}}</script>`
+	mapped := strings.index(body, script)
+	early := strings.index(body, `src="/early.js"`)
+	preload := strings.index(body, `<link rel="modulepreload" href="/vendor/mesa.js?v=3">`)
+	testing.expectf(t, mapped >= 0 && mapped < early && early < preload, "import map order is wrong: %s", body)
+	testing.expect(t, !strings.contains(body, "/vendor/mesa/extra.js"), "a dynamic mapped import was preloaded")
+
+	text := `{"imports":{"mesa":"/vendor/mesa.js?v=3","mesa/":"/vendor/mesa/"}}`
+	digest: [sha2.DIGEST_SIZE_256]u8
+	hasher: sha2.Context_256
+	sha2.init_256(&hasher)
+	sha2.update(&hasher, transmute([]u8)text)
+	sha2.final(&hasher, digest[:])
+	encoded, _ := base64.encode(digest[:], allocator = allocator)
+	testing.expect_value(t, pages.import_map_source(fixture.mount.templates, allocator), fmt.tprintf("'sha256-%s'", encoded))
+	testing.expect_value(t, pages.import_map_source({}, allocator), "")
+
+	context.logger = log.nil_logger()
+	Entry :: struct {
+		key, url: string,
+	}
+	for refused in ([]Entry{
+		{"/vendor/x.js", "/vendor/x.js"},
+		{"./x", "/vendor/x.js"},
+		{"node:fs", "/vendor/fs.js"},
+		{"a b", "/vendor/x.js"},
+		{"x/", "/vendor/x.js"},
+		{"x", "/vendor/x/"},
+		{"x/", "/vendor/x/?v=1"},
+		{"x", "/__saba/dom.js"},
+		{"x", "//cdn.example.com/x.js"},
+		{"x", "http://cdn.example.com/x.js"},
+		{"x", "vendor/x.js"},
+		{"x", "/vendor/x.js#y"},
+	}) {
+		bad := fixture
+		entries := make(map[string]string, allocator)
+		entries[refused.key] = refused.url
+		bad.mount.templates.import_map = entries
+		_, prepared := delivery_prepare(bad, allocator)
+		testing.expectf(t, !prepared, "import map entry %q -> %q was accepted", refused.key, refused.url)
+	}
+	bad := fixture
+	bad.mount.templates.head = `<script type="importmap">{}</script>`
+	_, prepared := delivery_prepare(bad, allocator)
+	testing.expect(t, !prepared, "a head import map was accepted beside the build's")
+	fixture.mount.templates.import_map = nil
+	_, prepared = delivery_prepare(fixture, allocator)
+	testing.expect(t, !prepared, "an unmapped bare import linked")
+}
+
+// A page names modules it loads later. A build module is preloaded with its
+// static imports; a mapped or external one at its own URL.
+@(test)
+a_page_preloads_what_it_names :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+
+	delivery_write(
+		fmt.tprintf("%s/data.js", fixture.work),
+		"export const later = () => import('./lazy.js'); export const extra = () => 'ready'",
+	)
+	delivery_write(fmt.tprintf("%s/lazy.js", fixture.work), "import {util} from './util.js'; export const lazy = util")
+	delivery_write(fmt.tprintf("%s/util.js", fixture.work), "export const util = 'u'")
+	imports := make(map[string]string, allocator)
+	imports["mesa/"] = "/vendor/mesa/"
+	fixture.mount.templates.import_map = imports
+	fixture.mount.templates.immutable_externals = {"https://cdn.example.com/lib.js?v=2"}
+	fixture.mount.templates.externals = {"/__mesa/"}
+	plain, plain_ok := delivery_prepare(fixture, allocator)
+	if !testing.expect(t, plain_ok, "prepare failed") {
+		return
+	}
+	plain_body := string(document(plain, "/", allocator).body)
+	testing.expect(t, !strings.contains(plain_body, "/ui/lazy.js"), "a dynamic import was preloaded unasked")
+
+	fixture.mount.templates.pages[0].preload = {
+		"./lazy.js",
+		"mesa/editor.js",
+		"https://cdn.example.com/lib.js?v=2",
+		"/__mesa/shell.js",
+		"./lazy.js",
+	}
+	cache, ok := delivery_prepare(fixture, allocator)
+	if !testing.expect(t, ok, "prepare with preloads failed") {
+		return
+	}
+	body := string(document(cache, "/", allocator).body)
+	testing.expect_value(t, strings.count(body, `/ui/lazy.js">`), 1)
+	testing.expect(t, strings.contains(body, `/ui/util.js">`), "a preloaded module's static import was not preloaded")
+	testing.expect(t, strings.contains(body, `<link rel="modulepreload" href="/vendor/mesa/editor.js">`), "a mapped preload is missing")
+	testing.expect(t, strings.contains(body, `<link rel="modulepreload" href="https://cdn.example.com/lib.js?v=2">`), "an immutable external preload is missing")
+	testing.expect(t, strings.contains(body, `<link rel="modulepreload" href="/__mesa/shell.js">`), "a same-origin external preload is missing")
+
+	context.logger = log.nil_logger()
+	for refused in ([]string{"./missing.js", "unmapped", "https://cdn.example.com/other.js", "/x.js?y"}) {
+		fixture.mount.templates.pages[0].preload = {refused}
+		_, prepared := delivery_prepare(fixture, allocator)
+		testing.expectf(t, !prepared, "preload %q was accepted", refused)
+	}
 }
 
 // With isolation one broken page answers 503 and the others serve. Without it

@@ -236,6 +236,21 @@ below.
   shares one module instance with the application's other pages; it is not
   bundled, preloaded or versioned. An alias key ending in `/` replaces that
   prefix; an exact key wins, then the longest prefix.
+- **Import map.** `Template_Build.import_map` maps bare specifiers to modules
+  that carry their own version, such as `"mesa" -> "/vendor/mesa.js?v=3"`; a
+  key ending in `/` maps a prefix. A value is a root-absolute path outside
+  `/__saba/`, which may have a query, or an `https://` URL. Saba writes the
+  map into every compiled page before the head's own scripts, and an import
+  matching a key stays as written, so every module on the page shares the
+  mapped instance. A static mapped import is preloaded at its URL. The map is
+  an inline script: add `import_map_source(build)`, its `'sha256-...'`
+  source, to the application's `script-src`. A head may not hold another
+  import map.
+- **Preloads.** Saba preloads each page's static build imports.
+  `Compiled_Page.preload` names more, such as a module the page imports
+  dynamically: each is resolved as an import from the variant's `module_url`,
+  and a build module brings its static imports along. One that does not
+  resolve fails the build.
 - **Failure isolation.** With `Template_Build.isolate_page_failures` and
   `Module_Mount.isolate_failures`, a page or JSX module that fails to read,
   compile or link is logged, and the page's route answers 503 with

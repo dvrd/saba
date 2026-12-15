@@ -16,6 +16,8 @@ try {
   const expressions = await observeExpressions();
   phase = "data cache";
   const data = await (await import("./data.js")).observeData();
+  phase = "template components";
+  const control = await (await import("./control.js")).observeControl(host);
   phase = "keyed rows";
   const keyed = await (await import("./keyed.js")).observeKeyed(host);
   phase = "buffered row window";
@@ -32,7 +34,7 @@ try {
   const lowered = await (await import("./lowered.js")).observeLowered(host);
   phase = "runtime regressions";
   const regressions = await (await import("./regressions.js")).verifyRegressions(host);
-  result.textContent = encodeURIComponent(JSON.stringify({forwarded, scheduler, dom, expressions, data, keyed, windowed, slots, mutations, templates, detached, regressions, lowered}));
+  result.textContent = encodeURIComponent(JSON.stringify({forwarded, scheduler, dom, expressions, data, control, keyed, windowed, slots, mutations, templates, detached, regressions, lowered}));
 } catch (error) {
   result.textContent = encodeURIComponent(JSON.stringify({error: phase + ": " + describe(error)}));
 }

@@ -732,6 +732,122 @@ export function keyed(items, keyOf, renderRow) {
   return { type: keyedType, items, keyOf, renderRow };
 }
 
+// Template components. None renders markup of its own: each only chooses which
+// of the elements written inside it appear, so the page's HTML stays in the
+// component that uses them.
+//
+//   <Status of={user}>
+//     <Loading><p>Loading…</p></Loading>
+//     <Failed><p>{messageFor(user.error())}</p></Failed>
+//     <Denied><p>You don't have access.</p></Denied>
+//     <Ready><h1>{user.value().name}</h1></Ready>
+//   </Status>
+//
+//   <Each of={rows()} key="id">{row => <li>{row().title}</li>}</Each>
+//
+//   <Show when={items().length > 0}>
+//     <Table/>
+//     <Else><p>Nothing yet.</p></Else>
+//   </Show>
+
+// A branch is a marker its parent reads; it is never rendered on its own.
+function branchMarker(name, parent) {
+  const marker = () => {
+    throw new TypeError(`<${name}> belongs directly inside <${parent}>.`);
+  };
+  Object.defineProperty(marker, "name", { value: name });
+  return marker;
+}
+export const Loading = branchMarker("Loading", "Status");
+export const Ready = branchMarker("Ready", "Status");
+export const Failed = branchMarker("Failed", "Status");
+export const Denied = branchMarker("Denied", "Status");
+export const Else = branchMarker("Else", "Show");
+
+const statusBranches = new Map([[Loading, "Loading"], [Ready, "Ready"], [Failed, "Failed"], [Denied, "Denied"]]);
+// Which branch each data state shows. A stopped watch shows nothing.
+const branchOfStatus = {
+  loading: "Loading", paused: "Loading",
+  ready: "Ready", reloading: "Ready",
+  failed: "Failed", denied: "Denied",
+  stopped: null,
+};
+
+const blank = (child) => child == null || child === false || child === true ||
+  (typeof child === "string" && !child.trim());
+
+function warnInDevelopment(message) {
+  if (globalThis.__sabaDevelopment) console.warn(message);
+}
+
+// Shows the branch for the watch's state. A branch is built when its state
+// begins and kept while the state stays in it: <Ready> stays mounted through
+// a reload, and later values reach it through the watch's value().
+export function Status(props) {
+  const watch = props.of;
+  if (typeof watch?.state !== "function") {
+    throw new TypeError("<Status of={...}> needs a watch from createDataCache().watch().");
+  }
+  const branches = new Map();
+  for (const child of props.children) {
+    if (blank(child)) continue;
+    const name = child?.type === childType ? statusBranches.get(child.tag) : undefined;
+    if (!name) throw new TypeError("<Status> takes only <Loading>, <Ready>, <Failed> and <Denied>.");
+    if (branches.has(name)) throw new TypeError(`<Status> has two <${name}> branches.`);
+    branches.set(name, child.children);
+  }
+  const branch = computed(() => {
+    const status = watch.state().status;
+    if (!Object.hasOwn(branchOfStatus, status)) throw new TypeError(`Unknown data state: ${status}`);
+    return branchOfStatus[status];
+  });
+  const warned = new Set();
+  return jsx(Fragment, null, binding(() => {
+    const name = branch();
+    if (name === null) return null;
+    if (branches.has(name)) return branches.get(name);
+    if (!warned.has(name)) {
+      warned.add(name);
+      warnInDevelopment(`<Status> has no <${name}> branch for a ${untrack(watch.state).status} state, so it shows nothing.`);
+    }
+    return null;
+  }));
+}
+
+// Repeats its one child function for each item, keyed so that a row whose key
+// stays keeps its DOM, focus and local state. key is a property name or a
+// function of the item. The row function receives the item as an accessor.
+export function Each(props) {
+  const rows = props.children.filter((child) => !blank(child));
+  if (rows.length !== 1 || typeof rows[0] !== "function") {
+    throw new TypeError("<Each> takes one child: a function from an item to its row, such as {item => <li>…</li>}.");
+  }
+  const key = props.key;
+  const keyOf = typeof key === "function" ? key
+    : typeof key === "string" ? (item) => item[key]
+    : null;
+  if (!keyOf) throw new TypeError('<Each> needs key: a property name such as key="id", or a function of the item.');
+  const renderRow = rows[0];
+  return jsx(Fragment, null, binding(() => keyed(props.of ?? [], keyOf, renderRow)));
+}
+
+// Shows its children while when is truthy, otherwise its <Else> branch. A
+// branch is rebuilt only when the condition flips.
+export function Show(props) {
+  const main = [], otherwise = [];
+  let sawElse = false;
+  for (const child of props.children) {
+    if (child?.type === childType && child.tag === Else) {
+      if (sawElse) throw new TypeError("<Show> has two <Else> branches.");
+      sawElse = true;
+      otherwise.push(...child.children);
+    } else {
+      main.push(child);
+    }
+  }
+  const on = computed(() => Boolean(props.when));
+  return jsx(Fragment, null, binding(() => on() ? main : otherwise));
+}
 
 function passiveTextRoot(value, scope, effectsBefore) {
   if (!value || value !== preparingRow.textParent || value.nodeType !== Node.ELEMENT_NODE ||

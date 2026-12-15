@@ -1,3 +1,6 @@
+// Template components warn about states a page does not handle, only here.
+globalThis.__sabaDevelopment = true
+
 let connectedBefore = false
 let reloading = false
 

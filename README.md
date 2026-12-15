@@ -261,11 +261,27 @@ below.
   an inline script: add `import_map_source(build)`, its `'sha256-...'`
   source, to the application's `script-src`. A head may not hold another
   import map.
-- **Preloads.** Saba preloads each page's static build imports.
+- **Bundled pages.** A build generation is one bundle of every compiled page:
+  each page's entry, a file for the code several pages share, and a file for
+  each module a page imports dynamically, which loads only when it is used. A
+  release bundle is minified, with local, top-level, function and class names
+  shortened; a development bundle is not. Files are served under the
+  generation's URL as `entry-N-M.mjs` and `chunk-<name>.mjs`, with
+  `chunk-runtime.mjs` for the helpers files share when there is more than
+  one; no per-module URL exists. A single page with no dynamic import is one
+  file.
+- **Imports.** A page imports Saba's modules by name: `saba` (the runtime in
+  `/__saba/dom.js`), `saba/http`, `saba/data`, `saba/mutations`,
+  `saba/editor`, `saba/attach`, `saba/sliding-window`, `saba/slot-window` and
+  `saba/scalar-records`. An application alias or import map entry of the same
+  name wins. A build import may leave off `.js`, or name a directory for its
+  `index.js`. An import that resolves to nothing fails the build with the
+  module, line and column.
+- **Preloads.** A page preloads the files its entry imports statically.
   `Compiled_Page.preload` names more, such as a module the page imports
   dynamically: each is resolved as an import from the variant's `module_url`,
-  and a build module brings its static imports along. One that does not
-  resolve fails the build.
+  and the file that holds it is preloaded with the files that file imports.
+  One that does not resolve fails the build.
 - **Failure isolation.** With `Template_Build.isolate_page_failures` and
   `Module_Mount.isolate_failures`, a page or JSX module that fails to read,
   compile or link is logged, and the page's route answers 503 with
@@ -297,12 +313,25 @@ below.
   with `//# sourceMappingURL=<module>.js.map`, and that URL serves a map
   whose file and source names are relative to it and which embeds the JSX
   source. Module mounts never serve a map in production.
-- **Release source maps.** With `Template_Build.source_maps`, each module of a
-  build generation compiled from JSX, the page included, ends with
-  `//# sourceMappingURL=<module>.js.map`, and the generation serves that map
-  with the JSX source embedded. Turn it on only where the source may be
-  public. Lines map exactly; on a line whose import the build rewrote,
-  columns after the import are off by the length the URL grew.
+- **Bundle source maps.** Every bundle file has a map that leads through the
+  bundler and the JSX compiler back to the JSX and JavaScript the application
+  wrote. A release keeps the maps on the server, in `Build_Cache.source_maps`
+  by file URL, and serves none. A development build serves each beside its
+  file, named by `//# sourceMappingURL=<file>.mjs.map`, with the sources
+  embedded. `Template_Build.source_maps` serves them from a release too; turn
+  it on only where the source may be public.
+- **Error reports.** A compiled page sends each uncaught error and unhandled
+  rejection to `POST /__saba/errors`, at most eight different ones per page
+  load, including errors thrown while the application's modules load. The
+  server reads every stack frame in the current generation's files back to
+  the source the application wrote, through the kept maps, and logs the
+  report as an error, or hands it to `Template_Build.client_errors.on_report`.
+  A report from an older generation is logged as the browser wrote it. Reports
+  past 16 KiB are refused, and past 20 a second across the process are
+  dropped, with a warning. `client_errors.disabled` turns reporting off; the
+  path then belongs to the application handler, like every method other than
+  GET and HEAD under `/__saba/`. A report's text comes from the browser:
+  treat it as untrusted.
 - **HTTP results.** `/__saba/http.js` has `get(url, {signal, timeoutMs})` and
   `send(method, url, body, options)`. They never throw for an expected
   failure: the result is `{status: "ok", data}`, `"rejected"` (with

@@ -1,6 +1,7 @@
 package saba_pages
 
 import jsx "../jsx"
+import modules "../modules"
 import "core:encoding/json"
 import "core:fmt"
 import "core:log"
@@ -12,16 +13,17 @@ import "core:slice"
 import "core:strings"
 import k "shared:kessel"
 
+// Checks each page's module graph and rewrites every import the build
+// bundles to the module's key, so the bundler needs no resolution of its own.
+// Failures name the module, line and column, and a page that fails leaves
+// without its modules.
 Module_Linker :: struct {
-	prefix:        string,
 	input, output: map[string]string,
 	allocator:     mem.Allocator,
 	aliases:       map[string]string,
 	externals:     []string,
 	same_origin:   []string,
 	import_map:    map[string]string,
-	// Build modules each module imports statically, by key.
-	startup:       map[string][]string,
 	// URLs outside the build each module imports statically through the
 	// import map. They load at the same time as the build modules.
 	mapped:        map[string][]string,
@@ -113,6 +115,54 @@ module_script :: proc(key: string) -> bool {
 	return strings.has_suffix(key, ".js") || strings.has_suffix(key, ".mjs")
 }
 
+// Saba's own modules by name, so an application imports "saba/http" rather
+// than a URL. An application alias or import map entry of the same name wins.
+saba_specifier :: proc(specifier: string) -> (string, bool) {
+	switch specifier {
+	case "saba":
+		return modules.JSX_RUNTIME_URL, true
+	case "saba/http":
+		return modules.HTTP_URL, true
+	case "saba/data":
+		return modules.DATA_URL, true
+	case "saba/mutations":
+		return modules.MUTATIONS_URL, true
+	case "saba/editor":
+		return modules.EDITOR_URL, true
+	case "saba/attach":
+		return modules.ATTACH_URL, true
+	case "saba/sliding-window":
+		return modules.SLIDING_WINDOW_URL, true
+	case "saba/slot-window":
+		return modules.SLOT_WINDOW_URL, true
+	case "saba/scalar-records":
+		return modules.SCALAR_RECORDS_URL, true
+	}
+	return "", false
+}
+
+// The build module a root-absolute path names: the path itself, then with
+// .js, then its index.js, so imports may leave the extension off.
+build_target :: proc(build: ^Module_Linker, path: string) -> (string, bool) {
+	// Build graph keys outlive the parser arena that owns the specifier.
+	target, valid := document_path(path, build.allocator, borrow_plain = false)
+	if !valid {
+		return "", false
+	}
+	if target in build.input {
+		return target, true
+	}
+	for candidate in ([]string{
+			strings.concatenate({target, ".js"}, build.allocator),
+			strings.concatenate({target, "/index.js"}, build.allocator),
+		}) {
+		if candidate in build.input {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
 resolve_alias :: proc(aliases: map[string]string, specifier: string) -> string {
 	if alias, ok := aliases[specifier]; ok {
 		return alias
@@ -124,6 +174,9 @@ resolve_alias :: proc(aliases: map[string]string, specifier: string) -> string {
 		}
 	}
 	if best == "" {
+		if own, found := saba_specifier(specifier); found {
+			return own
+		}
 		return specifier
 	}
 	return strings.concatenate({aliases[best], specifier[len(best):]}, context.allocator)
@@ -190,7 +243,6 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 	out := strings.builder_make(build.allocator)
 	start := 0
 	recovery := ""
-	dependencies := make([dynamic]string, build.allocator)
 	mapped_urls := make([dynamic]string, build.allocator)
 	for site in sites {
 		if site.recovery {
@@ -244,9 +296,8 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 			start = int(site.loc.end)
 			continue
 		}
-		// Build graph keys outlive the parser arena that owns the specifier.
-		target, valid := document_path(path, build.allocator, borrow_plain = false)
-		if !valid || target not_in build.input {
+		target, valid := build_target(build, path)
+		if !valid {
 			return link_error(
 				key,
 				source,
@@ -257,14 +308,8 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 		if !link_module(build, target) {
 			return false
 		}
-		if !site.is_dynamic {
-			append(&dependencies, target)
-		}
 		strings.write_string(&out, source[start:site.loc.start])
-		strings.write_string(
-			&out,
-			js_literal(build_asset_url(build.prefix, target, build.allocator), context.allocator),
-		)
+		strings.write_string(&out, js_literal(target, context.allocator))
 		start = int(site.loc.end)
 	}
 	strings.write_string(&out, source[start:])
@@ -273,16 +318,9 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 		if !link_module(build, module) {
 			return false
 		}
-		append(&dependencies, module)
-		fmt.sbprintf(
-			&out,
-			"\nimport {{unavailable as %s}} from %s;\n",
-			recovery,
-			js_literal(build_asset_url(build.prefix, module, build.allocator), context.allocator),
-		)
+		fmt.sbprintf(&out, "\nimport {{unavailable as %s}} from %s;\n", recovery, js_literal(module, context.allocator))
 	}
 	build.output[key] = strings.to_string(out)
-	build.startup[key] = dependencies[:]
 	if len(mapped_urls) > 0 {
 		build.mapped[key] = mapped_urls[:]
 	}
@@ -305,51 +343,6 @@ import_map_url :: proc(imports: map[string]string, specifier: string) -> (string
 		return "", false
 	}
 	return strings.concatenate({imports[best], specifier[len(best):]}, context.temp_allocator), true
-}
-
-// Module preloads for a page: the entry's static build graph, then each extra
-// build module and its graph, then every URL those modules import through the
-// import map and each URL in `urls`, once each.
-preload_tags :: proc(build: ^Module_Linker, entry: string, extra: []string = nil, urls: []string = nil) -> string {
-	visited := make(map[string]bool, context.temp_allocator)
-	pending := make([dynamic]string, context.temp_allocator)
-	tags := strings.builder_make(build.allocator)
-	linked := make(map[string]bool, context.temp_allocator)
-	link :: proc(tags: ^strings.Builder, linked: ^map[string]bool, url: string) {
-		if url in linked {
-			return
-		}
-		linked[url] = true
-		fmt.sbprintf(tags, `<link rel="modulepreload" href="%s">`, page_attribute(url, context.temp_allocator))
-	}
-	append(&pending, entry)
-	visited[entry] = true
-	for module in extra {
-		if !visited[module] {
-			visited[module] = true
-			append(&pending, module)
-			link(&tags, &linked, build_asset_url(build.prefix, module, context.temp_allocator))
-		}
-	}
-	for i := 0; i < len(pending); i += 1 {
-		for module in build.startup[pending[i]] {
-			if visited[module] {
-				continue
-			}
-			visited[module] = true
-			append(&pending, module)
-			link(&tags, &linked, build_asset_url(build.prefix, module, context.temp_allocator))
-		}
-	}
-	for module in pending {
-		for url in build.mapped[module] {
-			link(&tags, &linked, url)
-		}
-	}
-	for url in urls {
-		link(&tags, &linked, url)
-	}
-	return strings.to_string(tags)
 }
 
 // Resolves a page's preload entry as an import written in `base`: a build
@@ -375,8 +368,8 @@ resolve_preload :: proc(build: ^Module_Linker, base, specifier: string) -> (modu
 	if same_origin_external(build.same_origin, path) {
 		return "", strings.clone(path, build.allocator), true
 	}
-	target, valid := document_path(path, build.allocator, borrow_plain = false)
-	if !valid || target not_in build.input || !link_module(build, target) {
+	target, valid := build_target(build, path)
+	if !valid || !link_module(build, target) {
 		return
 	}
 	return target, "", true

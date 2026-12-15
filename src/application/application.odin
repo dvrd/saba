@@ -338,8 +338,19 @@ builtin_response :: proc(state: ^State, request: ^core.Request) -> (core.Respons
 		}
 	}
 
-	// Saba owns GET and HEAD under /__saba/. Every other method there belongs to
-	// the application handler, for framework modules and build assets alike.
+	// Compiled pages report their errors here; see Template_Build.client_errors.
+	templates := state.config.pages.templates
+	if request.method == "POST" && request.path == pages_api.ERROR_REPORT_PATH &&
+	   len(templates.pages) > 0 && !templates.client_errors.disabled {
+		_ = core.match_route(request, request.method, request.path)
+		reloadable := state.config.development
+		if reloadable { sync.rw_mutex_shared_lock(&state.page_lock) }
+		defer if reloadable { sync.rw_mutex_shared_unlock(&state.page_lock) }
+		return pages_api.serve_error_report(request, state.pages), true
+	}
+	// Saba owns GET and HEAD under /__saba/, and the error reports above. Every
+	// other method there belongs to the application handler, for framework
+	// modules and build assets alike.
 	if request.path == "/__saba" || strings.has_prefix(request.path, "/__saba/") {
 		if request.method != "GET" && request.method != "HEAD" {
 			return {}, false

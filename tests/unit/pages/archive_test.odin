@@ -196,7 +196,7 @@ build_identity_follows_content :: proc(t: ^testing.T) {
 	testing.expect(t, !strings.contains(html, "pending-"), "the document kept its build placeholder")
 	entry := delivery_get(
 		second,
-		fmt.tprintf("/__saba/build/%s/__saba/entry-0-0.js", first.build.id),
+		fmt.tprintf("/__saba/build/%s/entry-0-0.mjs", first.build.id),
 		allocator,
 	)
 	testing.expect_value(t, entry.status, core.HTTP_Status.OK)
@@ -220,10 +220,11 @@ build_identity_follows_content :: proc(t: ^testing.T) {
 		return
 	}
 	testing.expect(t, changed.build.id != first.build.id, "different bytes shared a generation")
-	old_module := fmt.tprintf("/__saba/build/%s/ui/data.js", first.build.id)
+	// One page: its entry holds the whole bundle.
+	old_module := fmt.tprintf("/__saba/build/%s/entry-0-0.mjs", first.build.id)
 	retained := delivery_get(changed, old_module, allocator)
 	testing.expect(t, strings.contains(string(retained.body), "'ready'"))
-	current := delivery_get(changed, fmt.tprintf("/__saba/build/%s/ui/data.js", changed.build.id), allocator)
+	current := delivery_get(changed, fmt.tprintf("/__saba/build/%s/entry-0-0.mjs", changed.build.id), allocator)
 	testing.expect(t, strings.contains(string(current.body), "'changed'"))
 	archive, stored = delivery_archived(fixture, first.build.id)
 	testing.expect(t, stored && archive.retired_at > 0, "a superseded generation was not stamped")
@@ -455,14 +456,14 @@ build_responses_declare_type_and_cache_policy :: proc(t: ^testing.T) {
 	if !testing.expect(t, ok) {
 		return
 	}
-	hit := delivery_get(cache, fmt.tprintf("/__saba/build/%s/ui/data.js", cache.build.id), allocator)
+	hit := delivery_get(cache, fmt.tprintf("/__saba/build/%s/entry-0-0.mjs", cache.build.id), allocator)
 	testing.expect_value(t, hit.status, core.HTTP_Status.OK)
 	testing.expect_value(t, field(hit, "X-Content-Type-Options"), "nosniff")
 	testing.expect_value(t, field(hit, "Content-Type"), "text/javascript; charset=utf-8")
 	// HEAD describes the same representation without a body to send.
 	head_request := core.Request {
 		method    = "HEAD",
-		path      = fmt.tprintf("/__saba/build/%s/ui/data.js", cache.build.id),
+		path      = fmt.tprintf("/__saba/build/%s/entry-0-0.mjs", cache.build.id),
 		allocator = allocator,
 	}
 	head, head_matched := pages.serve_build_asset(&head_request, cache)
@@ -496,17 +497,15 @@ build_responses_declare_type_and_cache_policy :: proc(t: ^testing.T) {
 
 	// A JSON module is linked as data, not parsed as a script.
 	linker := pages.Module_Linker {
-		prefix    = "/__saba/build/g1",
 		input     = make(map[string]string, allocator),
 		output    = make(map[string]string, allocator),
-		startup   = make(map[string][]string, allocator),
 		allocator = allocator,
 	}
 	linker.input["/ui/a.js"] = `import copy from './copy.json' with {type: 'json'}; export default copy`
 	linker.input["/ui/copy.json"] = `{"title": "Welcome"}`
 	if testing.expect(t, pages.link_module(&linker, "/ui/a.js"), "a JSON module import did not link") {
 		testing.expect_value(t, linker.output["/ui/copy.json"], `{"title": "Welcome"}`)
-		testing.expect(t, strings.contains(linker.output["/ui/a.js"], `"/__saba/build/g1/ui/copy.json" with {type: 'json'}`))
+		testing.expect(t, strings.contains(linker.output["/ui/a.js"], `"/ui/copy.json" with {type: 'json'}`))
 	}
 }
 
@@ -795,14 +794,14 @@ generations_written_by_another_process_become_servable :: proc(t: ^testing.T) {
 	defer pages.release_build(&second.build)
 	testing.expect(t, first.build.id != second.build.id)
 
-	entry := fmt.tprintf("/__saba/build/%s/__saba/entry-0-0.js", second.build.id)
+	entry := fmt.tprintf("/__saba/build/%s/entry-0-0.mjs", second.build.id)
 	own := delivery_get(second, entry, allocator)
 	testing.expect_value(t, own.status, core.HTTP_Status.OK)
 	borrowed := delivery_get(first, entry, allocator)
 	testing.expect_value(t, borrowed.status, core.HTTP_Status.OK)
 	testing.expect_value(t, string(borrowed.body), string(own.body))
-	view := delivery_get(first, fmt.tprintf("/__saba/build/%s/ui/data.js", second.build.id), allocator)
-	testing.expect_value(t, view.status, core.HTTP_Status.OK)
+	sheet := delivery_get(first, fmt.tprintf("/__saba/build/%s/__saba/recover.css", second.build.id), allocator)
+	testing.expect_value(t, sheet.status, core.HTTP_Status.OK)
 	// A file the generation does not hold stays missing without a new read.
 	absent := delivery_get(first, fmt.tprintf("/__saba/build/%s/ui/none.js", second.build.id), allocator)
 	testing.expect_value(t, absent.status, core.HTTP_Status.Not_Found)

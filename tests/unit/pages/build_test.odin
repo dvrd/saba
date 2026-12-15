@@ -48,7 +48,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	write(
 		work,
 		"data.js",
-		"export const extra = () => 'ready'; export const later = () => import('./later.js')",
+		"export const extra = () => 'ready'; export const later = () => import('./later.js'); globalThis.later = later",
 	)
 	write(work, "later.js", "export {mountSlotWindow} from '/__saba/slot-window.js'; export default 'release A'")
 	hook_data := "hook data"
@@ -146,15 +146,18 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	testing.expect_value(t, field(sheet, "Content-Type"), "text/css; charset=utf-8")
 	testing.expect_value(t, field(sheet, "Cache-Control"), "public, max-age=31536000, immutable")
 	testing.expect(t, strings.contains(body, old.build.id))
-	testing.expect(
+	// Both languages share files for the code they have in common, which the
+	// page preloads from its own generation.
+	preloads := strings.count(body, `rel="modulepreload"`)
+	testing.expectf(
 		t,
-		strings.count(body, "/__saba/dom.js") == 1 && strings.contains(body, "/ui/data.js"),
+		preloads >= 1 &&
+		preloads == strings.count(body, fmt.tprintf(`<link rel="modulepreload" href="/__saba/build/%s/chunk-`, old.build.id)) &&
+		strings.contains(body, fmt.tprintf(`<script type="module" src="/__saba/build/%s/entry-`, old.build.id)),
+		"unexpected preloads: %s",
+		body,
 	)
-	testing.expect(
-		t,
-		!strings.contains(body, "/ui/later.js"),
-		"optional imports should be fetched only on use",
-	)
+	testing.expect(t, !strings.contains(body, "later"), "optional imports should be fetched only on use")
 	request.path = "/items/99"
 	request.headers = {{"Cookie", "b"}, {"Accept-Language", "en"}}
 	other, _ := pages.serve_prepared_pages(&request, old, false)
@@ -192,27 +195,26 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 			id, expected: string,
 		}{{old.build.id, "release A"}, {current.build.id, "release B"}}) {
 		request.headers = nil
-		request.path = fmt.tprintf("/__saba/build/%s/ui/later.js", version.id)
+		// The lazily imported module is a file of its own, with what only it uses.
+		request.path = fmt.tprintf("/__saba/build/%s/chunk-later.mjs", version.id)
 		asset, owned := pages.serve_build_asset(&request, current)
 		testing.expect(t, owned && strings.contains(string(asset.body), version.expected))
-		request.path = fmt.tprintf("/__saba/build/%s/ui/data.js", version.id)
-		linked, _ := pages.serve_build_asset(&request, current)
-		testing.expect(
-			t,
-			strings.contains(
-				string(linked.body),
-				fmt.tprintf("/__saba/build/%s/ui/later.js", version.id),
-			),
-		)
-		request.path = fmt.tprintf("/__saba/build/%s/__saba/slot-window.js", version.id)
-		slot_window, slot_hit := pages.serve_build_asset(&request, current)
-		scalar_url := fmt.tprintf("/__saba/build/%s/__saba/scalar-records.js", version.id)
-		testing.expect(t, slot_hit && strings.contains(string(slot_window.body), scalar_url))
-		request.path = scalar_url
-		scalar, scalar_hit := pages.serve_build_asset(&request, current)
-		testing.expect(t, scalar_hit && scalar.status == .OK && string(scalar.body) == modules.SCALAR_RECORDS)
-		// Test archived and active copies of a large immutable production dependency.
-		request.path = fmt.tprintf("/__saba/build/%s/__saba/dom.js", version.id)
+		testing.expect(t, strings.contains(string(asset.body), "mountSlotWindow"), "the lazy file lacks the slot window")
+		imports_later := false
+		largest := ""
+		prefix := fmt.tprintf("/__saba/build/%s/", version.id)
+		for key, file in current.build.files {
+			if !strings.has_prefix(key, prefix) || !strings.has_suffix(key, ".mjs") {
+				continue
+			}
+			imports_later ||= strings.contains(string(file.body), `"./chunk-later.mjs"`)
+			if largest == "" || len(file.body) > len(current.build.files[largest].body) {
+				largest = key
+			}
+		}
+		testing.expect(t, imports_later, "no file imports the lazy file by its name in the generation")
+		// Test archived and active copies of the largest file, which holds the runtime.
+		request.path = largest
 		request.headers = {{"Accept-Encoding", "gzip"}}
 		encoded, hit := pages.serve_build_asset(&request, current)
 		testing.expect(t, hit && encoded.uncoded && encoded.status == .OK)
@@ -400,10 +402,8 @@ immutable_externals_must_be_https :: proc(t: ^testing.T) {
 	defer mem.dynamic_arena_destroy(&arena)
 	allocator := mem.dynamic_arena_allocator(&arena)
 	linker := pages.Module_Linker {
-		prefix    = "/__saba/build/g1",
 		input     = make(map[string]string, allocator),
 		output    = make(map[string]string, allocator),
-		startup   = make(map[string][]string, allocator),
 		allocator = allocator,
 		externals = {"https://cdn.example.com/lib.js", "http://cdn.example.com/plain.js"},
 	}

@@ -120,12 +120,16 @@ Template_Build :: struct {
 	// fails. A configuration error (path, language, label, module URL,
 	// limits) fails the build either way.
 	isolate_page_failures: bool,
-	// Each module compiled from JSX, including the page itself, ends with a
-	// sourceMappingURL naming <module>.js.map in the same generation. The map
-	// embeds the JSX source, so turn this on only where the source may be
-	// public. Lines map exactly; on a line whose import specifier the build
-	// rewrote, columns after the specifier are off by the URL's growth.
+	// Serve each bundle file's source map beside it, named by a
+	// sourceMappingURL. Development builds always do. The map leads back to the
+	// JSX and embeds it, so turn this on in a release only where the source may
+	// be public. Without it a release keeps its maps on the server
+	// (Build_Cache.source_maps) and serves none.
 	source_maps:         bool,
+	// Compiled pages send uncaught errors and unhandled rejections to
+	// POST /__saba/errors, where the server reads each stack back to the
+	// sources through the kept maps and logs it, or hands it to on_report.
+	client_errors:       Client_Error_Reports,
 }
 
 // How long superseded generations stay in archive_directory. Each build applies
@@ -157,6 +161,11 @@ Build_Cache :: struct {
 	id:        string,
 	documents: map[string]Compiled_Document,
 	files:     map[string]assets.Prepared_Representation,
+	// Each bundle file's source map, composed back to the JSX, by the file's
+	// URL. Kept whether or not the maps are served.
+	source_maps: map[string]string,
+	// From Template_Build.client_errors.
+	client_errors: Client_Error_Reports,
 	// Nil without an archive directory. Release with release_build.
 	late:      ^Late_Generations,
 }
@@ -212,7 +221,13 @@ BUILD_ID_BYTES :: 16
 
 @(private)
 Pending_Document :: struct {
-	pattern, language, html: string,
+	pattern, language: string,
+	// The document is finished once the bundle names the files to preload:
+	// head, the preload links, body, then the entry's script.
+	head, body, html:  string,
+	start:             string, // the page's entry module
+	extra:             []string, // build modules from Compiled_Page.preload
+	urls:              []string, // preloads outside the build
 }
 
 @(private)
@@ -294,7 +309,6 @@ prepare_templates :: proc(
 	placeholder := fmt.aprintf("pending-%s", hex_string(nonce[:], allocator))
 	prefix := fmt.aprintf("%s%s", BUILD_PATH, placeholder)
 	linker := Module_Linker {
-		prefix    = prefix,
 		input     = make(map[string]string),
 		output    = make(map[string]string),
 		allocator = allocator,
@@ -302,29 +316,22 @@ prepare_templates :: proc(
 		externals = config.immutable_externals,
 		same_origin = config.externals,
 		import_map = config.import_map,
-		startup   = make(map[string][]string),
 		mapped    = make(map[string][]string),
 	}
 	import_map_tag := ""
 	if len(config.import_map) > 0 {
 		import_map_tag = fmt.aprintf(`<script type="importmap">%s</script>`, import_map_json(config.import_map, allocator))
 	}
-	source_maps := make(map[string]string)
-	for mount in mounts {
-		sources: map[string][]u8
-		if config.source_maps && len(mount.mount.files) > 0 {
-			sources = make(map[string][]u8, context.temp_allocator)
-			for file in mount.mount.files {
-				sources[file.name] = file.data
-			}
-		}
+	// Maps of each module's compilation from JSX, by key. A mount module's is
+	// made only if the module reaches the bundle.
+	input_maps := make(map[string]Decoded_Map)
+	origins := make(map[string]Mount_Origin)
+	for mount, index in mounts {
 		for key, rep in mount.files {
 			url := fmt.aprintf("%s%s", mount.mount.prefix, key)
 			if url not_in linker.input {
 				linker.input[url] = string(rep.body)
-				if config.source_maps {
-					mount_source_map(&source_maps, mount, sources, key, url, l.max_file_bytes, allocator)
-				}
+				origins[url] = {index, key}
 			}
 		}
 	}
@@ -338,7 +345,6 @@ prepare_templates :: proc(
 	linker.input[modules.EDITOR_URL] = modules.EDITOR
 	linker.input[modules.ATTACH_URL] = modules.ATTACH
 	linker.input["/__saba/template-entry.js"] = BUILD_START
-	linker.output[RECOVERY_STYLESHEET_PATH] = RECOVERY_STYLESHEET
 	recovery_stylesheet := fmt.aprintf(
 		`<link rel="stylesheet" href="%s">`,
 		page_attribute(build_asset_url(prefix, RECOVERY_STYLESHEET_PATH, allocator), allocator),
@@ -484,12 +490,7 @@ prepare_templates :: proc(
 				return false
 			}
 			view_map: jsx.Source_Map
-			template, diagnostic := jsx.compile_page_template(
-				source,
-				name,
-				allocator,
-				&view_map if config.source_maps else nil,
-			)
+			template, diagnostic := jsx.compile_page_template(source, name, allocator, &view_map)
 			if diagnostic.message != "" || !template.supported {
 				log.errorf(
 					"Cannot compile template %s: %s%s",
@@ -510,9 +511,9 @@ prepare_templates :: proc(
 				return false
 			}
 			linker.input[view] = template.javascript
-			if config.source_maps {
-				if document, ok := modules.source_map_document(view_map, source, view, name, allocator); ok {
-					source_maps[view] = document
+			if document, ok := modules.source_map_document(view_map, source, view, name, allocator); ok {
+				if decoded, decoded_ok := decode_source_map(document, allocator); decoded_ok {
+					input_maps[view] = decoded
 				}
 			}
 			linker.input[start] = fmt.aprintf(
@@ -563,25 +564,36 @@ prepare_templates :: proc(
 				// The recovery link is inside body, so body is never announced as busy.
 				host_open, host_close = `<body data-saba-host `, ``
 			}
-			document := fmt.aprintf(
-				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s%s%s</head>%sdata-saba-pending%s data-generation="%s" data-route="%s">%s%s<a data-saba-recover href="">%s</a>%s<script type="module" src="%s"></script></body></html>`,
-				page_attribute(variant.language, allocator),
-				page_attribute(template.title, allocator),
-				import_map_tag,
-				head,
-				recovery_stylesheet,
-				preload_tags(&linker, start, extra[:], urls[:]),
-				host_open,
-				"" if page.host == .Body else ` aria-busy="true"`,
-				placeholder,
-				page_attribute(pattern, allocator),
-				template.html,
-				host_close,
-				page_attribute(variant.recovery_label, allocator),
-				data_script,
-				page_attribute(build_asset_url(prefix, start, allocator), allocator),
+			append(
+				&pending,
+				Pending_Document {
+					pattern = pattern,
+					language = variant.language,
+					head = fmt.aprintf(
+						`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s%s`,
+						page_attribute(variant.language, allocator),
+						page_attribute(template.title, allocator),
+						import_map_tag,
+						head,
+						recovery_stylesheet,
+					),
+					body = fmt.aprintf(
+						`</head>%sdata-saba-pending%s data-generation="%s" data-route="%s"%s>%s%s<a data-saba-recover href="">%s</a>%s`,
+						host_open,
+						"" if page.host == .Body else ` aria-busy="true"`,
+						placeholder,
+						page_attribute(pattern, allocator),
+						"" if config.client_errors.disabled else " data-saba-report",
+						template.html,
+						host_close,
+						page_attribute(variant.recovery_label, allocator),
+						data_script,
+					),
+					start = start,
+					extra = extra[:],
+					urls = urls[:],
+				},
 			)
-			append(&pending, Pending_Document{pattern, variant.language, document})
 		}
 		if failed {
 			resize(&pending, pending_before)
@@ -591,24 +603,78 @@ prepare_templates :: proc(
 		configs[pattern] = page
 	}
 
-	// A failed page's view never reached the output, so its map is skipped too.
-	for key, document in source_maps {
-		output, linked := linker.output[key]
-		map_key := fmt.aprintf("%s%s", key, modules.SOURCE_MAP_SUFFIX)
-		if !linked || map_key in linker.output {
-			continue
+	// Every page that linked is bundled at once. A failed page's modules have
+	// already left the linker, so nothing of it reaches the bundle.
+	served := make(map[string]string)
+	served[RECOVERY_STYLESHEET_PATH] = RECOVERY_STYLESHEET
+	kept_maps := make(map[string]string)
+	if len(pending) > 0 {
+		entries := make([dynamic]string)
+		for document in pending {
+			append(&entries, document.start)
 		}
-		linker.output[key] = fmt.aprintf(
-			"%s\n//# sourceMappingURL=%s\n",
-			output,
-			net.percent_encode(slashpath.base(map_key), allocator),
-		)
-		linker.output[map_key] = document
+		bundle, bundled := bundle_pages(linker.output, entries[:], minify = !development, allocator = allocator)
+		if !bundled {
+			return false
+		}
+		serve_maps := config.source_maps || development
+		by_key := make(map[string]^Bundled_File)
+		entry_file := make(map[string]string)
+		module_file := make(map[string]string)
+		for &file in bundle {
+			by_key[file.key] = &file
+			if file.entry != "" {
+				entry_file[file.entry] = file.key
+			}
+			for module in file.modules {
+				module_file[module] = file.key
+				if module in input_maps {
+					continue
+				}
+				if origin, found := origins[module]; found {
+					if decoded, made := mount_input_map(mounts[origin.mount], origin.key, module, l.max_file_bytes, allocator); made {
+						input_maps[module] = decoded
+					}
+				}
+			}
+		}
+		for file in bundle {
+			served[file.key] = file.code
+			if file.map_json == "" {
+				continue
+			}
+			name := slashpath.base(file.key)
+			composed, composed_ok := compose_source_maps(file.map_json, name, input_maps, allocator)
+			if !composed_ok {
+				log.errorf("Cannot compose the source map of %s", file.key)
+				return false
+			}
+			kept_maps[file.key] = composed
+			if serve_maps {
+				map_key := fmt.aprintf("%s%s", file.key, modules.SOURCE_MAP_SUFFIX)
+				served[file.key] = fmt.aprintf(
+					"%s\n//# sourceMappingURL=%s\n",
+					file.code,
+					net.percent_encode(slashpath.base(map_key), allocator),
+				)
+				served[map_key] = composed
+			}
+		}
+		for &document in pending {
+			entry := entry_file[document.start]
+			document.html = fmt.aprintf(
+				`%s%s%s<script type="module" src="%s"></script></body></html>`,
+				document.head,
+				page_preloads(by_key, module_file, linker.mapped, prefix, entry, document.extra, document.urls),
+				document.body,
+				page_attribute(build_asset_url(prefix, entry, allocator), allocator),
+			)
+		}
 	}
 
 	// Name the generation after everything it will serve, in a stable order.
 	keys := make([dynamic]string)
-	for key in linker.output {
+	for key in served {
 		append(&keys, key)
 	}
 	slice.sort(keys[:])
@@ -621,8 +687,8 @@ prepare_templates :: proc(
 	hash_length(&hasher, len(keys))
 	for key in keys {
 		hash_text(&hasher, key)
-		hash_generation_text(&hasher, linker.output[key], placeholder)
-		total += len(linker.output[key])
+		hash_generation_text(&hasher, served[key], placeholder)
+		total += len(served[key])
 	}
 	failed_patterns := make([dynamic]string)
 	for pattern in failed_pages {
@@ -649,9 +715,14 @@ prepare_templates :: proc(
 	id := hex_string(digest[:BUILD_ID_BYTES], allocator)
 
 	build := Build_Cache {
-		id        = id,
-		documents = make(map[string]Compiled_Document),
-		files     = make(map[string]assets.Prepared_Representation),
+		id          = id,
+		documents   = make(map[string]Compiled_Document),
+		files       = make(map[string]assets.Prepared_Representation),
+		source_maps = make(map[string]string),
+		client_errors = config.client_errors,
+	}
+	for key, document in kept_maps {
+		build.source_maps[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)] = document
 	}
 	for pattern, page in configs {
 		build.documents[pattern] = {
@@ -671,7 +742,7 @@ prepare_templates :: proc(
 	}
 	linked := make(map[string]string)
 	for key in keys {
-		source, _ := strings.replace_all(linker.output[key], placeholder, id)
+		source, _ := strings.replace_all(served[key], placeholder, id)
 		linked[key] = source
 		build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)] = assets.prepare_representation(
 			transmute([]u8)source,
@@ -716,42 +787,114 @@ prepare_templates :: proc(
 ISOLATED_SUFFIX :: "; the route answers 503"
 GENERATED_VIEW_PREFIX :: ".saba-view-"
 
-// A mount module compiled from JSX gets the map of that compilation. The JSX
-// is read again from the mount; a module written as JavaScript gets none.
-mount_source_map :: proc(
-	maps: ^map[string]string,
+@(private)
+Mount_Origin :: struct {
+	mount: int,
+	key:   string,
+}
+
+// The map of a mount module's compilation from JSX. The JSX is read again
+// from the mount; a module written as JavaScript has none.
+mount_input_map :: proc(
 	mount: modules.Module_Cache,
-	sources: map[string][]u8, // an in-memory mount's files by name
 	key, url: string,
 	max_bytes: int,
 	allocator: mem.Allocator,
+) -> (
+	Decoded_Map,
+	bool,
 ) {
 	if !strings.has_suffix(key, ".js") {
-		return
+		return {}, false
 	}
 	relative := fmt.tprintf("%s.jsx", key[:len(key) - len(".js")])
 	path := relative
 	source: []u8
 	if len(mount.mount.files) > 0 {
-		found: bool
-		if source, found = sources[relative]; !found {
-			return
+		found := false
+		for file in mount.mount.files {
+			if file.name == relative {
+				source, found = file.data, true
+				break
+			}
+		}
+		if !found {
+			return {}, false
 		}
 	} else {
 		path = fmt.tprintf("%s/%s", mount.mount.directory, relative)
 		read: assets.Read_Error
 		source, read = assets.read_limited(path, max_bytes, allocator)
 		if read.kind != .None {
-			return
+			return {}, false
 		}
 	}
 	compiled: jsx.Source_Map
 	if _, error := jsx.transform_jsx(string(source), path, allocator, &compiled); error.message != "" {
-		return
+		return {}, false
 	}
-	if document, ok := modules.source_map_document(compiled, string(source), url, relative, allocator); ok {
-		maps[url] = document
+	document, ok := modules.source_map_document(compiled, string(source), url, relative, allocator)
+	if !ok {
+		return {}, false
 	}
+	return decode_source_map(document, allocator)
+}
+
+// Module preloads for a page: the files its entry imports statically, then
+// each preloaded build module's file and its imports, then every URL the
+// page's modules import through the import map, and each URL in `urls`.
+page_preloads :: proc(
+	files: map[string]^Bundled_File,
+	module_file: map[string]string,
+	mapped: map[string][]string,
+	prefix, entry: string,
+	extra, urls: []string,
+) -> string {
+	visited := make(map[string]bool, context.temp_allocator)
+	order := make([dynamic]string, context.temp_allocator)
+	tags := strings.builder_make()
+	linked := make(map[string]bool, context.temp_allocator)
+	link :: proc(tags: ^strings.Builder, linked: ^map[string]bool, url: string) {
+		if url in linked {
+			return
+		}
+		linked[url] = true
+		fmt.sbprintf(tags, `<link rel="modulepreload" href="%s">`, page_attribute(url, context.temp_allocator))
+	}
+	visit :: proc(files: map[string]^Bundled_File, visited: ^map[string]bool, order: ^[dynamic]string, key: string) {
+		if key in visited^ {
+			return
+		}
+		visited[key] = true
+		append(order, key)
+		if file, found := files[key]; found {
+			for imported in file.imports {
+				visit(files, visited, order, imported)
+			}
+		}
+	}
+	visit(files, &visited, &order, entry)
+	for module in extra {
+		if key, found := module_file[module]; found {
+			visit(files, &visited, &order, key)
+		}
+	}
+	for key in order[1:] {
+		link(&tags, &linked, build_asset_url(prefix, key, context.temp_allocator))
+	}
+	for key in order {
+		if file, found := files[key]; found {
+			for module in file.modules {
+				for url in mapped[module] {
+					link(&tags, &linked, url)
+				}
+			}
+		}
+	}
+	for url in urls {
+		link(&tags, &linked, url)
+	}
+	return strings.to_string(tags)
 }
 
 Linker_Keys :: struct {
@@ -783,7 +926,6 @@ drop_new_linker_keys :: proc(linker: ^Module_Linker, before: Linker_Keys) {
 	}
 	for key in drop {
 		delete_key(&linker.output, key)
-		delete_key(&linker.startup, key)
 		delete_key(&linker.mapped, key)
 	}
 	clear(&drop)

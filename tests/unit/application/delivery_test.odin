@@ -163,6 +163,8 @@ reserved_namespace_treats_methods_alike :: proc(t: ^testing.T) {
 		"/__saba/unknown",
 		"/__saba",
 		fmt.tprintf("%s0123456789abcdef/ui/page.js", pages.BUILD_PATH),
+		// Without compiled pages, the error report path is like any other.
+		pages.ERROR_REPORT_PATH,
 	}
 	for path in paths {
 		request.path = path

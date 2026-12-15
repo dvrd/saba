@@ -67,6 +67,26 @@ development_keeps_active_and_prior_compiled_generations :: proc(t: ^testing.T) {
 	req.path = "/__saba/unknown"
 	missing, reserved := builtin_response(&state, &req)
 	testing.expect(t, reserved && missing.status == .Not_Found)
+	// Compiled pages report their errors to Saba; other methods under /__saba/
+	// stay the application's.
+	req.method = "POST"
+	req.path = pages.ERROR_REPORT_PATH
+	req.body = transmute([]u8)string(`{"generation":"elsewhere","message":"from a test"}`)
+	{
+		context.logger = log.nil_logger() // The report is logged.
+		reported, answered := builtin_response(&state, &req)
+		testing.expect(t, answered && reported.status == .No_Content, "an error report was not answered")
+	}
+	req.path = "/__saba/unknown"
+	_, posted := builtin_response(&state, &req)
+	testing.expect(t, !posted, "a POST under /__saba/ was taken from the application")
+	state.config.pages.templates.client_errors.disabled = true
+	req.path = pages.ERROR_REPORT_PATH
+	_, disabled := builtin_response(&state, &req)
+	testing.expect(t, !disabled, "disabled error reports still took the path")
+	state.config.pages.templates.client_errors.disabled = false
+	req.method = "GET"
+	req.body = nil
 	req.path = "/first"
 	a, _ := builtin_response(&state, &req)
 	id_a := state.pages.build.id
@@ -78,7 +98,7 @@ development_keeps_active_and_prior_compiled_generations :: proc(t: ^testing.T) {
 	b, _ := builtin_response(&state, &req)
 	id_b := strings.clone(state.pages.build.id, allocator)
 	testing.expect(t, strings.contains(string(b.body), "Beta") && id_b != id_a)
-	req.path = fmt.tprintf("%s%s/__saba/entry-0-0.js", pages.BUILD_PATH, id_a)
+	req.path = fmt.tprintf("%s%s/entry-0-0.mjs", pages.BUILD_PATH, id_a)
 	delayed, served := builtin_response(&state, &req)
 	testing.expect(
 		t,

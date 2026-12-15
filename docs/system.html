@@ -265,9 +265,9 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
     <p class="big">Two halves meet at the build generation. The server half moves bytes safely under budgets and deadlines. The UI half turns JSX into documents and modules before the first request arrives.</p></div>
   <div class="cards">
     <div class="card c-cyan"><div class="q">Who receives the bytes?</div><h3><code>core</code></h3><p>The HTTP server: TLS, HTTP/1.1, HTTP/2 and HTTP/3 on one non-blocking task runtime, with response coding, streaming, deferred responses, budgets, keep-alive and graceful drain.</p></div>
-    <div class="card c-orange"><div class="q">Who decides what answers?</div><h3><code>shared:saba</code> + <code>application</code></h3><p>The facade most applications import. It prepares assets, modules and pages before listening, then routes each request through them in a fixed order before your handler.</p></div>
-    <div class="card c-purple"><div class="q">What does the browser get?</div><h3><code>jsx</code> · <code>pages</code> · <code>modules</code></h3><p>The compiler emits markup it can prove as HTML and everything else as plain JavaScript modules, grouped into one immutable build generation.</p></div>
-    <div class="card c-green"><div class="q">What runs in the browser?</div><h3><code>/__saba/*.js</code></h3><p>A signal runtime with fine-grained bindings and template components, an attach step for served documents, HTTP results as values, a per-session data cache, explicit saves, an editor and windowed lists. No hydration, no bundler.</p></div>
+    <div class="card c-orange"><div class="q">Who decides what answers?</div><h3><code>shared:saba</code> + <code>application</code></h3><p>The facade most applications import. It prepares assets, modules and pages before listening, then routes each request through assets and pages in a fixed order before your handler. Modules are build input and have no URL.</p></div>
+    <div class="card c-purple"><div class="q">What does the browser get?</div><h3><code>jsx</code> · <code>pages</code> · <code>modules</code></h3><p>The compiler emits markup it can prove as HTML and everything else as plain JavaScript modules, bundled into one immutable build generation.</p></div>
+    <div class="card c-green"><div class="q">What runs in the browser?</div><h3><code>src/modules/*.js</code></h3><p>A signal runtime with fine-grained bindings and template components, an attach step for served documents, HTTP results as values, a per-session data cache, explicit saves, an editor and windowed lists. No hydration: it arrives inside each page’s bundle.</p></div>
   </div>
   <div class="cards">
     <div class="card c-amber"><div class="q">What if the answer must wait?</div><h3><code>offload</code> · <code>upstream</code></h3><p>Adapters that return a deferred response: work on a thread pool, or a call to another HTTP server through Surf. The worker is free while they wait.</p></div>
@@ -285,7 +285,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 
 <figure class="diagram"><figcaption><span><b>FIG. 02</b> · Package map</span><code>src/ · .krs/packages.json</code></figcaption><div class="canvas"><svg xmlns="http://www.w3.org/2000/svg" font-family="Menlo,Consolas,monospace" role="img" aria-labelledby="map-t map-d" viewBox="0 0 1400 760">
 <title id="map-t">Package map</title>
-<desc id="map-d">The application's main program configures shared:saba, which hands it to the application package. The application prepares assets, modules and pages and serves through core. JSX sources are compiled by the jsx package with the Kessel parser. Core stands on async. The adapters use Surf and aws; the WebSocket codec comes from async. The optional database is a kakunou SQLite handle. The browser runtime is served under /__saba/.</desc>
+<desc id="map-d">The application's main program configures shared:saba, which hands it to the application package. The application prepares assets, modules and pages and serves through core. JSX sources are compiled by the jsx package with the Kessel parser. Core stands on async. The adapters use Surf and aws; the WebSocket codec comes from async. The optional database is a kakunou SQLite handle. The browser runtime reaches the browser inside each page’s bundle under /__saba/build/.</desc>
 <defs>
 <marker id="m-cyan" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0 L9 3.5 L0 7Z" style="fill:var(--net)"/></marker>
 <marker id="m-orange" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0 L9 3.5 L0 7Z" style="fill:var(--route)"/></marker>
@@ -329,7 +329,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 <g><rect x="640" y="280" width="155" height="62" rx="8" stroke-width="1.2" style="fill:var(--node);stroke:var(--ui)"/><text x="656" y="305" font-size="14" font-weight="600" style="fill:var(--ink)">development</text><text x="656" y="326" font-size="11" style="fill:var(--muted)">supervisor · reload</text></g>
 <g><rect x="815" y="280" width="155" height="62" rx="8" style="fill:var(--node)"/><rect x="815" y="280" width="155" height="62" rx="8" stroke-width="1.5" style="fill:var(--tint-ui);stroke:var(--ui)"/><text x="831" y="305" font-size="14" font-weight="600" style="fill:var(--ink)">jsx</text><text x="831" y="326" font-size="11" style="fill:var(--muted)">JSX → HTML + JS</text></g>
 <g><rect x="640" y="370" width="100" height="62" rx="8" stroke-width="1.2" style="fill:var(--node);stroke:var(--ui)"/><text x="654" y="395" font-size="13" font-weight="600" style="fill:var(--ink)">assets</text><text x="654" y="416" font-size="11" style="fill:var(--muted)">preloaded</text></g>
-<g><rect x="755" y="370" width="100" height="62" rx="8" stroke-width="1.2" style="fill:var(--node);stroke:var(--ui)"/><text x="769" y="395" font-size="13" font-weight="600" style="fill:var(--ink)">modules</text><text x="769" y="416" font-size="11" style="fill:var(--muted)">JS mounts</text></g>
+<g><rect x="755" y="370" width="100" height="62" rx="8" stroke-width="1.2" style="fill:var(--node);stroke:var(--ui)"/><text x="769" y="395" font-size="13" font-weight="600" style="fill:var(--ink)">modules</text><text x="769" y="416" font-size="11" style="fill:var(--muted)">build input</text></g>
 <g><rect x="870" y="370" width="100" height="62" rx="8" stroke-width="1.2" style="fill:var(--node);stroke:var(--ui)"/><text x="884" y="395" font-size="13" font-weight="600" style="fill:var(--ink)">pages</text><text x="884" y="416" font-size="11" style="fill:var(--muted)">generations</text></g>
 <g><rect x="640" y="460" width="330" height="90" rx="8" style="fill:var(--node)"/><rect x="640" y="460" width="330" height="90" rx="8" stroke-width="1.5" style="fill:var(--tint-wait);stroke:var(--wait)"/><text x="658" y="488" font-size="15" font-weight="600" style="fill:var(--ink)">adapters</text><text x="658" y="511" font-size="12" style="fill:var(--muted)">offload · upstream</text><text x="658" y="530" font-size="12" style="fill:var(--muted)">websocket · s3</text></g>
 
@@ -342,7 +342,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 <g><rect x="1030" y="540" width="340" height="50" rx="8" stroke-width="1.2" style="fill:var(--node);stroke:var(--muted)"/><text x="1048" y="562" font-size="14" font-weight="600" style="fill:var(--ink)">kakunou</text><text x="1048" y="580" font-size="11" style="fill:var(--muted)">SQLite</text></g>
 
 <!-- browser runtime -->
-<g><rect x="30" y="645" width="1340" height="64" rx="8" stroke-width="1.2" stroke-dasharray="5 4" style="fill:var(--node);stroke:var(--lib)"/><text x="48" y="671" font-size="12" style="fill:var(--lib)">BROWSER RUNTIME · served by modules under /__saba/</text><text x="48" y="693" font-size="13" style="fill:var(--ink)">dom.js signals + bindings · attach.js · page-entry.js · http.js · data.js · mutations.js · editor.js · sliding-window.js · slot-window.js</text></g>
+<g><rect x="30" y="645" width="1340" height="64" rx="8" stroke-width="1.2" stroke-dasharray="5 4" style="fill:var(--node);stroke:var(--lib)"/><text x="48" y="671" font-size="12" style="fill:var(--lib)">BROWSER RUNTIME · bundled into each page, served under /__saba/build/</text><text x="48" y="693" font-size="13" style="fill:var(--ink)">dom.js signals + bindings · attach.js · page-entry.js · report.js · http.js · data.js · mutations.js · editor.js · sliding-window.js · slot-window.js</text></g>
 <text x="30" y="742" font-size="13" style="fill:var(--muted)">→ Program → facade → packages → libraries. Solid arrows are calls at run time; dashed ones are preparation, build or optional paths.</text>
 </svg></div></figure>
   <div class="legend"><span><span class="swatch" style="color:var(--net)"></span>your code · server core</span><span><span class="swatch" style="color:var(--route)"></span>facade</span><span><span class="swatch" style="color:var(--ui)"></span>UI build</span><span><span class="swatch" style="color:var(--wait)"></span>adapters</span><span><span class="swatch" style="color:var(--lib)"></span>shared libraries</span></div>
@@ -415,12 +415,11 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 <text x="632" y="96" font-size="10" style="fill:var(--muted)">first match answers</text>
 <g font-size="11" style="fill:var(--ink)">
 <text x="632" y="122">1 /__reload</text><text x="736" y="122" font-size="9" style="fill:var(--muted)">development</text>
-<text x="632" y="146">2 /__saba/…</text><text x="736" y="146" font-size="9" style="fill:var(--muted)">GET · HEAD</text>
-<text x="632" y="170">3 handler_routes</text><text x="760" y="170" font-size="9" style="fill:var(--muted)">skip 4–6</text>
+<text x="632" y="146">2 /__saba/…</text><text x="736" y="146" font-size="9" style="fill:var(--muted)">build · errors</text>
+<text x="632" y="170">3 handler_routes</text><text x="760" y="170" font-size="9" style="fill:var(--muted)">skip 4–5</text>
 <text x="632" y="194">4 assets</text>
-<text x="632" y="218">5 modules</text>
-<text x="632" y="242">6 pages</text>
-<text x="632" y="270" font-weight="600" style="fill:var(--net)">7 your handler</text>
+<text x="632" y="218">5 pages</text>
+<text x="632" y="246" font-weight="600" style="fill:var(--net)">6 your handler</text>
 </g>
 <text x="632" y="296" font-size="9" style="fill:var(--muted)">paths compared decoded,</text>
 <text x="632" y="310" font-size="9" style="fill:var(--muted)">so /%61dmin = /admin</text>
@@ -464,7 +463,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
     <li><h3>Admit</h3><p>The accept task takes a socket only while the server has capacity, opens a budget scope for the connection and registers a <code>Connection_Task</code>. A lost connection is skipped; an exhausted resource pauses accepting for a moment instead of spinning. HTTP/3 admits in its own connection table, with a per-address cap and Retry tokens once it is half full.</p></li>
     <li><h3>Negotiate</h3><p>With TLS configured, the task runs the handshake first. ALPN picks <code>h2</code> when the client offers it, otherwise <code>http/1.1</code>. An <code>h2</code> connection becomes one session whose streams are tasks of their own.</p></li>
     <li><h3>Receive</h3><p>Headers must arrive within the header timeout and fit 16 KiB. The body has a limit (4 KiB unless <code>request_body_limit</code> raises it per request) and a stall budget that each byte of progress re-arms. Its storage follows the bytes received and is charged once to the request's budget.</p></li>
-    <li><h3>Route</h3><p><code>handle_request</code> answers from development routes, built-in <code>/__saba/</code> modules and build files, assets, modules or pages, unless the path is reserved for your handler. Everything else goes to your handler. While it runs, <code>context.allocator</code> is the request's heap: what the handler allocates and does not free is freed when the request ends.</p></li>
+    <li><h3>Route</h3><p><code>handle_request</code> answers from development routes, <code>/__saba/</code> (build files, and error reports by POST; any other GET there is 404), assets or pages, unless the path is reserved for your handler. Everything else goes to your handler. While it runs, <code>context.allocator</code> is the request's heap: what the handler allocates and does not free is freed when the request ends.</p></li>
     <li><h3>Respond</h3><p>The server takes a body where it is when the request already owns it, on its heap or in its arena, and copies any other body first. The response is then coded with Brotli or gzip when the client accepts it and the body was not prepared already coded, then written in the framing of its protocol. On keep-alive the task returns to <code>Idle</code>.</p></li>
   </ol>
 </section>
@@ -539,7 +538,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 
 <figure class="diagram"><figcaption><span><b>FIG. 06</b> · JSX to a live page</span><code>src/jsx · src/pages · src/modules</code></figcaption><div class="canvas"><svg xmlns="http://www.w3.org/2000/svg" font-family="Menlo,Consolas,monospace" viewBox="0 0 1240 520" role="img" aria-labelledby="ui-t ui-d">
 <title id="ui-t">From JSX to a live page</title>
-<desc id="ui-d">JSX sources and the page mount are parsed by Kessel. The jsx compiler emits proven markup as HTML and the rest as JavaScript modules, lowering proved-closed rows to direct DOM loops. The pages package bundles the modules of every page at once and groups the documents and bundle files into a generation named by a SHA-256 digest, precompressed, and archives superseded generations. A request selects the route, language and authorization and returns the prebuilt document. In the browser the document is readable before scripts run; template-entry and attach check the generation and every marker, commit bindings and enable controls; the signal runtime, the data cache, mutations, the editor and windowed lists take over. If preflight fails the document stays readable with a reload link, and the error goes to POST /__saba/errors, where the server reads its stack back to the source through the generation’s source maps.</desc>
+<desc id="ui-d">JSX sources and the page mount are parsed by Kessel. The jsx compiler emits proven markup as HTML and the rest as JavaScript modules, lowering proved-closed rows to direct DOM loops. The pages package bundles the modules of every page at once and groups the documents and bundle files into a generation named by a SHA-256 digest, precompressed, and archives superseded generations. A request selects the route, language and authorization and returns the prebuilt document. In the browser the document is readable before scripts run; template-entry and attach check the generation and every marker, commit bindings and enable controls; the signal runtime, the data cache, mutations, the editor and windowed lists take over. If preflight fails the document stays readable with a reload link, and the error goes to POST /__saba/errors, where the server reads its stack back to the source through the generation’s source maps, unless client_errors.disabled turns reports off.</desc>
 <defs>
 <marker id="ua" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--wire)"/></marker>
 <marker id="ur" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--stop)"/></marker>
@@ -569,7 +568,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 <text x="244" y="226" font-size="10" style="fill:var(--muted)">closed rows → DOM loops</text>
 <text x="244" y="242" font-size="10" style="fill:var(--muted)">URL attrs checked at runtime</text>
 <text x="244" y="258" font-size="10" style="fill:var(--muted)">imports rewritten to build</text>
-<text x="244" y="274" font-size="10" style="fill:var(--muted)">dev: source maps</text>
+<text x="244" y="274" font-size="10" style="fill:var(--muted)">maps kept; dev serves them</text>
 <text x="244" y="296" font-size="10" style="fill:var(--stop)">unsafe? declined, not guessed</text>
 <!-- generation -->
 <path d="M430 200L466 200" stroke-width="1.5" marker-end="url(#ua)" style="stroke:var(--wire);fill:none"/>
@@ -626,7 +625,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
   <div class="cards three">
     <div class="card c-purple"><div class="q">What may become HTML?</div><h3>Only what the compiler can prove</h3><p>Intrinsic markup, static attributes and escaped text whose value and parsing context are known. Imported, recursive or parser-sensitive subtrees become browser-owned ranges. Nothing is executed during extraction.</p></div>
     <div class="card c-purple"><div class="q">What is a lowered row?</div><h3>A direct DOM loop</h3><p>A list row the compiler proves closed is written as plain DOM calls instead of signals. Where the loop could behave differently from the runtime, lowering is declined. URL attributes still pass through the runtime's <code>checkedAttribute</code>, so <code>javascript:</code> is refused either way.</p></div>
-    <div class="card c-green"><div class="q">Why one generation?</div><h3>Old pages keep working</h3><p>A document and its modules share an immutable URL prefix. A tab opened before a deploy keeps loading its own modules from the archive; an expired one fails to a readable page, never to newer bytes.</p></div>
+    <div class="card c-green"><div class="q">Why one generation?</div><h3>Old pages keep working</h3><p>A document and its bundle files share an immutable URL prefix. A tab opened before a deploy keeps loading its own files from the archive; an expired one fails to a readable page, never to newer bytes.</p></div>
   </div>
 </section>
 

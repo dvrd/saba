@@ -701,7 +701,7 @@ const operations = [
         4,
         "Template bytes",
         "The page build writes the HTML into the document inside the waiting host, and the module exports __sabaAttach with the target manifest.",
-        "src/pages/build.odin:581",
+        "src/pages/build.odin:587",
         "document + attach module",
         "export function __sabaAttach(host, props) { … }"
       ]
@@ -1118,27 +1118,27 @@ const operations = [
     "id": "delivery-source-map",
     "title": "Follow a development source map back to JSX",
     "group": "JSX compilation",
-    "summary": "In development, a module compiled from JSX links a source map, so a debugger can show the authored JSX. This example follows one element from Inbox.jsx to the map the browser fetches.",
-    "input": "Inbox.jsx line 2 is “  return \u003cp>{label()}\u003c/p>;”. A development server mounts it under /modules/. Generated positions are illustrative.",
+    "summary": "In development, every bundle file names a source map served beside it, so a debugger can show the authored JSX. This example follows one element from Inbox.jsx through the bundle to the map the browser fetches.",
+    "input": "Inbox.jsx line 2 is “  return \u003cp>{label()}\u003c/p>;”. A module mount holds it under /modules/, and a page imports it; the development build bundles it into entry-0-0.mjs. Generated positions are illustrative.",
     "nodes": [
       "JSX source",
       "JS emitter",
-      "Module route",
-      "Map route",
+      "Page bundle",
+      "Build files",
       "Debugger"
     ],
     "functions": [
       "transform_jsx()",
-      "serve_jsx()",
-      "read_module_map()"
+      "compose_source_maps()",
+      "prepare_templates()"
     ],
     "current": [
       "src/jsx/jsx.odin#transform_jsx",
-      "src/modules/modules.odin#read_module_map"
+      "src/pages/source_map.odin#compose_source_maps"
     ],
     "evidence": [
       "src/jsx/map.odin",
-      "src/modules/modules.odin"
+      "src/pages/source_map.odin"
     ],
     "steps": [
       [
@@ -1153,38 +1153,38 @@ const operations = [
       [
         1,
         2,
-        "Serve the module",
-        "In development the module route compiles inbox.jsx when the browser asks for inbox.js. The JavaScript ends with a comment naming its map beside it.",
-        "src/modules/modules.odin:120",
-        "sourceMappingURL = inbox.js.map",
-        "//# sourceMappingURL=inbox.js.map"
+        "Compose the maps",
+        "Kessel's map leads from the bundle file to the modules it joined. compose_source_maps carries each position on through the JSX compiler's map, so the bundle maps straight to Inbox.jsx.",
+        "src/pages/build.odin:657",
+        "entry-0-0.mjs → Inbox.jsx",
+        "compose_source_maps(file.map_json, name, input_maps, allocator)"
       ],
       [
         2,
         3,
-        "Request the map",
-        "Developer tools request inbox.js.map. The map route compiles the JSX source again and asks the transform for a version 3 source map built from the recorded origins.",
-        "src/jsx/jsx.odin:554",
-        "version 3 · recorded origins",
-        "publish_source_map(source_map, &p, file, shift, allocator)"
+        "Serve the map beside the file",
+        "A development build ends each bundle file with a comment naming its map, and serves the map beside it under the same generation. A release does this only with Template_Build.source_maps.",
+        "src/pages/build.odin:666",
+        "sourceMappingURL = entry-0-0.mjs.map",
+        "//# sourceMappingURL=entry-0-0.mjs.map"
       ],
       [
         3,
         4,
         "Relative names, embedded source",
-        "The map names inbox.js and inbox.jsx relative to its own URL and embeds the JSX text, because the module route never serves .jsx. No filesystem path reaches the browser.",
+        "Each module's map names its JSX relative to the module and embeds the text. Neither a .jsx file nor a module has a URL, and no filesystem path reaches the browser.",
         "src/modules/source_map.odin:29",
-        "sources = [\"inbox.jsx\"]",
+        "sources = [\"modules/inbox.jsx\"]",
         "sources_content = {source},"
       ],
       [
         4,
         0,
         "Show the original",
-        "A debugger paused in the generated element call can display Inbox.jsx line 2. A production server neither serves nor advertises a map, and compiled page templates have none yet.",
-        "src/modules/modules.odin:47",
+        "A debugger paused in the bundle displays Inbox.jsx line 2. A release serves no map but keeps each one in Build_Cache.source_maps, where error reports are read back to source lines.",
+        "src/pages/build.odin:737",
         "display = Inbox.jsx:2:10",
-        "locateOriginal(\"inbox.js\", line, column)"
+        "build.source_maps[file URL] = map"
       ]
     ],
     "observe": {
@@ -1193,9 +1193,9 @@ const operations = [
       "frames": [
         "Inbox.jsx:2:10 → \u003cp>",
         "Origin recorded\nInbox.jsx:2:10 → generated element call",
-        "GET /modules/inbox.js\n…\n//# sourceMappingURL=inbox.js.map",
-        "GET /modules/inbox.js.map\nversion 3 · mappings from recorded origins",
-        "file: inbox.js\nsources: [\"inbox.jsx\"]\nsourcesContent: [JSX text]",
+        "entry-0-0.mjs → /modules/inbox.js → Inbox.jsx\none composed map per bundle file",
+        "GET /__saba/build/\u003cgen>/entry-0-0.mjs\n…\n//# sourceMappingURL=entry-0-0.mjs.map",
+        "GET /__saba/build/\u003cgen>/entry-0-0.mjs.map\nsources: [\"modules/inbox.jsx\", …]\nsourcesContent: [JSX text, …]",
         "Inbox.jsx, line 2\n  return \u003cp>{label()}\u003c/p>;\n         ^"
       ]
     },
@@ -1301,17 +1301,17 @@ const operations = [
         0,
         1,
         "Locked versions",
-        "The lock records each library's source, tag, commit and content hash. Kessel is pinned to v0.22.0.",
+        "The lock records each library's source, tag, commit and content hash. Kessel is pinned to v0.23.0.",
         ".krs/packages.json:28",
-        "kessel v0.22.0 · eb1e8aa3",
-        "\"name\": \"kessel\", \"tag\": \"v0.22.0\""
+        "kessel v0.23.0 · 1e1838aa",
+        "\"name\": \"kessel\", \"tag\": \"v0.23.0\""
       ],
       [
         1,
         2,
         "Install",
         "krs install --frozen installs exactly the locked sources into one shared collection.",
-        "README.md:51",
+        "README.md:52",
         "shared/kessel",
         "krs install --frozen"
       ],
@@ -1339,8 +1339,8 @@ const operations = [
       "title": "Library resolution",
       "frames": [
         ".krs/packages.json",
-        "kessel\n  tag    v0.22.0\n  commit eb1e8aa3f38dc285931394bf62900ca293920ee4",
-        "shared/\n├─ async\n├─ kessel  (v0.22.0)\n└─ …",
+        "kessel\n  tag    v0.23.0\n  commit 1e1838aaccae7fd757c0b17d29c958bb8fd833b9",
+        "shared/\n├─ async\n├─ kessel  (v0.23.0)\n└─ …",
         "src/jsx/jsx.odin\n└─ import k \"shared:kessel\"",
         "Parse job: Inbox.jsx\n└─ Program (syntax tree with source spans)"
       ]
@@ -1373,7 +1373,7 @@ const operations = [
         1,
         "One generation",
         "The build compiles every language variant, links and bundles the modules and names the generation with a SHA-256 digest of everything it serves.",
-        "src/pages/build.odin:715",
+        "src/pages/build.odin:727",
         "/inbox → en, es",
         "id := hex_string(digest[:BUILD_ID_BYTES], allocator)"
       ],
@@ -1382,7 +1382,7 @@ const operations = [
         1,
         "Ana requests /inbox",
         "serve_document runs the route's authorize callback first, then its language callback. A language with no variant falls back to the first one.",
-        "src/pages/build.odin:1511",
+        "src/pages/build.odin:1598",
         "Ana → en",
         "selected := select_language(doc.config.data, request)"
       ],
@@ -1391,7 +1391,7 @@ const operations = [
         2,
         "Ana receives HTML",
         "The prepared English document is served. A route with authorize is sent with a private, no-store cache policy. Ana's count is not in it.",
-        "src/pages/build.odin:1518",
+        "src/pages/build.odin:1605",
         "visible = Inbox",
         "prepared_representation_response(request, &rep, policy, vary)"
       ],
@@ -1400,7 +1400,7 @@ const operations = [
         1,
         "Bo requests /inbox",
         "Bo is allowed and also selects English, so the same prepared variant is chosen.",
-        "src/pages/build.odin:1515",
+        "src/pages/build.odin:1602",
         "Bo → en",
         "rep := doc.variants[\"en\"]"
       ],
@@ -1409,7 +1409,7 @@ const operations = [
         3,
         "Bo receives HTML",
         "Both bodies are byte-for-byte identical. Each browser loads its own count after the module attaches.",
-        "src/pages/build.odin:1532",
+        "src/pages/build.odin:1619",
         "Ana HTML = Bo HTML",
         "prepared_representation_response(request, &rep, policy, vary)"
       ]
@@ -1442,13 +1442,12 @@ const operations = [
     "nodes": [
       "HTML document",
       "Browser parser",
-      "Odin module route",
+      "Odin build route",
       "Attachment scope",
       "Badge B"
     ],
     "functions": [
       "activate()",
-      "serve_prepared_modules()",
       "serve_build_asset()",
       "attach()"
     ],
@@ -1463,7 +1462,7 @@ const operations = [
         1,
         "Parse two badges",
         "The document holds the waiting host with its generation and route, both badge instances with their markers, and a reload link.",
-        "src/pages/build.odin:581",
+        "src/pages/build.odin:587",
         "A · two instances · count ranges",
         "\u003csection data-saba-node=\"0\" data-saba-instance=\"1\">\u003c!--saba:1:start-->\u003c!--saba:1:end-->\u003c/section>"
       ],
@@ -1472,7 +1471,7 @@ const operations = [
         2,
         "Request A's entry",
         "The document asks for its entry under generation A. The server answers from the build it holds or from the archive; an unknown generation gets 404 no-store, never newer bytes.",
-        "src/pages/build.odin:1473",
+        "src/pages/build.odin:1560",
         "entry + chunks from A",
         "GET /__saba/build/\u003cA>/entry-0-0.mjs"
       ],
@@ -1489,7 +1488,7 @@ const operations = [
         3,
         4,
         "Activate",
-        "Setup runs, staged writes commit, then listeners start and the host stops waiting. If setup throws, attach undoes its DOM changes, the reload link appears and the error is posted to /__saba/errors, where the server reads its stack back to the source.",
+        "Setup runs, staged writes commit, then listeners start and the host stops waiting. If setup throws, attach undoes its DOM changes, the reload link appears and the error is posted to /__saba/errors, where the server reads its stack back to the source, unless client_errors.disabled turns reports off.",
         "src/modules/attach.js:150",
         "badge 2 owns its count",
         "templateRoot(host, setup, () => enable(host))"
@@ -1517,7 +1516,6 @@ const operations = [
       ]
     },
     "current": [
-      "src/modules/modules.odin#serve_prepared_modules",
       "src/pages/build.odin#serve_build_asset",
       "src/modules/attach.js#attach"
     ]
@@ -3348,7 +3346,7 @@ const operations = [
         1,
         "Shared HTML",
         "The built page supplies a heading and an existing text position. Every user can see the heading before the personal count arrives.",
-        "src/pages/build.odin:581",
+        "src/pages/build.odin:587",
         "\u003ch1>Inbox\u003c/h1>",
         "\u003cmain data-saba-node=\"0\" data-saba-instance=\"0\">\u003ch1 data-saba-node=\"1\">Inbox\u003c/h1>\u003cp data-saba-node=\"2\">\u003c!--saba:3:start-->\u003c!--saba:3:end-->\u003c/p>\u003c/main>"
       ],
@@ -4230,7 +4228,7 @@ const operations = [
         1,
         "Match page",
         "The page declared as /items/[id] matches /items/42. In the browser, startPage checks the route and captures id = 42.",
-        "src/pages/template-entry.js:76",
+        "src/pages/template-entry.js:48",
         "params.id = 42",
         "startPage(generation, \"/items/:id\", \"en\", __sabaAttach)"
       ],
@@ -4356,22 +4354,20 @@ const sourceAnchors = {
   "src/modules/dom.js:575": "    for (const item of value) append(parent, item);",
   "src/modules/dom.js:579": "    parent.append(document.createTextNode(String(value)));",
   "src/jsx/map.odin:25": "note_origin :: proc(p: ^Emitter, loc: k.Loc) {",
-  "src/modules/modules.odin:120": "\t\toutput = fmt.aprintf(\"%s\\n//# sourceMappingURL=%s\\n\", output, source_map_url, allocator = request.allocator)",
   "src/jsx/jsx.odin:554": "\t\tpublish_source_map(source_map, &p, file, shift, allocator)",
-  "src/modules/modules.odin:47": "\tif development && strings.has_suffix(relative, SOURCE_MAP_SUFFIX) {",
   "src/jsx/jsx.odin:628": "\t\t\tadvise_snapshot(advice, n.params[:], n.body.body[:])",
   "src/jsx/advice.odin:126": "\t\tid, bare := expr^.(^k.Identifier)",
   "src/jsx/advice.odin:136": "\t\t\t\"Destructured %s is a setup snapshot. Read %s in JSX to follow later changes.\",",
   "src/jsx/jsx.odin:1067": "\t\t\tuse_helper(p, .Live_Prop)",
-  ".krs/packages.json:28": "      \"tag\": \"v0.22.0\",",
-  "README.md:51": "`krs install --frozen` into a private root, so it tests the locked",
+  ".krs/packages.json:28": "      \"tag\": \"v0.23.0\",",
+  "README.md:52": "`krs install --frozen` into a private root, so it tests the locked",
   "src/jsx/jsx.odin:8": "import k \"shared:kessel\"",
   "src/jsx/jsx.odin:456": "\tif !k.parse_job_open_inline(&job, source, config, file) {",
-  "src/pages/build.odin:715": "\tid := hex_string(digest[:BUILD_ID_BYTES], allocator)",
-  "src/pages/build.odin:1518": "\t\tpolicy = .Private_No_Store if doc.config.authorize != nil else .No_Store",
-  "src/pages/build.odin:1515": "\trep := doc.variants[lang]",
-  "src/pages/build.odin:1532": "\treturn assets.prepared_representation_response(request, &rep, policy, vary)",
-  "src/pages/build.odin:1473": "\t\trep, found = late_build_file(cache.build.late, path)",
+  "src/pages/build.odin:727": "\tid := hex_string(digest[:BUILD_ID_BYTES], allocator)",
+  "src/pages/build.odin:1605": "\t\tpolicy = .Private_No_Store if doc.config.authorize != nil else .No_Store",
+  "src/pages/build.odin:1602": "\trep := doc.variants[lang]",
+  "src/pages/build.odin:1619": "\treturn assets.prepared_representation_response(request, &rep, policy, vary)",
+  "src/pages/build.odin:1560": "\t\trep, found = late_build_file(cache.build.late, path)",
   "src/modules/attach.js:144": "  const resolved = resolveTargets(host, manifest);",
   "src/modules/attach.js:150": "    const release = templateRoot(host, setup, () => enable(host));",
   "docs/SABA_UI_CONTEXT.md:10": "A value that can be read and written, and that remembers which computations read it.",
@@ -4430,7 +4426,7 @@ const sourceAnchors = {
   "src/modules/mutations.js:290": "        if (reply.status === 200 && reply.body?.state === \"terminal\") return settle(op, token, reply.body);",
   "src/modules/mutations.js:243": "      if (journal().getItem(op.key) === VERSION) journal().removeItem(op.key);",
   "src/modules/editor.js:241": "      const refreshed = await refresh();",
-  "src/pages/template-entry.js:76": "    if (name.startsWith(\":\") && value && !value.includes(\"/\") && !value.includes(\"\\\\\")) params[name.slice(1)] = value;",
+  "src/pages/template-entry.js:48": "    if (name.startsWith(\":\") && value && !value.includes(\"/\") && !value.includes(\"\\\\\")) params[name.slice(1)] = value;",
   "src/modules/editor.js:27": "  const prefix = \"saba-editor-\" + (++nextEditorId) + \"-\";",
   "src/modules/editor.js:142": "      const reply = await partition.read(item, transport.signal);",
   "src/modules/editor.js:80": "    draft = Object.fromEntries(names.map(name => [name, record[name]]));",
@@ -4465,9 +4461,12 @@ const sourceAnchors = {
   "src/modules/dom.js:800": "    const status = watch.state().status;",
   "src/modules/dom.js:808": "    if (branches.has(name)) return branches.get(name);",
   "src/modules/dom.js:771": "  ready: \"Ready\", reloading: \"Ready\",",
-  "src/pages/build.odin:581": "\t\t\t\t\t\t`\u003c/head>%sdata-saba-pending%s data-generation=\"%s\" data-route=\"%s\"%s>%s%s\u003ca data-saba-recover href=\"\">%s\u003c/a>%s`,",
+  "src/pages/build.odin:587": "\t\t\t\t\t\t`\u003c/head>%sdata-saba-pending%s data-generation=\"%s\" data-route=\"%s\"%s>%s%s\u003ca data-saba-recover href=\"\">%s\u003c/a>%s`,",
+  "src/pages/build.odin:657": "\t\t\tcomposed, composed_ok := compose_source_maps(file.map_json, name, input_maps, allocator)",
+  "src/pages/build.odin:666": "\t\t\t\t\t\"%s\\n//# sourceMappingURL=%s\\n\",",
+  "src/pages/build.odin:737": "\t\tbuild.source_maps[fmt.aprintf(\"%s%s%s\", BUILD_PATH, id, key)] = document",
   "src/modules/source_map.odin:29": "\t\t\tsources_content = {source},",
-  "src/pages/build.odin:1511": "\t\tif selected := select_language(doc.config.data, request); selected in doc.variants {"
+  "src/pages/build.odin:1598": "\t\tif selected := select_language(doc.config.data, request); selected in doc.variants {"
 };
 
 const currentFunctions = {
@@ -4523,7 +4522,7 @@ const currentFunctions = {
     "name": "prepare_pages",
     "path": "src/pages/pages.odin",
     "line": 48,
-    "excerpt": "prepare_pages :: proc(config: Page_Mount, development: bool, allocator: mem.Allocator, module_mounts: []modules.Module_Cache = nil) -> (Page_Cache, bool) {\n\tcache, prepared := prepare_legacy_pages(config, development, allocator)\n\tif !prepared { return {}, false }\n\tif !prepare_templates(&cache, config.templates, module_mounts, allocator, config.limits, development = development) { return {}, false }\n\treturn cache, true\n}"
+    "excerpt": "prepare_pages :: proc(config: Page_Mount, development: bool, allocator: mem.Allocator, module_mounts: []modules.Module_Cache = nil) -> (Page_Cache, bool) {\n\tcache, prepared := prepare_legacy_pages(config, allocator)\n\tif !prepared { return {}, false }\n\tif !prepare_templates(&cache, config.templates, module_mounts, allocator, config.limits, development = development) { return {}, false }\n\treturn cache, true\n}"
   },
   "src/jsx/template.odin#template_instance": {
     "name": "template_instance",
@@ -4573,11 +4572,11 @@ const currentFunctions = {
     "line": 572,
     "excerpt": "function append(parent, value) {\n  if (value == null || typeof value === \"boolean\") return;\n  if (Array.isArray(value)) {\n    for (const item of value) append(parent, item);\n  } else if (value instanceof Node) {\n    parent.append(value);\n  } else if (isText(value)) {\n    parent.append(document.createTextNode(String(value)));\n  } else if (value.type === childType) {\n    append(parent, jsx(value.tag, value.props, ...value.children));\n  } else if (value.type === bindingType) {\n    if (value.textOnly) appendText(parent, value.read);\n    else appendRange(parent, value.read);\n  } else if (value.type === keyedType) {\n    return appendKeyed(parent, value);\n  } else {\n  …"
   },
-  "src/modules/modules.odin#read_module_map": {
-    "name": "read_module_map",
-    "path": "src/modules/modules.odin",
-    "line": 144,
-    "excerpt": "read_module_map :: proc(request: ^Request, root, relative: string) -> Response {\n\tmodule := relative[:len(relative) - len(SOURCE_MAP_SUFFIX)]\n\tstem := module[:len(module) - len(\".js\")]\n\tsource_path, has_source, source_allowed := module_file(root, fmt.tprintf(\"%s.jsx\", stem), request.allocator)\n\tif !source_allowed {\n\t\treturn not_found(request)\n\t}\n\tif !has_source {\n\t\tpath, found, allowed := module_file(root, relative, request.allocator)\n\t\tif !found || !allowed {\n\t\t\treturn not_found(request)\n\t\t}\n\t\tbody, read := assets.read_limited(path, assets.DEFAULT_ASSET_LIMITS.max_file_bytes, request.allocator)\n\t\tif read.kind != .None {\n\t\t\tlog.errorf(\"Could not read source map %s: %v %v\", path, read.kind, read.io)\n\t\t\treturn Response{status = .Internal_Server_Error}\n  …"
+  "src/pages/source_map.odin#compose_source_maps": {
+    "name": "compose_source_maps",
+    "path": "src/pages/source_map.odin",
+    "line": 206,
+    "excerpt": "compose_source_maps :: proc(\n\tbundle: string,\n\tfile: string,\n\tinputs: map[string]Decoded_Map,\n\tallocator: mem.Allocator,\n) -> (\n\tstring,\n\tbool,\n) {\n\touter, ok := decode_source_map(bundle, allocator)\n\tif !ok {\n\t\treturn \"\", false\n\t}\n\tsources := make([dynamic]string, allocator)\n\tcontents := make([dynamic]string, allocator)\n\tindex_of := make(map[string]int, allocator = context.temp_allocator)\n  …"
   },
   "src/jsx/advice.odin#advise_snapshot": {
     "name": "advise_snapshot",
@@ -4588,31 +4587,25 @@ const currentFunctions = {
   "src/pages/pages.odin#serve_prepared_pages": {
     "name": "serve_prepared_pages",
     "path": "src/pages/pages.odin",
-    "line": 244,
-    "excerpt": "serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: bool) -> (Response, bool) {\n\tif (request.method != \"GET\" && request.method != \"HEAD\") || (!legacy_pages(cache.mount) && len(cache.build.documents) == 0) {\n\t\treturn {}, false\n\t}\n\tpath, decoded := document_path(request.path, request.allocator)\n\tif !decoded {\n\t\treturn {}, false\n\t}\n\tif !development || len(cache.build.documents) != 0 {\n\t\tif pattern, found := matched_page(cache, request, path); found {\n\t\t\tif doc, compiled := cache.build.documents[pattern]; compiled {\n\t\t\t\treturn serve_document(request, doc, development), true\n\t\t\t}\n\t\t\tif !development {\n\t\t\t\tprepared := cache.routes[pattern]\n\t\t\t\treturn assets.prepared_representation_response(request, &prepared), true\n  …"
+    "line": 208,
+    "excerpt": "serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: bool) -> (Response, bool) {\n\tif (request.method != \"GET\" && request.method != \"HEAD\") || len(cache.build.documents) == 0 {\n\t\treturn {}, false\n\t}\n\tpath, decoded := document_path(request.path, request.allocator)\n\tif !decoded {\n\t\treturn {}, false\n\t}\n\tpattern, found := matched_page(cache, request, path)\n\tif !found {\n\t\treturn {}, false\n\t}\n\tdoc, built := cache.build.documents[pattern]\n\tif !built {\n\t\treturn {}, false\n\t}\n  …"
   },
   "src/pages/build.odin#prepare_templates": {
     "name": "prepare_templates",
     "path": "src/pages/build.odin",
-    "line": 274,
+    "line": 278,
     "excerpt": "prepare_templates :: proc(\n\tcache: ^Page_Cache,\n\tconfig: Template_Build,\n\tmounts: []modules.Module_Cache,\n\tallocator: mem.Allocator,\n\tlimits := assets.Asset_Limits{},"
   },
   "src/pages/build.odin#serve_document": {
     "name": "serve_document",
     "path": "src/pages/build.odin",
-    "line": 1489,
+    "line": 1576,
     "excerpt": "serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {\n\tif authorize := doc.config.authorize; authorize != nil {\n\t\tdenial, allowed := authorize(doc.config.data, request)\n\t\tif !allowed {\n\t\t\treturn denial\n\t\t}\n\t}\n\tif doc.failed {\n\t\treturn core.make_response(\n\t\t\trequest,\n\t\t\t.Service_Unavailable,\n\t\t\t{\n\t\t\t\t{\"Content-Type\", \"text/plain; charset=utf-8\"},\n\t\t\t\t{\"Cache-Control\", \"no-store\"},\n\t\t\t\t{\"Retry-After\", \"60\"},\n\t\t\t\tassets.NOSNIFF,\n  …"
-  },
-  "src/modules/modules.odin#serve_prepared_modules": {
-    "name": "serve_prepared_modules",
-    "path": "src/modules/modules.odin",
-    "line": 249,
-    "excerpt": "serve_prepared_modules :: proc(request: ^Request, mounts: []Module_Cache, development: bool) -> (Response, bool) {\n\tfor &mount in mounts {\n\t\tif development && mount.mount.directory != \"\" {\n\t\t\tif response, matched := serve_modules(request, mount.mount.directory, mount.mount.prefix, true, mount.mount.exclude); matched {\n\t\t\t\treturn response, true\n\t\t\t}\n\t\t\tcontinue\n\t\t}\n\n\t\tif response, matched := prepared_module_response(request, &mount); matched {\n\t\t\treturn response, true\n\t\t}\n\t}\n\n\treturn {}, false\n}\n  …"
   },
   "src/pages/build.odin#serve_build_asset": {
     "name": "serve_build_asset",
     "path": "src/pages/build.odin",
-    "line": 1463,
+    "line": 1550,
     "excerpt": "serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {\n\tif !strings.has_prefix(request.path, BUILD_PATH) {\n\t\treturn {}, false\n\t}\n\tif request.method != \"GET\" && request.method != \"HEAD\" {\n\t\treturn core.not_found(request), true\n\t}\n\tpath, valid := document_path(request.path, request.allocator)\n\trep, found := cache.build.files[path]\n\tif valid && !found && cache.build.late != nil {\n\t\trep, found = late_build_file(cache.build.late, path)\n\t}\n\tif !valid || !found {\n\t\t// Another process may hold this generation, or it has retired. Neither\n\t\t// answer may be remembered for a URL that is immutable where it exists.\n\t\treturn core.make_response(\n  …"
   },
   "src/modules/attach.js#attach": {
@@ -4828,7 +4821,8 @@ const docTitles = {
   "src/jsx/template.odin": "Page template extractor",
   "src/pages/build.odin": "Page build and document selection",
   "src/jsx/map.odin": "Source maps",
-  "src/modules/modules.odin": "Module routes",
+  "src/modules/modules.odin": "Module mounts",
+  "src/pages/source_map.odin": "Bundle source maps",
   "src/jsx/advice.odin": "Snapshot advice",
   ".krs/packages.json": "Dependency lock",
   "README.md": "README",
@@ -4990,10 +4984,9 @@ byId('clear-search').addEventListener('click', () => {
 
 const currentResponsibilities = {
   transform_jsx: 'Kessel parses the authored module. Saba classifies each JSX expression, emits runtime calls and copies the JavaScript between JSX spans. A caller that passes source_map also receives a version 3 source map.',
-  read_module_map: 'In development this route compiles a module’s JSX source again and answers with its map, naming the module and source relative to the map and embedding the source.',
-  prepare_pages: 'The page builder prepares mount routes. Compiled template routes also run the extractor, retain their language variants and link modules under the same generation.',
-  serve_prepared_pages: 'In production this route looks up the prepared page and returns its stored representation.',
-  serve_prepared_modules: 'In production this route looks up and serves a prepared JavaScript module.',
+  compose_source_maps: 'Carries a bundle file’s map through each module’s map of its JSX compilation, so every position leads back to the source the application wrote. The build keeps the result, and serves it beside the file in development.',
+  prepare_pages: 'Reads the legacy page routes and the shell, then builds every page, legacy or compiled, into one generation: compiled routes run the extractor and keep their language variants, and every entry is linked and bundled together.',
+  serve_prepared_pages: 'Matches the path to a document of the active build and serves it through serve_document, in development too.',
   send: 'Sends one JSON request with same-origin credentials, no HTTP cache and a 20-second default timeout. Every expected outcome comes back as a frozen result: ok, rejected, offline, timeout, cancelled or unreadable.',
   messageFor: 'Turns a result into a sentence for the user. A server error code found in the caller’s message map wins over the default wording.',
   createDataCache: 'Holds server data for one signed-in session. watch(key) shares one entry per key, reports loading, ready, reloading, failed, denied, paused or stopped, and ends with its component.',

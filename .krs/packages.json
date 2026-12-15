@@ -25,9 +25,9 @@
     {
       "name": "kessel",
       "source": "https://github.com/dvrd/kessel.git",
-      "tag": "v0.22.0",
-      "commit": "eb1e8aa3f38dc285931394bf62900ca293920ee4",
-      "hash": "0a152bc771877ca4c400ce4f957bf8c87c3f602987f050d936c21f25c5183a62"
+      "tag": "v0.23.0",
+      "commit": "1e1838aaccae7fd757c0b17d29c958bb8fd833b9",
+      "hash": "7fcb5f68232f8d3f3ff0237d14bfd35f4fd2db4f4238e48b370fb240b9eeb96a"
     },
     {
       "name": "surf",

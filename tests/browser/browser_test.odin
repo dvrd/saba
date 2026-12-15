@@ -16,7 +16,7 @@ import server "shared:saba/core"
 
 Browser_Report :: struct {
 	error:                              string,
-	reads, keyed, windowed, slots, mutations, templates, detached, regressions, lowered: bool,
+	data, keyed, windowed, slots, mutations, templates, detached, regressions, lowered: bool,
 	forwarded:                          struct {
 		initial, after, snapshot, finalDetachedText:       string,
 		sameNode, connectedAfterRemoval, callbackIdentity: bool,
@@ -420,7 +420,7 @@ browser_fixture :: proc(t: ^testing.T, deployment: bool, engine := Engine.Chromi
 	testing.expect_value(t, e.resolved, "123")
 	testing.expect_value(t, e.order, "1,load,3")
 	testing.expect_value(t, e.spread, "xy")
-	testing.expect(t, report.reads, "shared reads fixture did not complete")
+	testing.expect(t, report.data, "data cache fixture did not complete")
 	testing.expect(t, report.keyed, "keyed rows fixture did not complete")
 	testing.expect(t, report.windowed, "buffered editable row fixture did not complete")
 	testing.expect(t, report.slots, "recycled slot window fixture did not complete")

@@ -1,5 +1,5 @@
 import {__sabaAttach} from "./page.js";
-import {createReadPartition} from "/__saba/reads.js";
+import {createDataCache} from "/__saba/data.js";
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -12,7 +12,7 @@ export async function verifyTemplates() {
   const host = document.body.appendChild(document.createElement("section"));
   const counters = () => {
     const state = {setups:0, cleanups:0, starts:0, loads:0};
-    state.partition = createReadPartition(async () => ++state.loads);
+    state.cache = createDataCache({load: async () => ++state.loads});
     return state;
   };
   try {

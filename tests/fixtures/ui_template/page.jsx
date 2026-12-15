@@ -4,7 +4,7 @@ export const title = "Inbox & activity";
 
 function observe(props) {
   props.run.setups++;
-  props.run.partition.read(["badges"]);
+  props.run.cache.watch(["badges"]);
   onCleanup(() => props.run.cleanups++);
   effect(() => props.run.starts++);
   if (props.fail) throw new Error("fixture setup failure");

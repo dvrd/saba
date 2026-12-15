@@ -1,7 +1,8 @@
-import {api, effect, onCleanup, ref, run, signal} from "/__saba/dom.js";
+import {effect, onCleanup, ref, run, signal} from "/__saba/dom.js";
+import * as http from "/__saba/http.js";
 import {createEditor} from "/__saba/editor.js";
 import {createMutationPartition, itemTransport} from "/__saba/mutations.js";
-import {createReadPartition} from "/__saba/reads.js";
+import {createDataCache} from "/__saba/data.js";
 
 import {List} from "./list.js";
 
@@ -11,9 +12,11 @@ export default function Page() {
   const status = ref("status");
   const revision = signal(0);
   const transport = itemTransport();
-  const reads = createReadPartition(([kind, view], abort) => api("/api/lists/" + view, {abort}),
-    {familyFor: () => "items"});
-  const resources = ["all", "open", "marked"].map(view => reads.read(["list", view]));
+  const reads = createDataCache({
+    load: ([kind, view], signal) => http.get("/api/lists/" + view, {signal}),
+    groupOf: () => "items",
+  });
+  const resources = ["all", "open", "marked"].map(view => reads.watch(["list", view]));
   let listsAfterSave;
   const partition = createMutationPartition({
     session: "benchmark", tenant: "fixture", transport: {
@@ -24,10 +27,10 @@ export default function Page() {
         return result;
       }
     },
-    onCommitted(item, record) { listsAfterSave = reads.confirm(["item", item], record); }
+    onCommitted(item, record) { listsAfterSave = reads.publishSaved(["item", item], record); }
   });
   const editor = createEditor({partition, item: "42", fields: ["title"]});
-  onCleanup(() => { reads.dispose(); partition.retire(); });
+  onCleanup(() => { reads.close(); partition.retire(); });
 
   function failure(error) {
     document.documentElement.dataset.failure = String(error?.message || error);
@@ -42,7 +45,7 @@ export default function Page() {
     let listsMeasured = false;
     effect(() => {
       const snapshots = resources.map(resource => resource.state());
-      for (const state of snapshots) if (state.status === "error") failure(state.error);
+      for (const state of snapshots) if (state.status === "failed") failure(state.error);
       if (!listsMeasured && snapshots.every(state => state.status === "ready")) {
         listsMeasured = true;
         queueMicrotask(() => performance.mark("mesa-lists-ready"));

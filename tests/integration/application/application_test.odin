@@ -143,6 +143,7 @@ application_serves_window_modules_as_conditional_representations :: proc(t: ^tes
 		{modules_api.SLIDING_WINDOW_URL, modules_api.SLIDING_WINDOW},
 		{modules_api.SLOT_WINDOW_URL, modules_api.SLOT_WINDOW},
 		{modules_api.SCALAR_RECORDS_URL, modules_api.SCALAR_RECORDS},
+		{modules_api.HTTP_URL, modules_api.HTTP},
 	}) {
 		request.path = source.path
 		for method in ([]string{"GET", "HEAD"}) {

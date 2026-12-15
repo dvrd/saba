@@ -1,5 +1,5 @@
 import { keyed, mount, onCleanup, run, signal } from "/__saba/dom.js";
-import { createReadPartition } from "/__saba/reads.js";
+import { createDataCache } from "/__saba/data.js";
 import { createMutationPartition, itemTransport } from "/__saba/mutations.js";
 import { createEditor } from "/__saba/editor.js";
 
@@ -15,7 +15,7 @@ export async function verifyDetachedSave(host) {
   const releaseOldReads = Promise.withResolvers(), loseReply = Promise.withResolvers();
   let holdReads = false, delayed = 0, patches = 0, receipts = 0, cleanups = 0, statusReads = 0;
   let refreshAfterCommit, submitted;
-  const reads = createReadPartition(async (key, abort) => {
+  const reads = createDataCache({load: async (key, abort) => {
     const oldRead = holdReads;
     const reply = await http.read("42", abort);
     if (reply.status !== 200) throw new Error("list projection lost its authorized record");
@@ -24,7 +24,7 @@ export async function verifyDetachedSave(host) {
       await releaseOldReads.promise; // Both decoded responses can still finish after invalidation.
     }
     return key[1] === reply.body.title ? [reply.body] : [];
-  }, {familyFor: () => "items"});
+  }, groupOf: () => "items"});
   const partition = createMutationPartition({
     session: "detached-row", tenant: "demo", retryDelays: [],
     transport: {
@@ -39,11 +39,11 @@ export async function verifyDetachedSave(host) {
       },
       receipt(id, operation, abort) { receipts++; return http.receipt(id, operation, abort); }
     },
-    onCommitted(id, value) { refreshAfterCommit = reads.confirm(["item", id], value); }
+    onCommitted(id, value) { refreshAfterCommit = reads.publishSaved(["item", id], value); }
   });
 
   function Search(props) {
-    const resource = reads.read(["search", props.term]);
+    const resource = reads.watch(["search", props.term]);
     handles.push(resource);
     return <ol id={props.listId}>{(resource.state().value || []).map(row => <li>{row.title}</li>)}</ol>;
   }
@@ -63,11 +63,11 @@ export async function verifyDetachedSave(host) {
   </section>);
   try {
     await rowReady.promise;
-    await Promise.all(handles.map(view => view.refresh()));
+    await Promise.all(handles.map(view => view.reload()));
     const oldList = host.querySelector("#old-members"), newList = host.querySelector("#new-members");
     check(oldList.textContent === oldTitle && !newList.children.length, "unexpected initial query membership");
     holdReads = true;
-    const stale = Promise.all(handles.map(view => view.refresh()));
+    const stale = Promise.all(handles.map(view => view.reload()));
     await oldReadsReady.promise;
     holdReads = false;
     const row = host.querySelector("#removable-row"), input = row.querySelector("input");
@@ -94,6 +94,6 @@ export async function verifyDetachedSave(host) {
     return true;
   } finally {
     loseReply.resolve(); releaseOldReads.resolve();
-    dispose(); reads.dispose(); partition.retire(true);
+    dispose(); reads.close(); partition.retire(true);
   }
 }

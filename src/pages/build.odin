@@ -332,7 +332,8 @@ prepare_templates :: proc(
 	linker.input[modules.SLIDING_WINDOW_URL] = modules.SLIDING_WINDOW
 	linker.input[modules.SLOT_WINDOW_URL] = modules.SLOT_WINDOW
 	linker.input[modules.SCALAR_RECORDS_URL] = modules.SCALAR_RECORDS
-	linker.input[modules.READS_URL] = modules.READS
+	linker.input[modules.HTTP_URL] = modules.HTTP
+	linker.input[modules.DATA_URL] = modules.DATA
 	linker.input[modules.MUTATIONS_URL] = modules.MUTATIONS
 	linker.input[modules.EDITOR_URL] = modules.EDITOR
 	linker.input[modules.ATTACH_URL] = modules.ATTACH

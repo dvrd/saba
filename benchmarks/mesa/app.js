@@ -1,3 +1,16 @@
+import * as http from "/__saba/http.js";
+
+// Both editors keep the contract they were measured with: the data on success,
+// an Error otherwise, and the caller's own reason when it cancels.
+export async function api(path, {method = "GET", body, abort} = {}) {
+  const result = await http.send(method, path, body, {signal: abort});
+  if (result.status === "ok") return result.data;
+  if (result.status === "cancelled") throw result.reason;
+  const error = new Error(http.messageFor(result));
+  error.status = result.httpStatus;
+  throw error;
+}
+
 export const views = ["all", "open", "marked"];
 export const captions = ["All items", "Open", "Marked"];
 

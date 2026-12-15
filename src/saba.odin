@@ -481,8 +481,10 @@ SLIDING_WINDOW_URL :: modules.SLIDING_WINDOW_URL
 SLIDING_WINDOW :: modules.SLIDING_WINDOW
 SLOT_WINDOW_URL :: modules.SLOT_WINDOW_URL
 SLOT_WINDOW :: modules.SLOT_WINDOW
-READS_URL :: modules.READS_URL
-READS :: modules.READS
+HTTP_URL :: modules.HTTP_URL
+HTTP :: modules.HTTP
+DATA_URL :: modules.DATA_URL
+DATA :: modules.DATA
 MUTATIONS_URL :: modules.MUTATIONS_URL
 EDITOR_URL :: modules.EDITOR_URL
 Page_Mount :: pages.Page_Mount

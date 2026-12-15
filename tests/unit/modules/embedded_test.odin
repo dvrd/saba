@@ -90,9 +90,9 @@ module_mounts_serve_embedded_files_as_from_disk :: proc(t: ^testing.T) {
 	}
 
 	// Exclusions apply to in-memory files as to a directory.
-	excluded, excluded_ok := prepare_module_mounts({{files = files, prefix = "/ui/", exclude = {"item.jsx", "reads.js"}}}, false, allocator)
+	excluded, excluded_ok := prepare_module_mounts({{files = files, prefix = "/ui/", exclude = {"item.jsx", "data.js"}}}, false, allocator)
 	testing.expect(t, excluded_ok)
-	testing.expect(t, "item.js" not_in excluded[0].files && "reads.js" not_in excluded[0].files)
+	testing.expect(t, "item.js" not_in excluded[0].files && "data.js" not_in excluded[0].files)
 	testing.expect_value(t, len(excluded[0].files), len(disk[0].files) - 2)
 }
 

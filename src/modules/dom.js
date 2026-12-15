@@ -1770,94 +1770,6 @@ export function validateForm(form) {
   return true;
 }
 
-function getHeaders(body) {
-  const headers = { Accept: "application/json" };
-
-  if (body !== undefined) {
-    headers["Content-Type"] =
-      body instanceof URLSearchParams
-        ? "application/x-www-form-urlencoded"
-        : "application/json";
-  }
-
-  return headers;
-}
-
-function isJsonResponse(response) {
-  return response.headers.get("Content-Type")?.includes("application/json");
-}
-
-export async function api(
-  path,
-  { method = "GET", body, abort, messages = {} } = {},
-) {
-  const controller = new AbortController();
-  const forwardAbort = () => controller.abort(abort.reason);
-
-  if (abort?.aborted) {
-    forwardAbort();
-  } else {
-    abort?.addEventListener("abort", forwardAbort, { once: true });
-  }
-
-  const timeout = setTimeout(() => controller.abort(), 20000);
-
-  try {
-    const response = await fetch(path, {
-      method,
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: getHeaders(body),
-      body:
-        body === undefined || body instanceof URLSearchParams
-          ? body
-          : JSON.stringify(body),
-      signal: controller.signal,
-    });
-
-    const data = isJsonResponse(response) ? await response.json() : null;
-
-    if (abort?.aborted) throw abort.reason;
-
-    if (!response.ok) {
-      const error = new Error(
-        messages[data?.error] ||
-          (response.status === 429
-            ? "Too many attempts. Wait a minute, then try again."
-            : "We couldn’t complete that right now. Please try again."),
-      );
-      error.status = response.status;
-      error.code = data?.error;
-      throw error;
-    }
-
-    return data;
-  } catch (error) {
-    if (abort?.aborted) throw error;
-
-    if (error.name === "AbortError") {
-      throw new Error("That took too long. Please try again.");
-    }
-
-    if (error instanceof SyntaxError) {
-      throw new Error(
-        "We couldn’t read the server’s response. Please try again.",
-      );
-    }
-
-    if (error instanceof TypeError) {
-      throw new Error(
-        "We couldn’t connect. Check your connection and try again.",
-      );
-    }
-
-    throw error;
-  } finally {
-    clearTimeout(timeout);
-    abort?.removeEventListener("abort", forwardAbort);
-  }
-}
-
 export function notice(
   message,
   kind = "success",
@@ -1920,16 +1832,6 @@ export function pageActions(parent) {
     }
   };
 
-  const request = (path, options = {}) => {
-    const requestAbort = options.abort
-      ? anySignal([abort, options.abort])
-      : abort;
-
-    const transport = parent?.request || api;
-
-    return transport(path, { ...options, abort: requestAbort });
-  };
-
   const run = (callback) => {
     return scope.run(async () => {
       if (abort.aborted) return;
@@ -1956,5 +1858,5 @@ export function pageActions(parent) {
       }
     };
 
-  return { abort, request, notice: showNotice, run, action };
+  return { abort, notice: showNotice, run, action };
 }

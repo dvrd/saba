@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 
 const source = await readFile(new URL('../../src/modules/dom.js', import.meta.url), 'utf8');
 const runtime = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const httpSource = await readFile(new URL('../../src/modules/http.js', import.meta.url), 'utf8');
+const http = await import(`data:text/javascript;base64,${Buffer.from(httpSource).toString('base64')}`);
 
 // No application modules or DOM globals are needed to load the shared runtime.
 test('query parameters preserve fragment precedence and duplicate values', () => {
@@ -73,25 +75,26 @@ test('document URL schemes are refused while image and media data URLs remain al
   assert.equal(runtime.checkedAttribute('href', runtime.trusted('data:text/html,hi')), 'data:text/html,hi');
 });
 
-test('JSON transport sends bodies and accepts empty or non-JSON replies', async () => {
+test('http sends JSON bodies and accepts empty or non-JSON replies', async () => {
   const original = globalThis.fetch;
   try {
     globalThis.fetch = async (path, options) => {
       assert.equal(path, '/example');
+      assert.equal(options.method, 'POST');
       assert.equal(options.credentials, 'same-origin');
       assert.equal(options.headers['Content-Type'], 'application/json');
       assert.equal(options.body, '{"value":1}');
       return Response.json({ saved: true });
     };
-    assert.deepEqual(await runtime.api('/example', { method: 'POST', body: { value: 1 } }), { saved: true });
+    assert.deepEqual(await http.send('POST', '/example', { value: 1 }), { status: 'ok', httpStatus: 200, data: { saved: true } });
     globalThis.fetch = async () => new Response(null, { status: 204 });
-    assert.equal(await runtime.api('/empty'), null);
+    assert.deepEqual(await http.get('/empty'), { status: 'ok', httpStatus: 204, data: null });
     globalThis.fetch = async () => new Response('plain text');
-    assert.equal(await runtime.api('/text'), null);
+    assert.equal((await http.get('/text')).data, null);
   } finally { globalThis.fetch = original; }
 });
 
-test('transport sends URLSearchParams without JSON encoding', async () => {
+test('http sends URLSearchParams as a form', async () => {
   const original = globalThis.fetch;
   const body = new URLSearchParams({ value: 'one two' });
   try {
@@ -100,34 +103,45 @@ test('transport sends URLSearchParams without JSON encoding', async () => {
       assert.equal(options.headers['Content-Type'], 'application/x-www-form-urlencoded');
       return Response.json({});
     };
-    await runtime.api('/example', { method: 'POST', body });
+    assert.equal((await http.send('POST', '/example', body)).status, 'ok');
   } finally { globalThis.fetch = original; }
 });
 
-test('error messages belong to each caller while status and codes are preserved', async () => {
+test('every http failure is a result, and its message is asked for separately', async () => {
   const original = globalThis.fetch;
   try {
     globalThis.fetch = async () => Response.json({ error: 'denied' }, { status: 403 });
-    await assert.rejects(runtime.api('/example', { messages: { denied: 'Project-specific message' } }),
-      error => error.message === 'Project-specific message' && error.status === 403 && error.code === 'denied');
-    await assert.rejects(runtime.api('/example'), /couldn’t complete/);
+    const rejected = await http.get('/example');
+    assert.deepEqual(rejected, { status: 'rejected', httpStatus: 403, code: 'denied', data: { error: 'denied' } });
+    assert.equal(http.messageFor(rejected, { denied: 'Project-specific message' }), 'Project-specific message');
+    assert.match(http.messageFor(rejected), /couldn’t complete/);
     globalThis.fetch = async () => new Response('not JSON', { headers: { 'Content-Type': 'application/json' } });
-    await assert.rejects(runtime.api('/example'), /couldn’t read/);
+    const unreadable = await http.get('/example');
+    assert.deepEqual(unreadable, { status: 'unreadable', httpStatus: 200 });
+    assert.match(http.messageFor(unreadable), /couldn’t read/);
     globalThis.fetch = async () => { throw new TypeError('network'); };
-    await assert.rejects(runtime.api('/example'), /couldn’t connect/);
+    const offline = await http.get('/example');
+    assert.equal(offline.status, 'offline');
+    assert.match(http.messageFor(offline), /couldn’t connect/);
   } finally { globalThis.fetch = original; }
 });
 
-test('request cancellation retains the caller reason', async () => {
+test('http reports a timeout and a cancellation with the caller reason', async () => {
   const original = globalThis.fetch;
-  const controller = new AbortController();
-  const reason = new Error('component disposed');
-  controller.abort(reason);
   try {
-    globalThis.fetch = async (path, options) => {
-      assert.equal(options.signal.aborted, true);
-      throw options.signal.reason;
-    };
-    await assert.rejects(runtime.api('/example', { abort: controller.signal }), error => error === reason);
+    globalThis.fetch = (path, options) => new Promise((_, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason));
+    });
+    assert.deepEqual(await http.get('/slow', { timeoutMs: 5 }), { status: 'timeout', timeoutMs: 5 });
+    const controller = new AbortController();
+    const reason = new Error('component disposed');
+    const pending = http.get('/slow', { signal: controller.signal });
+    controller.abort(reason);
+    const cancelled = await pending;
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(cancelled.reason, reason);
+    assert.equal(http.messageFor(cancelled), '');
+    const already = await http.get('/slow', { signal: controller.signal });
+    assert.equal(already.reason, reason, 'an aborted signal never starts the request');
   } finally { globalThis.fetch = original; }
 });

@@ -316,8 +316,10 @@ SLOT_WINDOW :: #load("slot-window.js", string)
 SCALAR_RECORDS_URL :: "/__saba/scalar-records.js"
 SCALAR_RECORDS :: #load("scalar-records.js", string)
 
-READS_URL :: "/__saba/reads.js"
-READS :: #load("reads.js", string)
+HTTP_URL :: "/__saba/http.js"
+HTTP :: #load("http.js", string)
+DATA_URL :: "/__saba/data.js"
+DATA :: #load("data.js", string)
 MUTATIONS_URL :: "/__saba/mutations.js"
 MUTATIONS :: #load("mutations.js", string)
 EDITOR_URL :: "/__saba/editor.js"
@@ -337,7 +339,8 @@ BUILTIN_MODULES :: [?]Builtin_Module {
 	{SLIDING_WINDOW_URL, SLIDING_WINDOW},
 	{SLOT_WINDOW_URL, SLOT_WINDOW},
 	{SCALAR_RECORDS_URL, SCALAR_RECORDS},
-	{READS_URL, READS},
+	{HTTP_URL, HTTP},
+	{DATA_URL, DATA},
 	{MUTATIONS_URL, MUTATIONS},
 	{EDITOR_URL, EDITOR},
 	{ATTACH_URL, ATTACH},
@@ -402,8 +405,8 @@ page_entry_response :: proc(request: ^Request) -> Response {
 	return builtin_response(request, PAGE_ENTRY_URL)
 }
 
-reads_response :: proc(request: ^Request) -> Response {
-	return builtin_response(request, READS_URL)
+data_response :: proc(request: ^Request) -> Response {
+	return builtin_response(request, DATA_URL)
 }
 
 sliding_window_response :: proc(request: ^Request) -> Response {

@@ -12,6 +12,7 @@ const rangeEnds = new WeakMap();
 const bindingType = Symbol("binding");
 const childType = Symbol("child");
 const keyedType = Symbol("keyed");
+const cloneType = Symbol("clone");
 const html = "http://www.w3.org/1999/xhtml";
 const svg = "http://www.w3.org/2000/svg";
 const math = "http://www.w3.org/1998/Math/MathML";
@@ -121,11 +122,11 @@ function own(dispose, scope, node) {
   const stop = () => {
     if (!live) return;
     live = false;
-    scope?.owned.delete(stop);
+    scope?.owned?.delete(stop);
     nodeCleanups.get(node)?.delete(stop);
     dispose();
   };
-  scope?.owned.add(stop);
+  if (scope) (scope.owned ||= new Set()).add(stop);
   if (node) {
     if (!scope?.slotBinding) slotOwnerWatches.get(node)?.();
     let cleanups = nodeCleanups.get(node);
@@ -565,6 +566,125 @@ export function liveProp(name, read) {
   return Object.defineProperty({}, name, { get: read, enumerable: true, configurable: true });
 }
 
+// While a hole of a cloned subtree is filled, its marker. A child appended to
+// the marker's parent goes before it; any other parent appends as usual.
+let anchor = null;
+
+function put(parent, first, second) {
+  if (anchor !== null && anchor.parentNode === parent) {
+    if (second === undefined) anchor.before(first);
+    else anchor.before(first, second);
+  } else if (second === undefined) parent.append(first);
+  else parent.append(first, second);
+}
+
+// Compiler-private. A static subtree of intrinsic HTML elements, built once and
+// cloned for each use. spec is [tag, attributes, ...children]: attributes is a
+// flat name, value list, or null for an element whose props come at clone
+// time; a child is a string (text), 0 (a hole) or a nested spec. Sites are the
+// elements with props and the holes, in source order.
+export function cloneTemplate(spec) {
+  return { spec, proto: null, sites: null };
+}
+
+function specNode(spec, doc, space) {
+  if (typeof spec === "string") return doc.createTextNode(spec);
+  if (spec === 0) return doc.createComment("");
+  const node = space === html ? doc.createElement(spec[0]) : doc.createElementNS(space, spec[0]);
+  const attributes = spec[1];
+  if (attributes) {
+    for (let i = 0; i < attributes.length; i += 2) node.setAttribute(attributes[i], attributes[i + 1]);
+  }
+  for (let i = 2; i < spec.length; i++) node.append(specNode(spec[i], doc, space));
+  return node;
+}
+
+function specSites(spec, path, sites) {
+  const index = sites.length;
+  if (spec[1] === null) sites.push({ hole: false, path, end: 0 });
+  for (let i = 2; i < spec.length; i++) {
+    const child = spec[i];
+    if (child === 0) sites.push({ hole: true, path: [...path, i - 2], end: 0 });
+    else if (Array.isArray(child)) specSites(child, [...path, i - 2], sites);
+  }
+  if (spec[1] === null) sites[index].end = sites.length;
+  return sites;
+}
+
+let inertDocument = null;
+
+// Built in a document with no browsing context, so a prototype loads nothing.
+function prepareTemplate(t) {
+  inertDocument ||= document.implementation.createHTMLDocument("");
+  t.proto = specNode(t.spec, inertDocument, html);
+  t.sites = specSites(t.spec, [], []);
+}
+
+function siteNode(root, path) {
+  let node = root;
+  for (const index of path) {
+    node = node.firstChild;
+    for (let i = 0; i < index; i++) node = node.nextSibling;
+  }
+  return node;
+}
+
+// Compiler-private. The element jsx() would build from the same spec and
+// values: each element's props apply as jsx() applies them, its holes fill
+// in order, and its live properties follow its children.
+export function clone(t, values) {
+  if (!t.proto) prepareTemplate(t);
+  const space = namespaceFor(t.spec[0], position);
+  const root = space === html ? document.importNode(t.proto, true) : specNode(t.spec, document, space);
+  const sites = t.sites;
+  const nodes = new Array(sites.length);
+  for (let i = 0; i < sites.length; i++) nodes[i] = siteNode(root, sites[i].path);
+  try {
+    finishSites(sites, nodes, values, 0, sites.length);
+    return root;
+  } catch (error) {
+    disposeNodes([root], []);
+    throw error;
+  }
+}
+
+export function cloneChild(t, values) {
+  return { type: cloneType, template: t, values };
+}
+
+function finishSites(sites, nodes, values, from, to) {
+  for (let i = from; i < to;) {
+    const site = sites[i], node = nodes[i];
+    if (site.hole) {
+      fillHole(node, values[i]);
+      i++;
+      continue;
+    }
+    const props = values[i];
+    const reference = props.ref;
+    if (reference != null && !references.has(reference)) {
+      throw new TypeError("ref must be an object created by ref(name).");
+    }
+    const inputs = elementAttributes(node, props, false);
+    withContext(activeScope, node, () => finishSites(sites, nodes, values, i + 1, site.end));
+    for (const [name, value] of inputs) attachAttribute(node, name, value);
+    captureRef(reference, node);
+    i = site.end;
+  }
+}
+
+function fillHole(marker, value) {
+  const parent = marker.parentNode;
+  const saved = anchor;
+  anchor = marker;
+  try {
+    withContext(activeScope, parent, () => append(parent, value));
+  } finally {
+    anchor = saved;
+  }
+  marker.remove();
+}
+
 function isText(value) {
   return typeof value === "string" || typeof value === "number" || typeof value === "bigint";
 }
@@ -574,11 +694,13 @@ function append(parent, value) {
   if (Array.isArray(value)) {
     for (const item of value) append(parent, item);
   } else if (value instanceof Node) {
-    parent.append(value);
+    put(parent, value);
   } else if (isText(value)) {
-    parent.append(document.createTextNode(String(value)));
+    put(parent, document.createTextNode(String(value)));
   } else if (value.type === childType) {
     append(parent, jsx(value.tag, value.props, ...value.children));
+  } else if (value.type === cloneType) {
+    append(parent, clone(value.template, value.values));
   } else if (value.type === bindingType) {
     if (value.textOnly) appendText(parent, value.read);
     else appendRange(parent, value.read);
@@ -594,7 +716,7 @@ function append(parent, value) {
 function appendText(parent, read, claimedText = null) {
   if (preparingRow && activeScope === preparingRow.scope) preparingRow.textParent = parent;
   const text = claimedText || document.createTextNode("");
-  if (!claimedText) parent.append(text);
+  if (!claimedText) put(parent, text);
   const owner = scopeHere();
   let releaseBranch;
   let indexed = false;
@@ -652,7 +774,7 @@ function appendRange(parent, read, start, end) {
   if (!claimed) {
     start = document.createComment("saba");
     end = document.createComment("/saba");
-    parent.append(start, end);
+    put(parent, start, end);
   }
   rangeEnds.set(start, end);
   const owner = scopeHere();
@@ -681,12 +803,17 @@ function appendRange(parent, read, start, end) {
     // one on demand while preparing a possible structural replacement.
     const stage = () => staged ||= createScope(owner);
     const errors = [];
-    let fragment, value, nextList;
+    let fragment, value, nextList, freshText = null;
     try {
       withContext(stage, insertion, () => {
         value = read();
         if (isText(value) && text && !staged) return;
         if (list && value?.type === keyedType && !staged) return;
+        // Text needs no fragment, branch or activation.
+        if (isText(value) && !staged) {
+          freshText = document.createTextNode(String(value));
+          return;
+        }
         fragment = document.createDocumentFragment();
         nextList = untrack(() => append(fragment, value));
       });
@@ -697,6 +824,16 @@ function appendRange(parent, read, start, end) {
     }
     const write = () => {
       committed = true;
+      if (freshText) {
+        if (branch) disposeScope(branch, errors);
+        clearRange(start, end, errors);
+        branch = null;
+        list = null;
+        text = freshText;
+        end.before(freshText);
+        if (errors.length) throw new AggregateError(errors, "Child cleanup failed.");
+        return;
+      }
       if (!fragment) {
         if (list && value?.type === keyedType) {
           list.set(value);
@@ -856,8 +993,8 @@ function passiveTextRoot(value, scope, effectsBefore) {
   }
   // The text subscription must be the row's only owned work. An observed
   // lifetime, including a deferred startup/effect, keeps its original range root.
-  return scope.owned.size === 1 && !scope.lifetime && !scope.children.size &&
-    !scope.cleanup.length && !scope.pending.length && !scope.refs.size &&
+  return scope.owned?.size === 1 && !scope.lifetime && !scope.children?.size &&
+    !scope.cleanup?.length && !scope.pending?.length && !scope.refs?.size &&
     activation?.effects.length === effectsBefore;
 }
 
@@ -962,7 +1099,7 @@ function appendKeyed(parent, descriptor) {
   const first = document.createComment("keyed");
   const last = document.createComment("/keyed");
   rangeEnds.set(first, last);
-  parent.append(first, last);
+  put(parent, first, last);
   const owner = scopeHere();
   let rows = new Map();
   const configuration = signal(descriptor);
@@ -1016,13 +1153,45 @@ function appendKeyed(parent, descriptor) {
       const settled = stableRows(keys.map(key => previous.has(key) ? previous.get(key) : -1));
       batch(() => {
         for (const [key, row] of rows) if (!next.has(key)) removeRow(row, errors);
-        let before = last;
+        // Consecutive new rows go in as one fragment and are activated once.
+        let before = last, run = null, runBefore = null;
+        const placeRun = () => {
+          if (!run) return;
+          if (run.length === 1) {
+            placeRow(run[0], runBefore, true);
+            run = null;
+            return;
+          }
+          const fragment = document.createDocumentFragment(), inserted = [];
+          for (let r = run.length - 1; r >= 0; r--) {
+            for (let node = run[r].first; node;) {
+              const following = node.nextSibling;
+              inserted.push(node);
+              fragment.append(node);
+              if (node === run[r].last) break;
+              node = following;
+            }
+          }
+          runBefore.parentNode.insertBefore(fragment, runBefore);
+          if (runBefore.isConnected) activate(inserted);
+          run = null;
+        };
         for (let i = keys.length - 1; i >= 0; i--) {
           const row = next.get(keys[i]);
-          row.current.set(records[i]);
-          if (!settled[i]) placeRow(row, before, added.has(row));
+          if (added.has(row)) {
+            if (!run) {
+              run = [];
+              runBefore = before;
+            }
+            run.push(row);
+          } else {
+            placeRun();
+            row.current.set(records[i]);
+            if (!settled[i]) placeRow(row, before, false);
+          }
           before = row.first;
         }
+        placeRun();
         rows = next;
       });
       if (focused?.isConnected) {
@@ -1439,21 +1608,25 @@ function currentScope() {
   return scope;
 }
 
+// A scope's collections are created on first use: most scopes, such as a
+// keyed row's, never hold refs, cleanups or pending work.
+const NO_ROOTS = [];
+
 function createScope(parent) {
   const scope = {
     parent,
     controller: null,
     lifetime: null,
-    roots: [],
-    children: new Set(),
-    refs: new Map(),
-    cleanup: [],
-    owned: new Set(),
-    pending: [],
+    roots: NO_ROOTS,
+    children: null,
+    refs: null,
+    cleanup: null,
+    owned: null,
+    pending: null,
     mounted: false,
     disposed: false,
   };
-  parent?.children.add(scope);
+  if (parent) (parent.children ||= new Set()).add(scope);
   return scope;
 }
 
@@ -1481,7 +1654,7 @@ export function ref(name) {
     throw new TypeError("ref requires a nonempty identifier name.");
   }
 
-  if (scope.refs.has(name)) {
+  if (scope.refs?.has(name)) {
     throw new Error(`Duplicate component reference: ${name}`);
   }
 
@@ -1495,7 +1668,7 @@ export function ref(name) {
   });
 
   references.set(reference, state);
-  scope.refs.set(name, state);
+  (scope.refs ||= new Map()).set(name, state);
 
   return reference;
 }
@@ -1560,7 +1733,7 @@ function startAnchor(scope) {
 
 function enqueue(scope, callback) {
   if (scope.disposed) return;
-  scope.pending.push(callback);
+  (scope.pending ||= []).push(callback);
 
   const anchor = startAnchor(scope);
   if (anchor?.mounted) {
@@ -1577,7 +1750,7 @@ function start(scope) {
 function startPending(scope, parent) {
   scope.mounted = true;
 
-  for (const callback of scope.pending.splice(0)) {
+  if (scope.pending) for (const callback of scope.pending.splice(0)) {
     Promise.resolve()
       .then(() => {
         if (!scope.disposed) {
@@ -1587,14 +1760,14 @@ function startPending(scope, parent) {
       .then((cleanup) => {
         if (typeof cleanup !== "function") return;
         if (scope.disposed) cleanup();
-        else scope.cleanup.push(cleanup);
+        else (scope.cleanup ||= []).push(cleanup);
       })
       .catch((error) => {
         if (!scope.disposed) reportError(error);
       });
   }
 
-  for (const child of scope.children) {
+  if (scope.children) for (const child of scope.children) {
     if (!child.disposed && !child.roots.length) startPending(child, parent);
   }
 }
@@ -1639,15 +1812,15 @@ function disposeScopeTree(scope, errors) {
   if (scope.disposed) return;
   scope.disposed = true;
   scope.controller?.abort();
-  scope.pending.length = 0;
+  if (scope.pending) scope.pending.length = 0;
 
-  for (const child of [...scope.children]) disposeScopeTree(child, errors);
+  if (scope.children) for (const child of [...scope.children]) disposeScopeTree(child, errors);
 
-  for (const stop of scope.owned) {
+  if (scope.owned) for (const stop of scope.owned) {
     try { stop(); } catch (error) { errors.push(error); }
   }
 
-  for (const callback of scope.cleanup.splice(0).reverse()) {
+  if (scope.cleanup) for (const callback of scope.cleanup.splice(0).reverse()) {
     try {
       callback();
     } catch (error) {
@@ -1655,14 +1828,14 @@ function disposeScopeTree(scope, errors) {
     }
   }
 
-  for (const state of scope.refs.values()) clearRef(state);
+  if (scope.refs) for (const state of scope.refs.values()) clearRef(state);
 
   for (const root of scope.roots) nodeScopes.get(root)?.delete(scope);
 
-  scope.parent?.children.delete(scope);
+  scope.parent?.children?.delete(scope);
   scope.parent = null;
-  scope.roots.length = 0;
-  scope.refs.clear();
+  scope.roots = NO_ROOTS;
+  scope.refs?.clear();
 }
 
 function disposeNodes(nodes, errors) {
@@ -1751,7 +1924,8 @@ export function hide(element) {
 export function onCleanup(callback) {
   if (typeof callback !== "function")
     throw new TypeError("Cleanup must be a function.");
-  currentScope().cleanup.push(callback);
+  const scope = currentScope();
+  (scope.cleanup ||= []).push(callback);
 }
 
 export function mount(parent, Component, properties = {}) {

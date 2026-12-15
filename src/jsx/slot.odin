@@ -228,6 +228,7 @@ emit_slot_row :: proc(p: ^Emitter, fn: ^k.FunctionExpression) {
 		if strings.contains(field, ".") {return}
 	}
 
+	append(&p.slot_roots, el.loc.start)
 	use_helper(p, .Register_Slot_Row)
 	jsx_emit(p, "(")
 	jsx_emit(p, name.name)

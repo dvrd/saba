@@ -330,6 +330,13 @@ below.
   `Server.cross_origin_writes` turns the check off for an application that
   does its own. `core.cross_origin_refused` is the same check for a server
   built on the core alone.
+- **Cloned subtrees.** Two or more nested HTML elements in JSX compile to one
+  prototype, built once with `createElement` and cloned for each use; only
+  their props, events and holes run per element, in source order. An element
+  keeps its attributes in the prototype only when every one is quoted and
+  written as is, so URLs, events and live properties still pass the runtime's
+  checks. SVG, MathML, custom elements and a lone element are built by
+  `jsx()` as before.
 - **Text holes.** A value the compiler can't prove is text is drawn between two
   comment markers, so the element's `firstChild` is a comment. Write
   `` {`${x}`} `` when the hole must be a single text node.

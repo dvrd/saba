@@ -29,6 +29,9 @@ Helper :: enum {
 	Paint,
 	Own,
 	Checked,
+	Template,
+	Clone,
+	Clone_Child,
 }
 helper_exports := [Helper]string {
 	.Factory           = "jsx",
@@ -43,6 +46,9 @@ helper_exports := [Helper]string {
 	.Paint             = "paint",
 	.Own               = "ownSlotWindow",
 	.Checked           = "checkedAttribute",
+	.Template          = "cloneTemplate",
+	.Clone             = "clone",
+	.Clone_Child       = "cloneChild",
 }
 
 Emitter :: struct {
@@ -62,6 +68,11 @@ Emitter :: struct {
 	origins:         [dynamic]Source_Entry,
 	template:        bool,
 	ranges:          [dynamic]Enclosing,
+	// Cloned subtrees: their module-scope declarations, and the roots of
+	// registered slot rows, which keep the jsx() path their description needs.
+	clones:          int,
+	clone_decls:     strings.Builder,
+	slot_roots:      [dynamic]u32,
 	// Source-map state. unmapped suppresses entries while text is staged in a
 	// side buffer that is emitted again later.
 	unmapped:                            int,
@@ -385,10 +396,14 @@ bracket_depth_exceeded :: proc(source: string) -> (at: int, nesting: Nesting) {
 }
 
 use_helper :: proc(p: ^Emitter, kind: Helper) {
+	jsx_emit(p, helper_alias(p, kind))
+}
+
+helper_alias :: proc(p: ^Emitter, kind: Helper) -> string {
 	if p.aliases[kind] == "" {
 		p.aliases[kind] = jsx_helper_name(p.source, fmt.tprintf("__saba_%s", helper_exports[kind]))
 	}
-	jsx_emit(p, p.aliases[kind])
+	return p.aliases[kind]
 }
 
 // The result belongs to allocator. Keep the original source (including its hashbang)
@@ -541,6 +556,7 @@ compile_module :: proc(
 	if !first {
 		fmt.sbprintf(&result, " } from \"%s\";\n", JSX_RUNTIME_URL)
 	}
+	strings.write_string(&result, strings.to_string(p.clone_decls))
 	shift := 0
 	prefix := strings.to_string(result)
 	for i in 0 ..< len(prefix) {
@@ -843,6 +859,10 @@ emit_element :: proc(p: ^Emitter, el: ^k.JSXElement, deferred: bool) {
 	// A component decides whether and when its children are built, so an
 	// element below one is never built ahead of that decision.
 	if p.component_children == 0 && emit_direct_hole(p, el) {
+		return
+	}
+	if p.error.message == "" && clone_root(p, el) {
+		emit_clone(p, el, deferred)
 		return
 	}
 	if p.error.message != "" {

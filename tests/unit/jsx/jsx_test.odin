@@ -1495,7 +1495,8 @@ jsx_reports_deep_element_nesting_at_the_element :: proc(t: ^testing.T) {
 	// before emission stop at the same depth, and their working memory is
 	// not the parser's fixed arena.
 	fine := jsx_compiled(t, strings.concatenate({"const a = ", nest("<div>", 128, "x", "</div>"), ";"}, context.temp_allocator), "nest-128.jsx")
-	testing.expect_value(t, strings.count(fine, `("div", {}`), 128)
+	// The static chain is one cloned prototype holding every level.
+	testing.expect_value(t, strings.count(fine, `["div", []`), 128)
 	for count in ([]int{129, 300, 600, 1000}) {
 		for shape in ([][3]string {
 				{"const a = ", "x", ";"},
@@ -1660,4 +1661,33 @@ export default function Page() { return <table><tbody><tr>stray<td>cell</td></tr
 jsx_text_turns_a_tab_into_a_space :: proc(t: ^testing.T) {
 	output := jsx_compiled(t, "const a = <p>one\ttwo</p>;", "tab.jsx")
 	testing.expectf(t, strings.contains(output, `"one two"`), "%s", output)
+}
+
+// A static subtree is one prototype, cloned per use. Only the parts jsx()
+// would run per element are emitted at the call, in source order.
+@(test)
+static_subtrees_are_cloned :: proc(t: ^testing.T) {
+	source := `const first = 1;
+function Row(row) { return <tr class={row().on ? "on" : ""}><td class="id">{row().id}</td><td><a href="/items" onClick={open}>{row().label}</a><Badge/></td></tr> }`
+	output, err := transform_jsx(source, "row.jsx", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	declaration := `const __saba_t0 = __saba_cloneTemplate(["tr", null, ["td", ["class", "id"], 0], ["td", [], ["a", null, 0], 0]]);`
+	testing.expectf(t, strings.contains(output, declaration), "%s", output)
+	testing.expect(t, strings.index(output, declaration) < strings.index(output, "const first"))
+	testing.expectf(t, strings.contains(output, `__saba_clone(__saba_t0, [{"class": __saba_binding(() => (row().on ? "on" : "")),}, __saba_binding(() => (row().id)), {"href": "/items","onClick": (open),}, __saba_binding(() => (row().label)), __saba_child(Badge, {})])`), "%s", output)
+	// A value the runtime checks stays on its checked path.
+	unsafe, failure := transform_jsx(`const a = <p><a href="javascript:go()">x</a></p>;`, "unsafe.jsx", context.temp_allocator)
+	testing.expect_value(t, failure.message, "")
+	testing.expectf(t, strings.contains(unsafe, `__saba_cloneTemplate(["p", [], ["a", null, "x"]])`), "%s", unsafe)
+	testing.expectf(t, strings.contains(unsafe, `{"href": "javascript:go()",}`), "%s", unsafe)
+	// Below a component the subtree is built when the component asks for it.
+	deferred, deferred_err := transform_jsx(`const a = <Panel><ul><li>One</li></ul></Panel>;`, "deferred.jsx", context.temp_allocator)
+	testing.expect_value(t, deferred_err.message, "")
+	testing.expectf(t, strings.contains(deferred, `__saba_jsx(Panel, {}, __saba_cloneChild(__saba_t0, []))`), "%s", deferred)
+	// SVG, custom elements and a lone element keep jsx().
+	for kept in ([]string{`const a = <svg><g/></svg>;`, `const a = <my-list><li/></my-list>;`, `const a = <p>alone</p>;`}) {
+		plain, plain_err := transform_jsx(kept, "kept.jsx", context.temp_allocator)
+		testing.expect_value(t, plain_err.message, "")
+		testing.expectf(t, !strings.contains(plain, "cloneTemplate"), "%s: %s", kept, plain)
+	}
 }

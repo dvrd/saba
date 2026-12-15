@@ -539,7 +539,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 
 <figure class="diagram"><figcaption><span><b>FIG. 06</b> · JSX to a live page</span><code>src/jsx · src/pages · src/modules</code></figcaption><div class="canvas"><svg xmlns="http://www.w3.org/2000/svg" font-family="Menlo,Consolas,monospace" viewBox="0 0 1240 520" role="img" aria-labelledby="ui-t ui-d">
 <title id="ui-t">From JSX to a live page</title>
-<desc id="ui-d">JSX sources and the page mount are parsed by Kessel. The jsx compiler emits proven markup as HTML and the rest as JavaScript modules, lowering proved-closed rows to direct DOM loops. The pages package groups documents and modules into a generation named by a SHA-256 digest, precompressed, and archives superseded generations. A request selects the route, language and authorization and returns the prebuilt document. In the browser the document is readable before scripts run; template-entry and attach check the generation and every marker, commit bindings and enable controls; the signal runtime, the data cache, mutations, the editor and windowed lists take over. If preflight fails the document stays readable with a reload link.</desc>
+<desc id="ui-d">JSX sources and the page mount are parsed by Kessel. The jsx compiler emits proven markup as HTML and the rest as JavaScript modules, lowering proved-closed rows to direct DOM loops. The pages package bundles the modules of every page at once and groups the documents and bundle files into a generation named by a SHA-256 digest, precompressed, and archives superseded generations. A request selects the route, language and authorization and returns the prebuilt document. In the browser the document is readable before scripts run; template-entry and attach check the generation and every marker, commit bindings and enable controls; the signal runtime, the data cache, mutations, the editor and windowed lists take over. If preflight fails the document stays readable with a reload link, and the error goes to POST /__saba/errors, where the server reads its stack back to the source through the generation’s source maps.</desc>
 <defs>
 <marker id="ua" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--wire)"/></marker>
 <marker id="ur" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--stop)"/></marker>
@@ -578,7 +578,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 <text x="482" y="140" font-size="10" style="fill:var(--muted)">SHA-256 of every byte</text>
 <text x="482" y="156" font-size="10" style="fill:var(--muted)">→ 32 hex digits</text>
 <text x="482" y="176" font-size="10" style="fill:var(--muted)">one document per language</text>
-<text x="482" y="192" font-size="10" style="fill:var(--muted)">entry + every module under</text>
+<text x="482" y="192" font-size="10" style="fill:var(--muted)">one bundle: entry + chunks</text>
 <text x="482" y="208" font-size="10" style="fill:var(--ink)">/__saba/build/&lt;gen&gt;/</text>
 <text x="482" y="228" font-size="10" style="fill:var(--muted)">gzip + Brotli prepared</text>
 <text x="482" y="244" font-size="10" style="fill:var(--muted)">validated, then switched</text>
@@ -611,10 +611,11 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 </g>
 <path d="M1074 124L1074 136" stroke-width="1.4" marker-end="url(#ua)" style="stroke:var(--wire);fill:none"/>
 <path d="M1074 230L1074 242" stroke-width="1.4" marker-end="url(#ua)" style="stroke:var(--wire);fill:none"/>
-<rect x="926" y="372" width="296" height="70" rx="9" stroke-dasharray="4 3" style="fill:var(--tint-stop);stroke:var(--stop)"/>
+<rect x="926" y="372" width="296" height="86" rx="9" stroke-dasharray="4 3" style="fill:var(--tint-stop);stroke:var(--stop)"/>
 <text x="940" y="394" font-size="12" style="fill:var(--stop)">preflight or setup fails</text>
 <text x="940" y="412" font-size="10" style="fill:var(--muted)">scope revoked, document unchanged,</text>
-<text x="940" y="428" font-size="10" style="fill:var(--muted)">a visible reload link stays</text>
+<text x="940" y="428" font-size="10" style="fill:var(--muted)">a visible reload link stays;</text>
+<text x="940" y="444" font-size="10" style="fill:var(--muted)">the error goes to POST /__saba/errors</text>
 <path d="M1210 230C1236 260 1236 360 1222 380" stroke-width="1.2" stroke-dasharray="3 3" fill="none" marker-end="url(#ur)" style="stroke:var(--stop)"/>
 <!-- development loop -->
 <path d="M106 274V446H790V284" stroke-width="1.5" fill="none" stroke-dasharray="6 4" marker-end="url(#ua)" style="stroke:var(--wait)"/>

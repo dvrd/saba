@@ -353,7 +353,7 @@ const operations = [
         3,
         "Fixed heading",
         "Text written directly in JSX is known at build time. In a compiled page template it goes straight into the HTML.",
-        "src/jsx/template.odin:584",
+        "src/jsx/template.odin:620",
         "heading = \"Inbox\"",
         "\u003ch1>Inbox\u003c/h1>"
       ],
@@ -424,7 +424,7 @@ const operations = [
         3,
         "Count names",
         "The template extractor records top-level components and counts every declaration and reference of each name. Title is declared twice.",
-        "src/jsx/template.odin:220",
+        "src/jsx/template.odin:231",
         "names[\"Title\"] = 2",
         "visit_tree(program.body, nil, nil, &b.names)"
       ],
@@ -433,7 +433,7 @@ const operations = [
         4,
         "Leave it to the browser",
         "A component expands only when its name appears exactly once. Without scope analysis Title is ambiguous, so \u003cTitle/> becomes an empty range and the browser builds the inner Title, which shows Inbox.",
-        "src/jsx/template.odin:599",
+        "src/jsx/template.odin:635",
         "\u003cTitle/> → browser-owned range",
         "\u003c!--saba:1:start-->\u003c!--saba:1:end-->"
       ]
@@ -674,7 +674,7 @@ const operations = [
         1,
         "Known structure",
         "The default export returns article, h2 and p, which the extractor accepts in this nesting. Each element gets a data-saba-node number; the instance root also gets data-saba-instance.",
-        "src/jsx/template.odin:548",
+        "src/jsx/template.odin:584",
         "article → h2, p",
         "\u003carticle data-saba-node=\"0\" data-saba-instance=\"0\">"
       ],
@@ -683,7 +683,7 @@ const operations = [
         2,
         "Constant text",
         "The string literal in the heading is known at build time, so its escaped characters go straight into the h2.",
-        "src/jsx/template.odin:616",
+        "src/jsx/template.odin:652",
         "h2 = \"Inbox\"",
         "\u003ch2 data-saba-node=\"1\">Inbox\u003c/h2>"
       ],
@@ -692,7 +692,7 @@ const operations = [
         3,
         "Addressable range",
         "label() is only known in the browser. The extractor reserves a pair of comment markers numbered within this instance; a second instance can reuse the same local numbers.",
-        "src/jsx/template.odin:630",
+        "src/jsx/template.odin:666",
         "instance 0 · range 3",
         "\u003cp data-saba-node=\"2\">\u003c!--saba:3:start-->\u003c!--saba:3:end-->\u003c/p>"
       ],
@@ -701,7 +701,7 @@ const operations = [
         4,
         "Template bytes",
         "The page build writes the HTML into the document inside the waiting host, and the module exports __sabaAttach with the target manifest.",
-        "src/pages/build.odin:567",
+        "src/pages/build.odin:581",
         "document + attach module",
         "export function __sabaAttach(host, props) { … }"
       ]
@@ -1023,7 +1023,7 @@ const operations = [
         4,
         "Not in templates",
         "svg is not on the page template's list of elements with predictable parsing, so a compiled page leaves it to the browser as a range.",
-        "src/jsx/template.odin:325",
+        "src/jsx/template.odin:361",
         "circle namespace = SVG",
         "circle.namespaceURI === \"http://www.w3.org/2000/svg\""
       ]
@@ -1146,7 +1146,7 @@ const operations = [
         1,
         "Note the origin",
         "While it emits JavaScript, the compiler records where each JSX element and each copied line of author code began. Columns count UTF-16 code units and are displayed here starting at one.",
-        "src/jsx/map.odin:24",
+        "src/jsx/map.odin:25",
         "original = Inbox.jsx:2:10",
         "note_origin(p, el.loc)"
       ],
@@ -1372,8 +1372,8 @@ const operations = [
         0,
         1,
         "One generation",
-        "The build compiles every language variant, links the modules and names the generation with a SHA-256 digest of everything it serves.",
-        "src/pages/build.odin:649",
+        "The build compiles every language variant, links and bundles the modules and names the generation with a SHA-256 digest of everything it serves.",
+        "src/pages/build.odin:715",
         "/inbox → en, es",
         "id := hex_string(digest[:BUILD_ID_BYTES], allocator)"
       ],
@@ -1382,7 +1382,7 @@ const operations = [
         1,
         "Ana requests /inbox",
         "serve_document runs the route's authorize callback first, then its language callback. A language with no variant falls back to the first one.",
-        "src/pages/build.odin:1369",
+        "src/pages/build.odin:1511",
         "Ana → en",
         "selected := select_language(doc.config.data, request)"
       ],
@@ -1391,7 +1391,7 @@ const operations = [
         2,
         "Ana receives HTML",
         "The prepared English document is served. A route with authorize is sent with a private, no-store cache policy. Ana's count is not in it.",
-        "src/pages/build.odin:1376",
+        "src/pages/build.odin:1518",
         "visible = Inbox",
         "prepared_representation_response(request, &rep, policy, vary)"
       ],
@@ -1400,7 +1400,7 @@ const operations = [
         1,
         "Bo requests /inbox",
         "Bo is allowed and also selects English, so the same prepared variant is chosen.",
-        "src/pages/build.odin:1373",
+        "src/pages/build.odin:1515",
         "Bo → en",
         "rep := doc.variants[\"en\"]"
       ],
@@ -1409,7 +1409,7 @@ const operations = [
         3,
         "Bo receives HTML",
         "Both bodies are byte-for-byte identical. Each browser loads its own count after the module attaches.",
-        "src/pages/build.odin:1390",
+        "src/pages/build.odin:1532",
         "Ana HTML = Bo HTML",
         "prepared_representation_response(request, &rep, policy, vary)"
       ]
@@ -1463,7 +1463,7 @@ const operations = [
         1,
         "Parse two badges",
         "The document holds the waiting host with its generation and route, both badge instances with their markers, and a reload link.",
-        "src/pages/build.odin:567",
+        "src/pages/build.odin:581",
         "A · two instances · count ranges",
         "\u003csection data-saba-node=\"0\" data-saba-instance=\"1\">\u003c!--saba:1:start-->\u003c!--saba:1:end-->\u003c/section>"
       ],
@@ -1472,9 +1472,9 @@ const operations = [
         2,
         "Request A's entry",
         "The document asks for its entry under generation A. The server answers from the build it holds or from the archive; an unknown generation gets 404 no-store, never newer bytes.",
-        "src/pages/build.odin:1331",
-        "entry + imports from A",
-        "GET /__saba/build/\u003cA>/__saba/entry-0-0.js"
+        "src/pages/build.odin:1473",
+        "entry + chunks from A",
+        "GET /__saba/build/\u003cA>/entry-0-0.mjs"
       ],
       [
         2,
@@ -1489,7 +1489,7 @@ const operations = [
         3,
         4,
         "Activate",
-        "Setup runs, staged writes commit, then listeners start and the host stops waiting. If setup throws, attach undoes its DOM changes and the reload link appears.",
+        "Setup runs, staged writes commit, then listeners start and the host stops waiting. If setup throws, attach undoes its DOM changes, the reload link appears and the error is posted to /__saba/errors, where the server reads its stack back to the source.",
         "src/modules/attach.js:150",
         "badge 2 owns its count",
         "templateRoot(host, setup, () => enable(host))"
@@ -2665,7 +2665,7 @@ const operations = [
         1,
         "Inspect the holes",
         "The extractor inlines a hole only if it is a string, number, boolean or null literal. {5} qualifies; {2 + 3} is a binary expression and does not.",
-        "src/jsx/template.odin:652",
+        "src/jsx/template.odin:688",
         "{5} literal · {2 + 3} expression",
         "literal_child_text(hole)"
       ],
@@ -2674,7 +2674,7 @@ const operations = [
         2,
         "Template HTML",
         "The literal goes into the HTML. The expression gets an empty range in the heading.",
-        "src/jsx/template.odin:630",
+        "src/jsx/template.odin:666",
         "\u003cp>5\u003c/p> · \u003ch1> range",
         "\u003ch1 data-saba-node=\"1\">\u003c!--saba:2:start-->\u003c!--saba:2:end-->\u003c/h1>\u003cp data-saba-node=\"3\">5\u003c/p>"
       ],
@@ -3348,7 +3348,7 @@ const operations = [
         1,
         "Shared HTML",
         "The built page supplies a heading and an existing text position. Every user can see the heading before the personal count arrives.",
-        "src/pages/build.odin:567",
+        "src/pages/build.odin:581",
         "\u003ch1>Inbox\u003c/h1>",
         "\u003cmain data-saba-node=\"0\" data-saba-instance=\"0\">\u003ch1 data-saba-node=\"1\">Inbox\u003c/h1>\u003cp data-saba-node=\"2\">\u003c!--saba:3:start-->\u003c!--saba:3:end-->\u003c/p>\u003c/main>"
       ],
@@ -4230,7 +4230,7 @@ const operations = [
         1,
         "Match page",
         "The page declared as /items/[id] matches /items/42. In the browser, startPage checks the route and captures id = 42.",
-        "src/pages/template-entry.js:46",
+        "src/pages/template-entry.js:76",
         "params.id = 42",
         "startPage(generation, \"/items/:id\", \"en\", __sabaAttach)"
       ],
@@ -4319,12 +4319,12 @@ const operations = [
 const sourceAnchors = {
   "src/modules/dom.js:1232": "      const node = withContext(scope, position, () => untrack(() => tag(input)));",
   "src/modules/dom.js:332": "export function signal(value) {",
-  "src/jsx/template.odin:584": "\t\t\thtml_text(&b.html, text)",
+  "src/jsx/template.odin:620": "\t\t\thtml_text(&b.html, text)",
   "src/jsx/jsx.odin:766": "\thole.live = !force_snapshot && !suspension.awaited && !one_shot(expr)",
   "src/jsx/jsx.odin:461": "\tk.parse_job_run(&job)",
   "src/jsx/jsx.odin:481": "\t\tjsx_fail(&p, strings.clone(err.message, allocator))",
-  "src/jsx/template.odin:220": "\tvisit_tree(program.body, nil, nil, &b.names)",
-  "src/jsx/template.odin:599": "\t\t   b.names[name] == 1 &&",
+  "src/jsx/template.odin:231": "\tvisit_tree(program.body, nil, nil, &b.names)",
+  "src/jsx/template.odin:635": "\t\t   b.names[name] == 1 &&",
   "src/jsx/jsx.odin:757": "\tvisit_tree(expr, &hole.nodes, &suspension, guard = &guard)",
   "src/jsx/jsx.odin:730": "one_shot :: proc(expr: ^k.Expression) -> bool {",
   "src/jsx/jsx.odin:823": "\t\t\tuse_helper(p, .Binding)",
@@ -4335,9 +4335,9 @@ const sourceAnchors = {
   "src/modules/dom.js:140": "  tracking.reads.set(source, source.version);",
   "docs/SABA_UI_CONTEXT.md:44": "A hole the compiler emits as a tracked reader or prop getter. Evaluating it records the signals it actually reads.",
   "src/modules/dom.js:707": "          if (text.data !== next) text.data = next;",
-  "src/jsx/template.odin:548": "\tfmt.sbprintf(&b.html, \"\u003c%s data-saba-node=\\\"%d\\\"\", tag, local)",
-  "src/jsx/template.odin:616": "\t\tif text, known := literal_child_text(v.expression);",
-  "src/jsx/template.odin:630": "\tfmt.sbprintf(&b.html, \"\u003c!--saba:%d:start-->\u003c!--saba:%d:end-->\", local, local)",
+  "src/jsx/template.odin:584": "\tfmt.sbprintf(&b.html, \"\u003c%s data-saba-node=\\\"%d\\\"\", tag, local)",
+  "src/jsx/template.odin:652": "\t\tif text, known := literal_child_text(v.expression);",
+  "src/jsx/template.odin:666": "\tfmt.sbprintf(&b.html, \"\u003c!--saba:%d:start-->\u003c!--saba:%d:end-->\", local, local)",
   "src/jsx/jsx.odin:877": "\temit_children(p, el.children[:], !component && emits_one_child(p, el.children[:]))",
   "src/jsx/jsx.odin:820": "\t\tif sole_intrinsic_child && produces_string(hole.expr) {",
   "src/jsx/jsx.odin:821": "\t\t\tuse_helper(p, .Text_Binding)",
@@ -4351,11 +4351,11 @@ const sourceAnchors = {
   "src/jsx/jsx.odin:865": "\tuse_helper(p, .Child if deferred else .Factory)",
   "src/modules/dom.js:1065": "  if (space === html && tag === \"svg\") return svg;",
   "src/modules/dom.js:1253": "    : document.createElementNS(space, tag);",
-  "src/jsx/template.odin:325": "template_intrinsic :: proc(el: ^k.JSXElement, parent: string) -> bool {",
+  "src/jsx/template.odin:361": "template_intrinsic :: proc(el: ^k.JSXElement, parent: string) -> bool {",
   "src/jsx/jsx.odin:947": "\t\t\tspread, is_spread := expr^.(^k.SpreadElement)",
   "src/modules/dom.js:575": "    for (const item of value) append(parent, item);",
   "src/modules/dom.js:579": "    parent.append(document.createTextNode(String(value)));",
-  "src/jsx/map.odin:24": "note_origin :: proc(p: ^Emitter, loc: k.Loc) {",
+  "src/jsx/map.odin:25": "note_origin :: proc(p: ^Emitter, loc: k.Loc) {",
   "src/modules/modules.odin:120": "\t\toutput = fmt.aprintf(\"%s\\n//# sourceMappingURL=%s\\n\", output, source_map_url, allocator = request.allocator)",
   "src/jsx/jsx.odin:554": "\t\tpublish_source_map(source_map, &p, file, shift, allocator)",
   "src/modules/modules.odin:47": "\tif development && strings.has_suffix(relative, SOURCE_MAP_SUFFIX) {",
@@ -4367,11 +4367,11 @@ const sourceAnchors = {
   "README.md:51": "`krs install --frozen` into a private root, so it tests the locked",
   "src/jsx/jsx.odin:8": "import k \"shared:kessel\"",
   "src/jsx/jsx.odin:456": "\tif !k.parse_job_open_inline(&job, source, config, file) {",
-  "src/pages/build.odin:649": "\tid := hex_string(digest[:BUILD_ID_BYTES], allocator)",
-  "src/pages/build.odin:1376": "\t\tpolicy = .Private_No_Store if doc.config.authorize != nil else .No_Store",
-  "src/pages/build.odin:1373": "\trep := doc.variants[lang]",
-  "src/pages/build.odin:1390": "\treturn assets.prepared_representation_response(request, &rep, policy, vary)",
-  "src/pages/build.odin:1331": "\t\trep, found = late_build_file(cache.build.late, path)",
+  "src/pages/build.odin:715": "\tid := hex_string(digest[:BUILD_ID_BYTES], allocator)",
+  "src/pages/build.odin:1518": "\t\tpolicy = .Private_No_Store if doc.config.authorize != nil else .No_Store",
+  "src/pages/build.odin:1515": "\trep := doc.variants[lang]",
+  "src/pages/build.odin:1532": "\treturn assets.prepared_representation_response(request, &rep, policy, vary)",
+  "src/pages/build.odin:1473": "\t\trep, found = late_build_file(cache.build.late, path)",
   "src/modules/attach.js:144": "  const resolved = resolveTargets(host, manifest);",
   "src/modules/attach.js:150": "    const release = templateRoot(host, setup, () => enable(host));",
   "docs/SABA_UI_CONTEXT.md:10": "A value that can be read and written, and that remembers which computations read it.",
@@ -4396,7 +4396,7 @@ const sourceAnchors = {
   "src/modules/sliding-window.js:112": "    const nearEdge = height > 0 && Math.min(above, below) \u003c= thresholdRows;",
   "src/modules/sliding-window.js:121": "      if (!canRefill && runway * rowHeight >= Math.abs(travel)) {",
   "src/modules/sliding-window.js:108": "    const uncovered = visibleFirst \u003c first || visibleEnd > end;",
-  "src/jsx/template.odin:652": "literal_child_text :: proc(expr: ^k.Expression) -> (string, bool) {",
+  "src/jsx/template.odin:688": "literal_child_text :: proc(expr: ^k.Expression) -> (string, bool) {",
   "src/modules/dom.js:981": "        throw new TypeError(\"A row key must be a string or finite number.\");",
   "src/modules/dom.js:872": "    const value = withContext(scope, position, () => renderRow(() => current()));",
   "src/modules/dom.js:995": "          next.set(keys[i], row);",
@@ -4430,7 +4430,7 @@ const sourceAnchors = {
   "src/modules/mutations.js:290": "        if (reply.status === 200 && reply.body?.state === \"terminal\") return settle(op, token, reply.body);",
   "src/modules/mutations.js:243": "      if (journal().getItem(op.key) === VERSION) journal().removeItem(op.key);",
   "src/modules/editor.js:241": "      const refreshed = await refresh();",
-  "src/pages/template-entry.js:46": "    if (name.startsWith(\":\") && value && !value.includes(\"/\") && !value.includes(\"\\\\\")) params[name.slice(1)] = value;",
+  "src/pages/template-entry.js:76": "    if (name.startsWith(\":\") && value && !value.includes(\"/\") && !value.includes(\"\\\\\")) params[name.slice(1)] = value;",
   "src/modules/editor.js:27": "  const prefix = \"saba-editor-\" + (++nextEditorId) + \"-\";",
   "src/modules/editor.js:142": "      const reply = await partition.read(item, transport.signal);",
   "src/modules/editor.js:80": "    draft = Object.fromEntries(names.map(name => [name, record[name]]));",
@@ -4465,9 +4465,9 @@ const sourceAnchors = {
   "src/modules/dom.js:800": "    const status = watch.state().status;",
   "src/modules/dom.js:808": "    if (branches.has(name)) return branches.get(name);",
   "src/modules/dom.js:771": "  ready: \"Ready\", reloading: \"Ready\",",
-  "src/pages/build.odin:567": "\t\t\t\t`\u003c!doctype html>\u003chtml lang=\"%s\">\u003chead>\u003cmeta charset=\"utf-8\">\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\u003ctitle>%s\u003c/title>%s%s%s%s\u003c/head>%sdata-saba-pending%s data-generation=\"%s\" data-route=\"%s\">%s%s\u003ca data-saba-recover href=\"\">%s\u003c/a>%s\u003cscript type=\"module\" src=\"%s\">\u003c/script>\u003c/body>\u003c/html>`,",
+  "src/pages/build.odin:581": "\t\t\t\t\t\t`\u003c/head>%sdata-saba-pending%s data-generation=\"%s\" data-route=\"%s\"%s>%s%s\u003ca data-saba-recover href=\"\">%s\u003c/a>%s`,",
   "src/modules/source_map.odin:29": "\t\t\tsources_content = {source},",
-  "src/pages/build.odin:1369": "\t\tif selected := select_language(doc.config.data, request); selected in doc.variants {"
+  "src/pages/build.odin:1511": "\t\tif selected := select_language(doc.config.data, request); selected in doc.variants {"
 };
 
 const currentFunctions = {
@@ -4492,7 +4492,7 @@ const currentFunctions = {
   "src/jsx/template.odin#extract_page": {
     "name": "extract_page",
     "path": "src/jsx/template.odin",
-    "line": 160,
+    "line": 171,
     "excerpt": "extract_page :: proc(\n\tp: ^Emitter,\n\tprogram: ^k.Program,\n\tallocator: mem.Allocator,\n) -> (\n\tpage: Page_Template,\n) {\n\t// Reserve the public attachment export. Reuse the legacy entry if authored\n\t// code already owns that spelling (including an escaped identifier).\n\tif jsx_helper_name(p.source, \"__sabaAttach\") != \"__sabaAttach\" {\n\t\tpage.reason = \"the module already declares __sabaAttach\"\n\t\treturn\n\t}\n\tb := Template_Build {\n\t\tp            = p,\n\t\thtml         = strings.builder_make(),\n  …"
   },
   "src/jsx/jsx.odin#prepare_hole": {
@@ -4528,8 +4528,8 @@ const currentFunctions = {
   "src/jsx/template.odin#template_instance": {
     "name": "template_instance",
     "path": "src/jsx/template.odin",
-    "line": 268,
-    "excerpt": "template_instance :: proc(b: ^Template_Build, fn: Template_Function, parent: int) -> string {\n\tname := fmt.aprintf(\"%s_%d\", b.setup_prefix, b.instances)\n\tprevious_instance, previous_local := b.instance, b.next_local\n\tb.instance, b.next_local = b.instances, 0\n\tb.instances += 1\n\tdefer {b.instance, b.next_local = previous_instance, previous_local}\n\tp := b.p\n\tprevious := p.output\n\tp.output = strings.builder_make()\n\t// The clone is staged here and emitted again with the declarations. Count\n\t// its generated position once, at that later emission.\n\tstaged_line, staged_col := p.gen_line, p.gen_col\n\tp.unmapped += 1\n\tnodes: [dynamic]Syntax\n\tvisit_tree(fn.tree, &nodes, nil)\n\tbefore, after: [dynamic]Syntax\n  …"
+    "line": 291,
+    "excerpt": "template_instance :: proc(b: ^Template_Build, fn: Template_Function, parent: int) -> string {\n\tname := fmt.aprintf(\"%s_%d\", b.setup_prefix, b.instances)\n\tprevious_instance, previous_local := b.instance, b.next_local\n\tb.instance, b.next_local = b.instances, 0\n\tb.instances += 1\n\tdefer {b.instance, b.next_local = previous_instance, previous_local}\n\tp := b.p\n\tprevious := p.output\n\tp.output = strings.builder_make()\n\t// The clone is staged here and emitted again with the declarations. Its\n\t// entries are counted from the start of the staged text and placed at that\n\t// later emission.\n\tstaged_line, staged_col := p.gen_line, p.gen_col\n\tprevious_origins := p.origins\n\tp.origins = make([dynamic]Source_Entry)\n\tp.gen_line, p.gen_col = 0, 0\n  …"
   },
   "src/jsx/jsx.odin#produces_string": {
     "name": "produces_string",
@@ -4594,13 +4594,13 @@ const currentFunctions = {
   "src/pages/build.odin#prepare_templates": {
     "name": "prepare_templates",
     "path": "src/pages/build.odin",
-    "line": 259,
+    "line": 274,
     "excerpt": "prepare_templates :: proc(\n\tcache: ^Page_Cache,\n\tconfig: Template_Build,\n\tmounts: []modules.Module_Cache,\n\tallocator: mem.Allocator,\n\tlimits := assets.Asset_Limits{},"
   },
   "src/pages/build.odin#serve_document": {
     "name": "serve_document",
     "path": "src/pages/build.odin",
-    "line": 1347,
+    "line": 1489,
     "excerpt": "serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {\n\tif authorize := doc.config.authorize; authorize != nil {\n\t\tdenial, allowed := authorize(doc.config.data, request)\n\t\tif !allowed {\n\t\t\treturn denial\n\t\t}\n\t}\n\tif doc.failed {\n\t\treturn core.make_response(\n\t\t\trequest,\n\t\t\t.Service_Unavailable,\n\t\t\t{\n\t\t\t\t{\"Content-Type\", \"text/plain; charset=utf-8\"},\n\t\t\t\t{\"Cache-Control\", \"no-store\"},\n\t\t\t\t{\"Retry-After\", \"60\"},\n\t\t\t\tassets.NOSNIFF,\n  …"
   },
   "src/modules/modules.odin#serve_prepared_modules": {
@@ -4612,7 +4612,7 @@ const currentFunctions = {
   "src/pages/build.odin#serve_build_asset": {
     "name": "serve_build_asset",
     "path": "src/pages/build.odin",
-    "line": 1321,
+    "line": 1463,
     "excerpt": "serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {\n\tif !strings.has_prefix(request.path, BUILD_PATH) {\n\t\treturn {}, false\n\t}\n\tif request.method != \"GET\" && request.method != \"HEAD\" {\n\t\treturn core.not_found(request), true\n\t}\n\tpath, valid := document_path(request.path, request.allocator)\n\trep, found := cache.build.files[path]\n\tif valid && !found && cache.build.late != nil {\n\t\trep, found = late_build_file(cache.build.late, path)\n\t}\n\tif !valid || !found {\n\t\t// Another process may hold this generation, or it has retired. Neither\n\t\t// answer may be remembered for a URL that is immutable where it exists.\n\t\treturn core.make_response(\n  …"
   },
   "src/modules/attach.js#attach": {
@@ -4690,7 +4690,7 @@ const currentFunctions = {
   "src/jsx/template.odin#literal_child_text": {
     "name": "literal_child_text",
     "path": "src/jsx/template.odin",
-    "line": 652,
+    "line": 688,
     "excerpt": "literal_child_text :: proc(expr: ^k.Expression) -> (string, bool) {\n\tif expr == nil {\n\t\treturn \"\", false\n\t}\n\t#partial switch v in expr^ {\n\tcase ^k.ParenthesizedExpression:\n\t\treturn literal_child_text(v.expression)\n\tcase ^k.StringLiteral:\n\t\treturn v.value, true\n\tcase ^k.NullLiteral, ^k.BooleanLiteral:\n\t\treturn \"\", true\n\tcase ^k.NumericLiteral:\n\t\tif v.value >= 0 && v.value \u003c= 9007199254740991 && f64(i64(v.value)) == v.value {\n\t\t\treturn fmt.tprintf(\"%d\", i64(v.value)), true\n\t\t}\n\t}\n  …"
   },
   "src/modules/dom.js#keyed": {

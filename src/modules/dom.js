@@ -861,6 +861,10 @@ function passiveTextRoot(value, scope, effectsBefore) {
     activation?.effects.length === effectsBefore;
 }
 
+function freshElementRoot(value) {
+  return value?.nodeType === Node.ELEMENT_NODE && !value.parentNode;
+}
+
 function prepareRow(record, renderRow, owner) {
   const scope = createScope(owner);
   const current = signal(record);
@@ -870,7 +874,8 @@ function prepareRow(record, renderRow, owner) {
   preparingRow = {scope, textParent: null};
   try {
     const value = withContext(scope, position, () => renderRow(() => current()));
-    if (passiveTextRoot(value, scope, effectsBefore)) {
+    // One element built by the row bounds it without range markers.
+    if (passiveTextRoot(value, scope, effectsBefore) || freshElementRoot(value)) {
       scope.roots = [value];
       addRootOwner(value, scope);
       return {first: value, last: value, current, scope};
@@ -1325,7 +1330,7 @@ function elementAttributes(node, props, claimed) {
   const inputs = [];
   for (const name of Object.keys(props)) {
     if (name === "children" || name === "ref") continue;
-    if (["innerHTML", "outerHTML", "textContent"].includes(name)) {
+    if (name === "innerHTML" || name === "outerHTML" || name === "textContent") {
       throw new TypeError(`Use JSX children instead of ${name}.`);
     }
     // HTML attribute names are case-insensitive, so ONCLICK="…" set as an
@@ -1340,15 +1345,19 @@ function elementAttributes(node, props, claimed) {
       const owner = scopeHere();
       // A handler that writes several signals updates the page once, after
       // it returns. It still reads its own writes: values change at once.
-      const handler = function (event) {
-        return batch(() => listener.call(this, event));
-      };
-      const listen = () => {
-        node.addEventListener(event, handler);
-        own(() => node.removeEventListener(event, handler), owner, node);
-      };
-      if (claimed) afterSetup("listeners", listen);
-      else listen();
+      // Once its scope is disposed the handler does nothing, so it needs no
+      // removal of its own; a node built outside any scope removes it.
+      const handler = owner
+        ? function (event) {
+          if (owner.disposed) return;
+          return batch(() => listener.call(this, event));
+        }
+        : function (event) {
+          return batch(() => listener.call(this, event));
+        };
+      if (claimed) {
+        afterSetup("listeners", () => listen(node, event, handler, owner));
+      } else listen(node, event, handler, owner);
       continue;
     }
     const descriptor = Object.getOwnPropertyDescriptor(props, name);
@@ -1357,6 +1366,11 @@ function elementAttributes(node, props, claimed) {
     else attachAttribute(node, name, value, claimed);
   }
   return inputs;
+}
+
+function listen(node, event, handler, owner) {
+  node.addEventListener(event, handler);
+  if (!owner) own(() => node.removeEventListener(event, handler), owner, node);
 }
 
 // The template entry preflights all markers before invoking these bridges.
@@ -1586,16 +1600,23 @@ function startPending(scope, parent) {
 }
 
 function activate(nodes) {
-  for (const node of nodes) {
-    const scopes = nodeScopes.get(node);
-    if (scopes) for (const scope of scopes) start(scope);
+  for (const node of nodes) activateNode(node);
+}
 
-    // Connection can attach new work. Inspect the live child after starting
-    // the element, including component scopes rooted on a Text node.
-    const child = node.firstChild;
-    if (!child) continue;
-    if (child.nodeType === Node.TEXT_NODE && !child.nextSibling && !nodeScopes.has(child)) continue;
-    activate([...node.childNodes]);
+// Starting a scope only queues microtasks, so the tree cannot change during
+// the walk; the next sibling is still read before descending.
+function activateNode(node) {
+  const scopes = nodeScopes.get(node);
+  if (scopes) for (const scope of scopes) start(scope);
+  // Connection can attach new work. Inspect the live child after starting
+  // the element, including component scopes rooted on a Text node.
+  const child = node.firstChild;
+  if (!child) return;
+  if (child.nodeType === Node.TEXT_NODE && !child.nextSibling && !nodeScopes.has(child)) return;
+  for (let next = child; next;) {
+    const current = next;
+    next = current.nextSibling;
+    activateNode(current);
   }
 }
 

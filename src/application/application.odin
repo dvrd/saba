@@ -38,6 +38,13 @@ Config :: struct {
 	// these: the handler sets its own. Names and values are borrowed until serve
 	// returns.
 	response_headers:     []core.Header,
+	// A POST, PUT, PATCH or DELETE that a browser sends from another site is
+	// refused with 403 before any handler runs: see core.cross_origin_refused.
+	// List here the exact origins allowed to write anyway, such as
+	// "https://admin.example.com".
+	trusted_origins:      []string,
+	// Turns that check off, for an application that does its own.
+	cross_origin_writes:  bool,
 	development:          bool,
 	hot_reload_directory: string,
 	// Optional handler adapter; mutually exclusive with server.handler.
@@ -253,6 +260,14 @@ start_watcher :: proc(state: ^State) -> ^thread.Thread {
 
 handle_request :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request) -> core.Response {
 	state := cast(^State)data
+	if !state.config.cross_origin_writes && core.cross_origin_refused(request, state.config.trusted_origins) {
+		response := core.cross_origin_response(request)
+		if !add_response_headers(request, &response, state.config.response_headers) {
+			response.status = .Internal_Server_Error
+			response.headers, response.body = nil, nil
+		}
+		return response
+	}
 	response, matched := builtin_response(state, request)
 
 	if matched && !add_response_headers(request, &response, state.config.response_headers) {

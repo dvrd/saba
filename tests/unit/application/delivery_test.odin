@@ -358,3 +358,53 @@ encoding_cache_keeps_prepared_encodings_between_starts :: proc(t: ^testing.T) {
 		testing.expectf(t, brotli >= 1 && gzip >= 1, "start %d left %d Brotli and %d gzip entries", start, brotli, gzip)
 	}
 }
+
+// A write a browser sends from another site never reaches the handler.
+@(test)
+cross_site_writes_stop_before_the_handler :: proc(t: ^testing.T) {
+	context.logger = log.nil_logger()
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	calls := 0
+	state := State {
+		config = {
+			server = {
+				handler_data = &calls,
+				handler = proc(data: rawptr, _: ^core.Connection, request: ^core.Request) -> core.Response {
+					(^int)(data)^ += 1
+					return core.make_response(request, .OK, nil, nil)
+				},
+			},
+			response_headers = {{"X-Policy", "kept"}},
+			trusted_origins = {"https://admin.example.com"},
+		},
+	}
+	if !testing.expect(t, prepare(&state, mem.dynamic_arena_allocator(&arena))) {
+		return
+	}
+	send :: proc(state: ^State, method, site, origin: string, allocator: mem.Allocator) -> core.Response {
+		request := core.Request {
+			method    = method,
+			path      = "/items/1",
+			headers   = {{"Host", "app.example.com"}, {"Sec-Fetch-Site", site}, {"Origin", origin}},
+			allocator = allocator,
+		}
+		return handle_request(state, nil, &request)
+	}
+	allocator := mem.dynamic_arena_allocator(&arena)
+	forged := send(&state, "POST", "cross-site", "https://evil.example", allocator)
+	testing.expect_value(t, forged.status, core.HTTP_Status.Forbidden)
+	testing.expect_value(t, calls, 0)
+	policy := ""
+	for header in forged.headers {if header.name == "X-Policy" {policy = header.value}}
+	testing.expect_value(t, policy, "kept")
+	testing.expect_value(t, send(&state, "POST", "same-origin", "https://app.example.com", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, send(&state, "PATCH", "same-site", "https://admin.example.com", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, send(&state, "GET", "cross-site", "https://evil.example", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, calls, 3)
+	// An application that checks for itself turns the default off.
+	state.config.cross_origin_writes = true
+	testing.expect_value(t, send(&state, "DELETE", "cross-site", "https://evil.example", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, calls, 4)
+}

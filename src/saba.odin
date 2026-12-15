@@ -370,6 +370,10 @@ Server :: struct {
 	// Added to every response Saba answers itself (assets, pages and
 	// /__saba/). See application.Config.response_headers.
 	response_headers:                     []Header,
+	// Writes a browser sends from another site are refused with 403. See
+	// application.Config.trusted_origins and cross_origin_writes.
+	trusted_origins:                      []string,
+	cross_origin_writes:                  bool,
 	development:                          bool,
 	hot_reload_directory:                 string,
 	// Zero selects one worker per logical core, at least four. Handlers run on
@@ -443,6 +447,8 @@ serve :: proc(config: Server) -> bool {
 			encoding_cache = config.encoding_cache,
 			handler_routes = config.handler_routes,
 			response_headers = config.response_headers,
+			trusted_origins = config.trusted_origins,
+			cross_origin_writes = config.cross_origin_writes,
 			development = config.development,
 			hot_reload_directory = config.hot_reload_directory,
 			dispatch = legacy_dispatch,

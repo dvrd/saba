@@ -320,6 +320,16 @@ below.
   Responses from the application handler get none of these; the handler sets
   its own. A field the server would refuse, or a `Content-Length`, fails
   startup.
+- **Cross-site writes.** A POST, PUT, PATCH or DELETE that a browser sends
+  from another site is refused with 403 before any handler runs, the check
+  browsers make possible with `Sec-Fetch-Site` and, in older browsers,
+  `Origin` against `Host`. GET, HEAD and OPTIONS pass, and so does a request
+  with neither header, which no browser page sent (curl, server-to-server
+  calls). `Server.trusted_origins` lists exact origins, such as
+  `https://admin.example.com`, that may write anyway;
+  `Server.cross_origin_writes` turns the check off for an application that
+  does its own. `core.cross_origin_refused` is the same check for a server
+  built on the core alone.
 - **Text holes.** A value the compiler can't prove is text is drawn between two
   comment markers, so the element's `firstChild` is a comment. Write
   `` {`${x}`} `` when the hole must be a single text node.

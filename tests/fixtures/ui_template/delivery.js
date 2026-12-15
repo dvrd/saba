@@ -61,8 +61,8 @@ async function verify() {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   check(transfers[entry] === 0 && preloads.every(url => transfers[url] === 1), 'Held A must preload each startup dependency once without fetching its entry: ' + JSON.stringify({entry, preloads, transfers}));
-  await publish();
-  check(await release(doc), 'Retained A entry failed to load after B published');
+  // A starts and loads its optional modules while it is still the live build.
+  check(await release(doc), 'The A entry failed to load');
   check(doc.querySelector('#data').textContent === 'A', 'A did not receive its embedded data');
   check(doc.querySelector('h1') === heading && active(host) && doc.querySelector('[data-saba-recover]').hidden && doc.querySelector('#version').textContent === 'A', 'A document attached with a different release or replaced its heading');
   await nextClick(doc);
@@ -70,8 +70,11 @@ async function verify() {
   transfers = await (await fetch('/requests')).json();
   check(preloads.every(url => transfers[url] === 1) && transfers[entry] === 1, 'Activation fetched a startup dependency twice');
   const prefix = '/__saba/build/' + host.dataset.generation;
-  check(transfers[prefix + '/chunk-details.mjs'] === 1 && transfers[prefix + '/chunk-nested.mjs'] === 1, 'Expected both delayed requests against retained A: ' + JSON.stringify(transfers));
+  check(transfers[prefix + '/chunk-details.mjs'] === 1 && transfers[prefix + '/chunk-nested.mjs'] === 1, 'Expected both delayed requests against A: ' + JSON.stringify(transfers));
 
+  // The server holds only the live build: a page from a retired one reaches
+  // its recovery link instead of its files.
+  await publish();
   await loaded(frame, () => { frame.src = '/product'; });
   doc = frame.contentDocument;
   check(doc.querySelector('h1').textContent === 'Product B' && waiting(doc.querySelector('[data-saba-host]')), 'Expected delayed B document');

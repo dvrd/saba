@@ -214,15 +214,11 @@ below.
 
 ### Pages and modules
 
-- **Shared build archives.** With `Page_Mount.templates.archive_directory`
-  set, a request for a generation the process does not hold looks for its
-  archive there, so processes that share the directory serve each other's
-  builds, including ones written after they started.
-  `archive_retention.rescan_interval` bounds how often each generation is
-  looked for: zero selects two seconds and a negative value turns the lookup
-  off. Generations loaded this way live until `release_build`, which the
-  facade calls; an application that prepares pages itself calls it once no
-  request can reach the build.
+- **One generation.** A server holds the generation it built, and in
+  development also the one before it, so a page opened before a change still
+  loads its files until the reload client refreshes it. Nothing is kept
+  across restarts. A page from a generation the server no longer holds gets
+  404 for a file it has not loaded yet, and shows its recovery link.
 - **Page routes.** `Compiled_Page.path` is literal segments and captures:
   `/items/[id]` takes one segment, a last `[...rest]` takes the rest of the
   path (one or more segments) and `[[...rest]]` also matches the path without
@@ -344,7 +340,7 @@ below.
   server reads every stack frame in the current generation's files back to
   the source the application wrote, through the kept maps, and logs the
   report as an error, or hands it to `Template_Build.client_errors.on_report`.
-  A report from an older generation is logged as the browser wrote it. Reports
+  A report from another generation is logged as the browser wrote it. Reports
   past 16 KiB are refused, and past 20 a second across the process are
   dropped, with a warning. `client_errors.disabled` turns reporting off; the
   path then belongs to the application handler, like every method other than

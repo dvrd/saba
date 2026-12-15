@@ -54,7 +54,6 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	hook_data := "hook data"
 	mount := pages.Page_Mount {
 		templates = {
-			archive_directory = fmt.tprintf("%s/builds", dir),
 			pages = {
 				{
 					path = "/items/[id]",
@@ -190,9 +189,15 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	if !testing.expect(t, published && current.build.id != old.build.id) {
 		return
 	}
+	// A build serves only its own generation.
+	request.path = fmt.tprintf("/__saba/build/%s/chunk-later.mjs", old.build.id)
+	retired, retired_owned := pages.serve_build_asset(&request, current)
+	testing.expect(t, retired_owned && retired.status == .Not_Found)
 	for version in ([]struct {
 			id, expected: string,
-		}{{old.build.id, "release A"}, {current.build.id, "release B"}}) {
+			cache:        pages.Page_Cache,
+		}{{old.build.id, "release A", old}, {current.build.id, "release B", current}}) {
+		current := version.cache
 		request.headers = nil
 		// The lazily imported module is a file of its own, with what only it uses.
 		request.path = fmt.tprintf("/__saba/build/%s/chunk-later.mjs", version.id)
@@ -212,7 +217,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 			}
 		}
 		testing.expect(t, imports_later, "no file imports the lazy file by its name in the generation")
-		// Test archived and active copies of the largest file, which holds the runtime.
+		// The largest file of each generation, which holds the runtime.
 		request.path = largest
 		request.headers = {{"Accept-Encoding", "gzip"}}
 		encoded, hit := pages.serve_build_asset(&request, current)

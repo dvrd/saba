@@ -152,7 +152,6 @@ export default function Product(props) {
 	if !ok {
 		return {}, false
 	}
-	archive := fmt.aprintf("%s/builds", work) if index < 2 else ""
 	variants := make([]pages.Template_Variant, 1, allocator)
 	variants[0] = {
 		language       = "en",
@@ -170,7 +169,7 @@ export default function Product(props) {
 		host     = .Body if index >= 2 else .Element,
 	}
 	return pages.prepare_pages(
-		{templates = {archive_directory = archive, pages = routes}},
+		{templates = {pages = routes}},
 		false,
 		allocator,
 		mods,
@@ -178,13 +177,13 @@ export default function Product(props) {
 }
 
 @(test)
-retained_and_expired_modules_in_chromium :: proc(t: ^testing.T) {delivery_fixture(t, .Chromium)}
+retired_builds_lead_to_recovery_in_chromium :: proc(t: ^testing.T) {delivery_fixture(t, .Chromium)}
 
 @(test)
-retained_and_expired_modules_in_firefox :: proc(t: ^testing.T) {delivery_fixture(t, .Firefox)}
+retired_builds_lead_to_recovery_in_firefox :: proc(t: ^testing.T) {delivery_fixture(t, .Firefox)}
 
 @(test)
-retained_and_expired_modules_in_webkit :: proc(t: ^testing.T) {delivery_fixture(t, .WebKit)}
+retired_builds_lead_to_recovery_in_webkit :: proc(t: ^testing.T) {delivery_fixture(t, .WebKit)}
 
 delivery_fixture :: proc(t: ^testing.T, engine: Engine) {
 	testing.set_fail_timeout(t, engine_timeout(engine, 60 * time.Second))

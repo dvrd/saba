@@ -77,8 +77,6 @@ serve :: proc(config: Config) -> (ok: bool) {
 		config = config,
 	}
 	defer { release_page_arena(state.page_arena) }
-	// Runs before the arena release above: late generations live outside it.
-	defer pages_api.release_build(&state.pages.build)
 
 	defer assets_api.destroy_assets(&state.assets, allocator)
 	if !prepare(&state, allocator) {
@@ -388,11 +386,12 @@ rebuild_pages :: proc(data: rawptr) -> (published: bool) {
 		log.error("Page rebuild failed; the previous build stays active")
 		return false
 	}
-	// There is one watcher/writer. Retain the immediately preceding build even
-	// without a disk archive. Copy outside the publication lock.
+	// There is one watcher/writer. Keep the immediately preceding build, so a
+	// page opened before the change still loads its files until it reloads.
+	// Copy outside the publication lock.
 	previous := state.pages.build
 	// A rebuild of unchanged content names the same generation and already holds it.
-	if state.config.pages.templates.archive_directory == "" && previous.id != next.build.id {
+	if previous.id != next.build.id {
 		prefix := fmt.tprintf("%s%s/", pages_api.BUILD_PATH, previous.id)
 		for path, rep in previous.files {
 			if !strings.has_prefix(path, prefix) { continue }
@@ -420,7 +419,6 @@ rebuild_pages :: proc(data: rawptr) -> (published: bool) {
 	state.pages = next
 	sync.rw_mutex_unlock(&state.page_lock)
 	// Readers of the old build copied what they borrowed under the lock.
-	pages_api.release_build(&previous)
 	release_page_arena(old)
 	return true
 }

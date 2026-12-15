@@ -509,7 +509,6 @@ source_maps_lead_back_to_the_jsx :: proc(t: ^testing.T) {
 	found := map[string]bool{}
 	defer delete(found)
 	for key, rep in mapped.build.files {
-		// The archive also holds the generation prepared above.
 		if !strings.contains(key, mapped.build.id) {
 			continue
 		}

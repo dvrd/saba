@@ -1,6 +1,7 @@
 package saba_jsx
 
 import "core:mem"
+import "core:slice"
 import "core:strings"
 import k "shared:kessel"
 
@@ -96,6 +97,11 @@ publish_source_map :: proc(
 ) {
 	entries := make([]Source_Entry, len(p.origins), allocator)
 	copy(entries, p.origins[:])
+	// A page's staged instances are placed after code emitted before them.
+	slice.stable_sort_by(entries, proc(a, b: Source_Entry) -> bool {
+		return a.generated_line < b.generated_line ||
+			(a.generated_line == b.generated_line && a.generated_column < b.generated_column)
+	})
 	for &entry in entries {
 		entry.generated_line += shift
 	}

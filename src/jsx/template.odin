@@ -39,6 +39,17 @@ Template_Build :: struct {
 	expanding:                       map[string]bool,
 	attach, setup_prefix:            string,
 	instances, instance, next_local: int,
+	// Source-map entries of each staged instance, by where its text begins
+	// in declarations.
+	staged:                          [dynamic]Staged_Origins,
+}
+
+// An instance's code is built apart and placed among the declarations later.
+// Its entries are counted from the start of its own text, then moved to where
+// the declarations land in the module.
+Staged_Origins :: struct {
+	line, column: int,
+	entries:      []Source_Entry,
 }
 
 return_element :: proc(expr: ^k.Expression) -> ^k.JSXElement {
@@ -248,6 +259,18 @@ extract_page :: proc(
 		jsx_fail(p, "Could not encode the template targets"); return
 	}
 	jsx_emit(p, fmt.tprintf("\nimport * as %s from \"/__saba/attach.js\";\n", b.attach))
+	if p.unmapped == 0 {
+		for chunk in b.staged {
+			for entry in chunk.entries {
+				placed := entry
+				if entry.generated_line == 0 {
+					placed.generated_column += chunk.column + (p.gen_col if chunk.line == 0 else 0)
+				}
+				placed.generated_line += p.gen_line + chunk.line
+				append(&p.origins, placed)
+			}
+		}
+	}
 	jsx_emit(p, strings.to_string(b.declarations))
 	jsx_emit(p, "export function __sabaAttach(host, props) { return ")
 	jsx_emit(p, fmt.tprintf("%s.attach(host, %s, () => ", b.attach, string(manifest)))
@@ -274,10 +297,13 @@ template_instance :: proc(b: ^Template_Build, fn: Template_Function, parent: int
 	p := b.p
 	previous := p.output
 	p.output = strings.builder_make()
-	// The clone is staged here and emitted again with the declarations. Count
-	// its generated position once, at that later emission.
+	// The clone is staged here and emitted again with the declarations. Its
+	// entries are counted from the start of the staged text and placed at that
+	// later emission.
 	staged_line, staged_col := p.gen_line, p.gen_col
-	p.unmapped += 1
+	previous_origins := p.origins
+	p.origins = make([dynamic]Source_Entry)
+	p.gen_line, p.gen_col = 0, 0
 	nodes: [dynamic]Syntax
 	visit_tree(fn.tree, &nodes, nil)
 	before, after: [dynamic]Syntax
@@ -292,10 +318,20 @@ template_instance :: proc(b: ^Template_Build, fn: Template_Function, parent: int
 	emit_span(p, {fn.loc.start, fn.root.loc.start}, before[:])
 	template_element(b, fn.root, parent)
 	emit_span(p, {fn.root.loc.end, fn.loc.end}, after[:])
-	fmt.sbprintf(&b.declarations, "const %s = (%s);\n", name, strings.to_string(p.output))
+	written := strings.to_string(b.declarations)
+	opening := fmt.tprintf("const %s = (", name)
+	append(
+		&b.staged,
+		Staged_Origins {
+			line = strings.count(written, "\n"),
+			column = len(written) - (strings.last_index_byte(written, '\n') + 1) + len(opening),
+			entries = p.origins[:],
+		},
+	)
+	fmt.sbprintf(&b.declarations, "%s%s);\n", opening, strings.to_string(p.output))
 	p.output = previous
+	p.origins = previous_origins
 	p.gen_line, p.gen_col = staged_line, staged_col
-	p.unmapped -= 1
 	return name
 }
 

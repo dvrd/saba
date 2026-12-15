@@ -1279,6 +1279,30 @@ jsx_maps_every_copied_line_after_collapsed_jsx :: proc(t: ^testing.T) {
 		mapped_after ||= entry.generated_line == after_line && entry.original_line == 6
 	}
 	testing.expect(t, mapped_after)
+
+	// Code inside a staged component maps to its own line, so a stack frame in
+	// a page's handler leads back to the page.
+	inside: Source_Map
+	staged, staged_failure := compile_module(
+		"export default function Page() {\n  function explode() {\n    throw new Error('staged');\n  }\n  return <main><button onClick={explode}>x</button></main>;\n}\n",
+		"page.jsx",
+		true,
+		context.temp_allocator,
+		nil,
+		&inside,
+	)
+	testing.expect_value(t, staged_failure.message, "")
+	throw_line := -1
+	for line, index in strings.split_lines(staged.javascript, context.temp_allocator) {
+		if strings.contains(line, "throw new Error('staged')") {
+			throw_line = index
+		}
+	}
+	mapped_throw := false
+	for entry in inside.entries {
+		mapped_throw ||= entry.generated_line == throw_line && entry.original_line == 2
+	}
+	testing.expectf(t, throw_line >= 0 && mapped_throw, "the staged throw is unmapped: %v in %s", inside.entries, staged.javascript)
 }
 
 @(test)

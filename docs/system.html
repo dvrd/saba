@@ -538,7 +538,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 
 <figure class="diagram"><figcaption><span><b>FIG. 06</b> · JSX to a live page</span><code>src/jsx · src/pages · src/modules</code></figcaption><div class="canvas"><svg xmlns="http://www.w3.org/2000/svg" font-family="Menlo,Consolas,monospace" viewBox="0 0 1240 520" role="img" aria-labelledby="ui-t ui-d">
 <title id="ui-t">From JSX to a live page</title>
-<desc id="ui-d">JSX sources and the page mount are parsed by Kessel. The jsx compiler emits proven markup as HTML and the rest as JavaScript modules, lowering proved-closed rows to direct DOM loops. The pages package bundles the modules of every page at once and groups the documents and bundle files into a generation named by a SHA-256 digest, precompressed, and archives superseded generations. A request selects the route, language and authorization and returns the prebuilt document. In the browser the document is readable before scripts run; template-entry and attach check the generation and every marker, commit bindings and enable controls; the signal runtime, the data cache, mutations, the editor and windowed lists take over. If preflight fails the document stays readable with a reload link, and the error goes to POST /__saba/errors, where the server reads its stack back to the source through the generation’s source maps, unless client_errors.disabled turns reports off.</desc>
+<desc id="ui-d">JSX sources and the page mount are parsed by Kessel. The jsx compiler emits proven markup as HTML and the rest as JavaScript modules, lowering proved-closed rows to direct DOM loops. The pages package bundles the modules of every page at once and groups the documents and bundle files into a generation named by a SHA-256 digest, precompressed. The server holds only the generation it built, and in development the one before it. A request selects the route, language and authorization and returns the prebuilt document. In the browser the document is readable before scripts run; template-entry and attach check the generation and every marker, commit bindings and enable controls; the signal runtime, the data cache, mutations, the editor and windowed lists take over. If preflight fails the document stays readable with a reload link, and the error goes to POST /__saba/errors, where the server reads its stack back to the source through the generation’s source maps, unless client_errors.disabled turns reports off.</desc>
 <defs>
 <marker id="ua" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--wire)"/></marker>
 <marker id="ur" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--stop)"/></marker>
@@ -585,10 +585,10 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
 <text x="482" y="276" font-size="10" style="fill:var(--muted)">keeps the previous one</text>
 <text x="482" y="296" font-size="10" style="fill:var(--muted)">same sources → same name</text>
 <rect x="468" y="336" width="220" height="92" rx="10" stroke-dasharray="4 3" style="fill:var(--node);stroke:var(--lib)"/>
-<text x="482" y="358" font-size="12" style="fill:var(--lib)">archive_directory</text>
-<text x="482" y="376" font-size="10" style="fill:var(--muted)">superseded generations</text>
-<text x="482" y="392" font-size="10" style="fill:var(--muted)">7 days · 8 generations</text>
-<text x="482" y="408" font-size="10" style="fill:var(--muted)">shared across processes</text>
+<text x="482" y="358" font-size="12" style="fill:var(--lib)">previous generation</text>
+<text x="482" y="376" font-size="10" style="fill:var(--muted)">development only, until</text>
+<text x="482" y="392" font-size="10" style="fill:var(--muted)">the reload client refreshes;</text>
+<text x="482" y="408" font-size="10" style="fill:var(--muted)">nothing kept across restarts</text>
 <path d="M578 310L578 332" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ua)" style="stroke:var(--lib);fill:none"/>
 <!-- request -->
 <path d="M688 200L716 200" stroke-width="1.5" marker-end="url(#ua)" style="stroke:var(--wire);fill:none"/>
@@ -625,7 +625,7 @@ footer{margin-top:64px;padding:22px 0 0;border-top:1px solid var(--line);display
   <div class="cards three">
     <div class="card c-purple"><div class="q">What may become HTML?</div><h3>Only what the compiler can prove</h3><p>Intrinsic markup, static attributes and escaped text whose value and parsing context are known. Imported, recursive or parser-sensitive subtrees become browser-owned ranges. Nothing is executed during extraction.</p></div>
     <div class="card c-purple"><div class="q">What is a lowered row?</div><h3>A direct DOM loop</h3><p>A list row the compiler proves closed is written as plain DOM calls instead of signals. Where the loop could behave differently from the runtime, lowering is declined. URL attributes still pass through the runtime's <code>checkedAttribute</code>, so <code>javascript:</code> is refused either way.</p></div>
-    <div class="card c-green"><div class="q">Why one generation?</div><h3>Old pages keep working</h3><p>A document and its bundle files share an immutable URL prefix. A tab opened before a deploy keeps loading its own files from the archive; an expired one fails to a readable page, never to newer bytes.</p></div>
+    <div class="card c-green"><div class="q">Why one generation?</div><h3>A page never mixes builds</h3><p>A document and its bundle files share an immutable URL prefix. A server holds only the generation it built, and in development the one before it, so a page opened before a change keeps loading its files until the reload client refreshes it. A page from a generation the server no longer holds gets 404 for a file it has not loaded yet and shows its recovery link, never newer bytes.</p></div>
   </div>
 </section>
 

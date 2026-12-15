@@ -330,7 +330,26 @@ function staticTrees(host) {
   } finally { second(); }
 }
 
+// A handler that writes two signals paints once, after it returns, and still
+// reads what it wrote.
+function batchedHandlers(host) {
+  const first = signal("a"), last = signal("b");
+  const painted = [];
+  let readBack = null;
+  const dispose = mount(host, () => jsx("button", {onClick() {
+    first.set("x");
+    readBack = first();
+    last.set("y");
+  }}, binding(() => { const text = first() + last(); painted.push(text); return text; })));
+  try {
+    host.querySelector("button").click();
+    check(painted.join(",") === "ab,xy", "a handler painted a half-updated state: " + painted.join(","));
+    check(readBack === "x", "a handler did not read its own write");
+  } finally { dispose(); }
+}
+
 export async function verifyRegressions(host) {
+  batchedHandlers(host);
   foreignNodes();
   stagedWrites();
   minimalMoves(host);

@@ -92,6 +92,7 @@ let revision = 0;
 let batchDepth = 0;
 let flushing = false;
 let runningEffect = null;
+let runningComputed = null;
 let flushId = 0;
 let flushPass = 0;
 const pendingEffects = new Set();
@@ -165,8 +166,10 @@ function invalidate(node, level) {
 function evaluate(node) {
   const previous = tracking;
   const previousEffect = runningEffect;
+  const previousComputed = runningComputed;
   tracking = node;
   if (node.effect) runningEffect = node;
+  runningComputed = node.effect ? null : node;
   node.reads = new Map();
   node.running = true;
   node.state = CLEAN;
@@ -181,6 +184,7 @@ function evaluate(node) {
     node.running = false;
     tracking = previous;
     runningEffect = previousEffect;
+    runningComputed = previousComputed;
   }
 }
 
@@ -309,6 +313,22 @@ export function untrack(callback) {
   }
 }
 
+// A computed describes a value; writing state from one would make the graph
+// change while it is being read. Effects and event handlers may write.
+function changed(source) {
+  if (runningComputed) {
+    throw new Error("A computed cannot write a signal. Write it from an effect or an event handler.");
+  }
+  source.version++;
+  revision++;
+  if (runningEffect) {
+    runningEffect.wroteFlush = flushId;
+    runningEffect.wrotePass = flushPass;
+  }
+  for (const sink of source.sinks) invalidate(sink, DIRTY);
+  flush();
+}
+
 export function signal(value) {
   const source = { version: 0, sinks: new Set() };
   const read = () => {
@@ -318,16 +338,69 @@ export function signal(value) {
   read.set = (next) => {
     if (Object.is(next, value)) return;
     value = next;
-    source.version++;
-    revision++;
-    if (runningEffect) {
-      runningEffect.wroteFlush = flushId;
-      runningEffect.wrotePass = flushPass;
-    }
-    for (const sink of source.sinks) invalidate(sink, DIRTY);
-    flush();
+    changed(source);
   };
   return read;
+}
+
+// A signal whose value starts as compute() and goes back to it whenever that
+// value changes. set() overrides it until then: a draft that follows its
+// source, such as a row's local edit of a record the server may replace.
+export function linkedSignal(compute) {
+  const node = computation(compute, false, scopeHere());
+  const local = { version: 0, sinks: new Set() };
+  let override = null;
+  const current = () => {
+    refresh(node);
+    if (node.failed) throw node.error;
+    return override && override.version === node.version ? override.value : node.value;
+  };
+  const read = () => {
+    const value = current();
+    observe(node);
+    observe(local);
+    return value;
+  };
+  read.set = (next) => {
+    const now = untrack(current);
+    if (Object.is(next, now)) return;
+    override = { value: next, version: node.version };
+    changed(local);
+  };
+  return read;
+}
+
+// is(key) is true for the one key source() names. When source() changes only
+// the bindings that asked about the old or the new key run again, so a list of
+// n rows that each ask "am I selected?" does two updates instead of n.
+export function selector(source) {
+  const keys = new Map();
+  let current, started = false, swept = 64;
+  const wake = (key) => {
+    const entry = keys.get(key);
+    if (!entry) return;
+    if (entry.sinks.size) changed(entry);
+    else keys.delete(key);
+  };
+  subscribe(() => {
+    const next = source();
+    if (started && Object.is(next, current)) return;
+    const previous = current;
+    current = next;
+    if (!started) { started = true; return; }
+    wake(previous);
+    wake(next);
+    if (keys.size > swept) {
+      for (const [key, entry] of keys) if (!entry.sinks.size) keys.delete(key);
+      swept = Math.max(64, keys.size * 2);
+    }
+  });
+  return (key) => {
+    let entry = keys.get(key);
+    if (!entry) keys.set(key, entry = { version: 0, sinks: new Set() });
+    observe(entry);
+    return Object.is(key, untrack(source));
+  };
 }
 
 function computation(callback, effect, owner, target) {
@@ -658,6 +731,7 @@ function appendRange(parent, read, start, end) {
 export function keyed(items, keyOf, renderRow) {
   return { type: keyedType, items, keyOf, renderRow };
 }
+
 
 function passiveTextRoot(value, scope, effectsBefore) {
   if (!value || value !== preparingRow.textParent || value.nodeType !== Node.ELEMENT_NODE ||
@@ -1148,9 +1222,14 @@ function elementAttributes(node, props, claimed) {
       }
       const event = domEventName(name);
       const owner = scopeHere();
+      // A handler that writes several signals updates the page once, after
+      // it returns. It still reads its own writes: values change at once.
+      const handler = function (event) {
+        return batch(() => listener.call(this, event));
+      };
       const listen = () => {
-        node.addEventListener(event, listener);
-        own(() => node.removeEventListener(event, listener), owner, node);
+        node.addEventListener(event, handler);
+        own(() => node.removeEventListener(event, handler), owner, node);
       };
       if (claimed) afterSetup("listeners", listen);
       else listen();

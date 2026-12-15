@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { load, reported } from './load.mjs';
 
-const { batch, computed, effect, onCleanup, signal, untrack } = await load('dom.js');
+const { batch, computed, effect, linkedSignal, onCleanup, selector, signal, untrack } = await load('dom.js');
 
 test('each evaluation of an effect owns what it created', () => {
   const key = signal(0), other = signal(0);
@@ -161,4 +161,53 @@ test('cleanups run in the reverse of the order they were declared', () => {
   assert.deepEqual(order, ['second', 'first']);
   stop();
   assert.deepEqual(order, ['second', 'first', 'second', 'first']);
+});
+
+test('a computed that writes a signal throws, even untracked; an effect may write', () => {
+  const input = signal(1), target = signal(0);
+  const bad = computed(() => { untrack(() => target.set(input())); return input(); });
+  assert.throws(bad, /computed cannot write a signal/);
+  const stop = effect(() => { target.set(input() * 10); });
+  assert.equal(target(), 10);
+  input.set(2);
+  assert.equal(target(), 20);
+  stop();
+});
+
+test('a linked signal follows its source until set, and resets when the source changes', () => {
+  const record = signal({ title: 'a' });
+  const draft = linkedSignal(() => record().title);
+  const seen = [];
+  const stop = effect(() => { seen.push(draft()); });
+  assert.equal(draft(), 'a');
+  draft.set('typed');
+  assert.equal(draft(), 'typed', 'set overrides the source');
+  record.set({ title: 'a' });
+  assert.equal(draft(), 'typed', 'a source value equal to the last one keeps the override');
+  record.set({ title: 'server' });
+  assert.equal(draft(), 'server', 'a new source value replaces the override');
+  draft.set('server');
+  assert.deepEqual(seen, ['a', 'typed', 'server'], 'every change reached the effect once, equal writes none');
+  stop();
+});
+
+test('a selector wakes only the rows for the old and the new key', () => {
+  const selected = signal(1);
+  const isSelected = selector(selected);
+  const runs = new Map();
+  const stops = [];
+  for (let id = 1; id <= 100; id++) {
+    runs.set(id, 0);
+    stops.push(effect(() => { isSelected(id); runs.set(id, runs.get(id) + 1); }));
+  }
+  const total = () => [...runs.values()].reduce((a, b) => a + b, 0);
+  assert.equal(total(), 100);
+  selected.set(7);
+  assert.equal(total(), 102, 'rows 1 and 7 ran again, nothing else');
+  assert.equal(untrack(() => isSelected(7)), true);
+  assert.equal(untrack(() => isSelected(1)), false);
+  batch(() => { selected.set(8); selected.set(9); });
+  assert.equal(runs.get(8), 1, 'a key selected and left inside one batch did not run');
+  assert.equal(runs.get(9), 2);
+  for (const stop of stops) stop();
 });

@@ -303,21 +303,44 @@ below.
   with the JSX source embedded. Turn it on only where the source may be
   public. Lines map exactly; on a line whose import the build rewrote,
   columns after the import are off by the length the URL grew.
-- **Followed and paged reads.** `partition.follow(key, owner, options)` in
-  `/__saba/reads.js` is a read whose key moves with `select(key)`. With
-  `keepPrevious: true` it keeps showing the value it had, as
-  `{status: "pending", value, previous: true}`, until the new key answers.
-  A denied read, an unverified restoration or a changed identity drops that
-  value, as does a denial of any key it came from. With
-  `nextCursor(page)`, `more()` reads the next page under `[...key, cursor]`
-  and appends it; `join(pages)` turns the pages into one value, and
-  `state().more.status` is `available`, `pending`, `error` or `end`. A page
-  already on its way is not asked for twice, `refresh()` and `select()`
-  start over, and a page for an older query or an older first page is
-  dropped. `settled()`, on a followed read or on a plain `read()` handle,
-  resolves with the first state that is not pending or refreshing,
-  including `closed` and `suspended`, so it never waits on a released read.
-  `select`, `refresh` and `more` return the same promise. It never rejects.
+- **HTTP results.** `/__saba/http.js` has `get(url, {signal, timeoutMs})` and
+  `send(method, url, body, options)`. They never throw for an expected
+  failure: the result is `{status: "ok", data}`, `"rejected"` (with
+  `httpStatus`, `code` and `data`), `"offline"`, `"timeout"`, `"cancelled"`
+  (with the signal's `reason`) or `"unreadable"`. The default timeout is
+  `DEFAULT_TIMEOUT_MS` (20 s); `Infinity` waits without one.
+  `messageFor(result, messages)` gives a sentence for the user, using
+  `messages[code]` when the server sent that error code.
+- **Server data.** `createDataCache({load, groupOf, ...})` in `/__saba/data.js`
+  is one cache per signed-in session. `load(key, signal)` returns an http
+  result, the value, or throws; a 401 closes the cache and a 403 or 404 denies
+  the key (its whole group when `groupOf` is given). `cache.watch(key)`
+  returns a handle whose `state()` is `loading`, `ready`, `reloading`,
+  `failed`, `denied`, `paused` (the page came back from the back/forward cache
+  and the session is checked again) or `stopped`, with readers `value()`,
+  `error()`, `busy()` and `hasMore()`. `setKey(key)` watches another key; with
+  `whileLoading: "keep-old-value"` the old value stays, marked `stale: true`,
+  until the new key answers, unless that key or the identity is denied or
+  doubted. With `nextCursor(page)`, `loadMore()` loads the next page under
+  `[...key, cursor]` and appends it; `join(pages)` turns the pages into one
+  value and `state().next` is `available`, `loading`, `failed` or `end`.
+  `reload()`, `setKey()` and `loadMore()` return `untilSettled()`, which
+  resolves with the first state that is not waiting for an answer and never
+  rejects. `cache.reloadGroup(name)` reloads a group and
+  `cache.publishSaved(key, value)` shows what a save returned.
+- **Template components.** `<Status of={watch}>` shows its `<Loading>`,
+  `<Ready>`, `<Failed>` or `<Denied>` branch (`paused` shows `<Loading>`,
+  `reloading` keeps `<Ready>` mounted, `stopped` shows nothing). A state
+  without a branch shows nothing and, under the development server, logs a
+  warning. `<Each of={items} key="id">{row => …}</Each>` keeps each row's
+  DOM while its key stays and passes the item as an accessor.
+  `<Show when={…}>` shows its children or its `<Else>` branch. None of them
+  renders an element of its own.
+- **Signal writes.** An event handler's writes update the page once, after it
+  returns; the handler still reads its own writes. A `computed` that writes a
+  signal throws. `linkedSignal(fn)` is a signal that resets to `fn()` when
+  that value changes, and `selector(source)` returns `is(key)`, which wakes
+  only the old and new key's readers.
 - **Files held in memory.** An application that carries its web files in its
   binary hands them to Saba instead of a directory, so nothing has to ship
   beside the executable. `Asset_Mount.files` and `Module_Mount.files` take a

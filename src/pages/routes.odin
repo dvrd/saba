@@ -148,7 +148,7 @@ document_path :: proc(
 // original request only after a complete match.
 matched_page :: proc(cache: Page_Cache, request: ^Request, path: string) -> (string, bool) {
 	if !strings.contains(path, ":") &&
-	   (path in cache.routes || path in cache.modules || path in cache.build.documents) {
+	   path in cache.build.documents {
 		request.path_parameters = {}
 		request.path_parameter_count = 0
 		return path, true

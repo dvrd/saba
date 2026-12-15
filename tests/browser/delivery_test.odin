@@ -147,7 +147,6 @@ export default function Product(props) {
 	}
 	mods, ok := modules.prepare_module_mounts(
 		{{directory = root, prefix = "/ui/"}},
-		false,
 		allocator,
 	)
 	if !ok {

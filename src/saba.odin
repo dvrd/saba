@@ -367,7 +367,7 @@ Server :: struct {
 	// Keeps prepared encodings across restarts. See application.Config.encoding_cache.
 	encoding_cache:                       string,
 	handler_routes:                       []string,
-	// Added to every response Saba answers itself (modules, assets, pages and
+	// Added to every response Saba answers itself (assets, pages and
 	// /__saba/). See application.Config.response_headers.
 	response_headers:                     []Header,
 	development:                          bool,
@@ -470,13 +470,9 @@ serve_file :: assets.serve_file
 File_Stream_Config :: assets.File_Stream_Config
 serve_file_stream :: assets.serve_file_stream
 Module_Mount :: modules.Module_Mount
-serve_modules :: modules.serve_modules
 prepare_module_mounts :: modules.prepare_module_mounts
-serve_prepared_modules :: modules.serve_prepared_modules
 JSX_RUNTIME_URL :: modules.JSX_RUNTIME_URL
 JSX_RUNTIME :: modules.JSX_RUNTIME
-PAGE_ENTRY_URL :: modules.PAGE_ENTRY_URL
-PAGE_ENTRY :: modules.PAGE_ENTRY
 SLIDING_WINDOW_URL :: modules.SLIDING_WINDOW_URL
 SLIDING_WINDOW :: modules.SLIDING_WINDOW
 SLOT_WINDOW_URL :: modules.SLOT_WINDOW_URL

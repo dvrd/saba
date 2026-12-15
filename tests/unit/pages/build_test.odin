@@ -98,7 +98,6 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	) {
 		mods, ok := modules.prepare_module_mounts(
 			{{directory = path, prefix = "/ui/"}},
-			false,
 			allocator,
 		)
 		if !ok {

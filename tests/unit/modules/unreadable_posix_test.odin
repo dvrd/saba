@@ -39,14 +39,14 @@ module_unreadable_jsx_is_left_out_under_isolation :: proc(t: ^testing.T) {
 	testing.expect(t, posix.chmod(path, {}) == .OK, "could not remove permissions")
 	defer posix.chmod(path, {.IRUSR, .IWUSR})
 
-	caches, prepared := quiet_prepare({{directory = directory, prefix = "/ui/", isolate_failures = true}}, false, allocator)
+	caches, prepared := quiet_prepare({{directory = directory, prefix = "/ui/", isolate_failures = true}}, allocator)
 	testing.expect(t, prepared, "an unreadable JSX module stopped the mount under isolation")
 	if prepared {
-		testing.expect(t, "ok.js" in caches[0].files, "the readable module was not served")
-		testing.expect(t, "bad.js" not_in caches[0].files, "the unreadable module was served")
+		testing.expect(t, "ok.js" in caches[0].files, "the readable module was not compiled")
+		testing.expect(t, "bad.js" not_in caches[0].files, "the unreadable module was compiled")
 		testing.expect(t, caches[0].left_out["bad.js"], "the unreadable module was not recorded as left out")
 	}
 
-	_, strict := quiet_prepare({{directory = directory, prefix = "/ui/"}}, false, allocator)
+	_, strict := quiet_prepare({{directory = directory, prefix = "/ui/"}}, allocator)
 	testing.expect(t, !strict, "an unreadable JSX module did not stop the mount without isolation")
 }

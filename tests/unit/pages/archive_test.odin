@@ -83,7 +83,6 @@ delivery_prepare :: proc(
 ) {
 	mods, ok := modules.prepare_module_mounts(
 		{{directory = fixture.work, prefix = "/ui/", isolate_failures = fixture.mount.templates.isolate_page_failures}},
-		false,
 		allocator,
 	)
 	if !ok {
@@ -666,13 +665,12 @@ module_and_page_preparation_is_bounded :: proc(t: ^testing.T) {
 	delivery_write(fmt.tprintf("%s/tools/build.jsx", directory), "export default () => <i>tool</i>")
 	delivery_write(fmt.tprintf("%s/tools/kept.js", directory), "export const kept = 1")
 
-	all, ok := modules.prepare_module_mounts({{directory = directory, prefix = "/m/"}}, false, allocator)
+	all, ok := modules.prepare_module_mounts({{directory = directory, prefix = "/m/"}}, allocator)
 	testing.expect(t, ok)
 	testing.expect_value(t, len(all[0].files), 5)
 
 	chosen, selected := modules.prepare_module_mounts(
 		{{directory = directory, prefix = "/m/", exclude = {"server", "/tools/build.jsx"}}},
-		false,
 		allocator,
 	)
 	if testing.expect(t, selected) {
@@ -680,22 +678,6 @@ module_and_page_preparation_is_bounded :: proc(t: ^testing.T) {
 		testing.expect(t, "server/secrets.js" not_in chosen[0].files)
 		testing.expect(t, "tools/build.js" not_in chosen[0].files)
 		testing.expect(t, "tools/kept.js" in chosen[0].files)
-		request := core.Request {
-			method    = "GET",
-			allocator = allocator,
-		}
-		for development in ([]bool{false, true}) {
-			for path in ([]string{"/m/server/secrets.js", "/m/tools/build.js"}) {
-				request.path = path
-				response, matched := modules.serve_prepared_modules(&request, chosen, development)
-				testing.expect(t, matched)
-				testing.expectf(t, response.status == .Not_Found, "%s was served (development %v)", path, development)
-			}
-			request.path = "/m/tools/kept.js"
-			response, matched := modules.serve_prepared_modules(&request, chosen, development)
-			testing.expect(t, matched && response.status == .OK)
-			testing.expect_value(t, field(response, "X-Content-Type-Options"), "nosniff")
-		}
 	}
 
 	captured: Captured_Log
@@ -717,7 +699,6 @@ module_and_page_preparation_is_bounded :: proc(t: ^testing.T) {
 			context.logger = capture_logger(&captured)
 			_, refused = modules.prepare_module_mounts(
 				{{directory = directory, prefix = "/m/"}},
-				false,
 				allocator,
 				item.limits,
 			)
@@ -740,7 +721,7 @@ module_and_page_preparation_is_bounded :: proc(t: ^testing.T) {
 		shell         = shell,
 		module_prefix = "/m/",
 	}
-	_, plain := pages.prepare_pages(mount, false, allocator)
+	_, plain := pages.prepare_pages(mount, false, allocator, all)
 	testing.expect(t, plain)
 	for item in ([]struct {
 			limits: assets.Asset_Limits,

@@ -537,8 +537,8 @@ production :: proc(t: ^testing.T, binary, web: string, workers: int) -> bool {
 		close_conn(&s, slow)
 	}
 
-	// Production assets stay cached; JSX modules and file-based pages still
-	// dispatch before the handler.
+	// Production assets stay cached; file-based pages dispatch before the
+	// handler, as bundles, and a module mount serves no file of its own.
 	{
 		original := string(blob())
 		r := request(t, &s, "/assets/blob.bin") or_return
@@ -547,9 +547,9 @@ production :: proc(t: ^testing.T, binary, web: string, workers: int) -> bool {
 		r = request(t, &s, "/assets/blob.bin") or_return
 		testing.expectf(t, string(r.body) == original, "production asset changed to %q", r.body) or_return
 		r = request(t, &s, "/view.js") or_return
-		testing.expectf(t, strings.contains(string(r.body), "/__saba/dom.js"), "/view.js: %q", r.body) or_return
+		testing.expectf(t, !strings.contains(string(r.body), "__saba"), "/view.js was served as a module: %q", r.body) or_return
 		r = request(t, &s, "/") or_return
-		testing.expectf(t, strings.contains(string(r.body), "/__saba/page-entry.js"), "/: %q", r.body) or_return
+		testing.expectf(t, strings.contains(string(r.body), "data-saba-page") && strings.contains(string(r.body), "/__saba/build/"), "/: %q", r.body) or_return
 	}
 
 	// Header and body deadlines answer 408 together, without blocking the

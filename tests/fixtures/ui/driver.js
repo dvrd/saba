@@ -1,7 +1,9 @@
 // Firefox and WebKit leave the message out of Error.prototype.stack.
 const describe = error => error?.stack?.includes(error.message) ? error.stack : String(error) + (error?.stack ? "\n" + error.stack : "");
+// The harness page starts the run once the page is mounted.
+export async function runFixture() {
 const result = document.getElementById("result");
-const host = document.getElementById("app");
+const host = document.getElementById("fixture");
 let phase = "forwarded JSX";
 try {
   const {observeForwarding} = await import("./forwarded.js");
@@ -37,4 +39,5 @@ try {
   result.textContent = encodeURIComponent(JSON.stringify({forwarded, scheduler, dom, expressions, data, control, keyed, windowed, slots, mutations, templates, detached, regressions, lowered}));
 } catch (error) {
   result.textContent = encodeURIComponent(JSON.stringify({error: phase + ": " + describe(error)}));
+}
 }

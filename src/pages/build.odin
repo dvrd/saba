@@ -23,6 +23,8 @@ import rt "base:runtime"
 
 BUILD_PATH :: "/__saba/build/"
 BUILD_START :: #load("template-entry.js", string)
+REPORT_URL :: "/__saba/report.js"
+REPORT :: #load("report.js", string)
 
 Template_Variant :: struct {
 	language:                string,
@@ -223,11 +225,13 @@ BUILD_ID_BYTES :: 16
 Pending_Document :: struct {
 	pattern, language: string,
 	// The document is finished once the bundle names the files to preload:
-	// head, the preload links, body, then the entry's script.
-	head, body, html:  string,
-	start:             string, // the page's entry module
-	extra:             []string, // build modules from Compiled_Page.preload
-	urls:              []string, // preloads outside the build
+	// head, the preload links, body, the entry's script, then tail.
+	head, body, tail, html: string,
+	// Written into the entry's script element after its src.
+	script_attributes:      string,
+	start:                  string, // the page's entry module
+	extra:                  []string, // build modules from Compiled_Page.preload
+	urls:                   []string, // preloads outside the build
 }
 
 @(private)
@@ -279,7 +283,7 @@ prepare_templates :: proc(
 	limits := assets.Asset_Limits{},
 	development := false,
 ) -> bool {
-	if len(config.pages) == 0 {
+	if len(config.pages) == 0 && len(cache.modules) == 0 {
 		return true
 	}
 	l, limits_valid := assets.normalize_limits(limits)
@@ -327,10 +331,10 @@ prepare_templates :: proc(
 	input_maps := make(map[string]Decoded_Map)
 	origins := make(map[string]Mount_Origin)
 	for mount, index in mounts {
-		for key, rep in mount.files {
+		for key, code in mount.files {
 			url := fmt.aprintf("%s%s", mount.mount.prefix, key)
 			if url not_in linker.input {
-				linker.input[url] = string(rep.body)
+				linker.input[url] = code
 				origins[url] = {index, key}
 			}
 		}
@@ -344,7 +348,9 @@ prepare_templates :: proc(
 	linker.input[modules.MUTATIONS_URL] = modules.MUTATIONS
 	linker.input[modules.EDITOR_URL] = modules.EDITOR
 	linker.input[modules.ATTACH_URL] = modules.ATTACH
+	linker.input[modules.PAGE_ENTRY_URL] = modules.PAGE_ENTRY
 	linker.input["/__saba/template-entry.js"] = BUILD_START
+	linker.input[REPORT_URL] = REPORT
 	recovery_stylesheet := fmt.aprintf(
 		`<link rel="stylesheet" href="%s">`,
 		page_attribute(build_asset_url(prefix, RECOVERY_STYLESHEET_PATH, allocator), allocator),
@@ -589,6 +595,7 @@ prepare_templates :: proc(
 						page_attribute(variant.recovery_label, allocator),
 						data_script,
 					),
+					tail = "</body></html>",
 					start = start,
 					extra = extra[:],
 					urls = urls[:],
@@ -601,6 +608,9 @@ prepare_templates :: proc(
 			failed_pages[pattern] = true
 		}
 		configs[pattern] = page
+	}
+	if !add_legacy_pages(cache, &linker, &pending, &configs, &failed_pages, placeholder, config, allocator) {
+		return false
 	}
 
 	// Every page that linked is bundled at once. A failed page's modules have
@@ -663,11 +673,13 @@ prepare_templates :: proc(
 		for &document in pending {
 			entry := entry_file[document.start]
 			document.html = fmt.aprintf(
-				`%s%s%s<script type="module" src="%s"></script></body></html>`,
+				`%s%s%s<script type="module" src="%s"%s></script>%s`,
 				document.head,
 				page_preloads(by_key, module_file, linker.mapped, prefix, entry, document.extra, document.urls),
 				document.body,
 				page_attribute(build_asset_url(prefix, entry, allocator), allocator),
+				document.script_attributes,
+				document.tail,
 			)
 		}
 	}
@@ -780,6 +792,81 @@ prepare_templates :: proc(
 	cache.patterns = patterns[:]
 	slice.sort_by(cache.patterns, literal_first)
 	cache.build = build
+	return true
+}
+
+LEGACY_LANGUAGE :: ""
+
+// Each legacy route's module becomes an entry of the build, started by the
+// framework's page entry, and its document is the shell: preloads close the
+// head, and the entry's script stands where the shell has <!--saba:page-->.
+// A page that cannot link fails the build, or with isolate_page_failures
+// answers 503.
+@(private)
+add_legacy_pages :: proc(
+	cache: ^Page_Cache,
+	linker: ^Module_Linker,
+	pending: ^[dynamic]Pending_Document,
+	configs: ^map[string]Compiled_Page,
+	failed_pages: ^map[string]bool,
+	placeholder: string,
+	config: Template_Build,
+	allocator: mem.Allocator,
+) -> bool {
+	routes := make([dynamic]string, 0, len(cache.modules), allocator)
+	for route in cache.modules {
+		append(&routes, route)
+	}
+	slice.sort(routes[:])
+	marker := "<!--saba:page-->"
+	at := strings.index(cache.shell, marker)
+	head_end := strings.index(strings.to_lower(cache.shell, context.temp_allocator), "</head>")
+	if head_end < 0 || head_end > at {
+		head_end = at
+	}
+	for route, n in routes {
+		if route in configs {
+			log.errorf("Page %s is both a legacy page and a compiled page", route)
+			return false
+		}
+		module := cache.modules[route]
+		start := fmt.aprintf("/__saba/legacy-%d.js", n)
+		before := linker_keys(linker) if config.isolate_page_failures else {}
+		linker.input[start] = fmt.aprintf(
+			"import {{startLegacyPage}} from %s;\nimport * as page from %s;\nstartLegacyPage(page);",
+			js_literal(modules.PAGE_ENTRY_URL, allocator),
+			js_literal(module, allocator),
+		)
+		variants := make([]Template_Variant, 1, allocator)
+		variants[0] = {language = LEGACY_LANGUAGE}
+		configs[route] = {path = route, variants = variants, revalidate = true}
+		if !link_module(linker, start) {
+			log.errorf("Could not link page %s (%s)%s", route, module, ISOLATED_SUFFIX if config.isolate_page_failures else "")
+			if !config.isolate_page_failures {
+				return false
+			}
+			drop_new_linker_keys(linker, before)
+			failed_pages[route] = true
+			continue
+		}
+		append(
+			pending,
+			Pending_Document {
+				pattern = route,
+				language = LEGACY_LANGUAGE,
+				head = cache.shell[:head_end],
+				body = cache.shell[head_end:at],
+				tail = cache.shell[at + len(marker):],
+				script_attributes = fmt.aprintf(
+					` data-saba-page data-generation="%s" data-route="%s"%s`,
+					placeholder,
+					page_attribute(route, allocator),
+					"" if config.client_errors.disabled else " data-saba-report",
+				),
+				start = start,
+			},
+		)
+	}
 	return true
 }
 

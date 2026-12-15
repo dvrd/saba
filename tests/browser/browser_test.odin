@@ -12,6 +12,7 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 import application "shared:saba/application"
+import assets "shared:saba/assets"
 import server "shared:saba/core"
 
 Browser_Report :: struct {
@@ -76,15 +77,6 @@ fixture_document :: proc(
 			return {status = .No_Content}
 		}
 	}
-	if request.path == "/away" {
-		content :: `<!doctype html><html><head><title>UI fixture</title></head><body><h1>Second document</h1><script type="module" src="/ui/away.js"></script></body></html>`
-		return server.make_response(
-			request,
-			.OK,
-			{{"Content-Type", "text/html; charset=utf-8"}},
-			transmute([]u8)string(content),
-		)
-	}
 	if request.path == "/history-result" && request.method == "POST" {
 		sync.mutex_lock(&state.lock)
 		defer sync.mutex_unlock(&state.lock)
@@ -93,16 +85,27 @@ fixture_document :: proc(
 		}
 		return {status = .No_Content}
 	}
-	if request.path != "/" {
-		return {status = .Not_Found}
-	}
-	HTML :: `<!doctype html><html><head><title>UI fixture</title></head><body><main id="app"></main><pre id="result"></pre><script type="module" src="/ui/driver.js"></script></body></html>`
-	return server.make_response(
-		request,
-		.OK,
-		{{"Content-Type", "text/html; charset=utf-8"}},
-		transmute([]u8)string(HTML),
-	)
+	return {status = .Not_Found}
+}
+
+// The harness is two legacy pages: / runs the driver, and /away is a second
+// document for real history navigation. Both reach the browser as bundles. The
+// page owns #app; the driver mounts what it observes into #fixture.
+HARNESS_SHELL :: `<!doctype html><html><head><meta charset="utf-8"></head><body><main id="app"></main><div id="fixture"></div><pre id="result"></pre><!--saba:page--></body></html>`
+HARNESS_INDEX :: `import {runFixture} from "/ui/driver.js";
+export const title = "UI fixture";
+export default function Harness() { queueMicrotask(runFixture); return <p>UI fixture</p>; }
+`
+HARNESS_AWAY :: `import "/ui/away.js";
+export const title = "UI fixture";
+export default function Away() { return <h1>Second document</h1>; }
+`
+
+harness_pages :: proc(allocator := context.allocator) -> []assets.Embedded_File {
+	files := make([]assets.Embedded_File, 2, allocator)
+	files[0] = {"index.jsx", transmute([]u8)string(HARNESS_INDEX)}
+	files[1] = {"away.jsx", transmute([]u8)string(HARNESS_AWAY)}
+	return files
 }
 
 test_identity :: proc(request: ^server.Request) -> store.Identity {
@@ -126,6 +129,7 @@ Browser_Server :: struct {
 }
 
 serve_fixture :: proc(s: ^Browser_Server) {
+	pages := harness_pages()
 	logger := log.create_console_logger()
 	defer log.destroy_console_logger(logger)
 	context.logger = logger
@@ -138,10 +142,17 @@ serve_fixture :: proc(s: ^Browser_Server) {
 				handler = fixture_document,
 				handler_data = s,
 			},
-			modules = {{directory = s.directory, prefix = "/ui/"}},
+			modules = {
+				{directory = s.directory, prefix = "/ui/"},
+				{files = pages, prefix = "/harness/"},
+				{files = template_modules(), prefix = "/template-test/"},
+			},
 			development = s.development,
 			hot_reload_directory = s.directory,
 			pages = {
+				files = pages,
+				shell_source = HARNESS_SHELL,
+				module_prefix = "/harness/",
 				templates = {
 					pages = {
 						{

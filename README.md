@@ -7,7 +7,8 @@ Saba is a web server and UI framework written in Odin.
   coding, streamed and deferred responses, request and connection budgets,
   keep-alive, graceful drain and request observability.
 - **Facade** (`src/saba.odin`, imported as `shared:saba`): a `Server` that adds
-  static assets, JSX module mounts, file-based pages, development hot reload
+  static assets, file-based pages bundled with their JSX modules, development
+  hot reload
   and an optional SQLite database handle (kakunou) on top of the core server.
 - **UI**: JSX components compiled at build time. Markup the compiler can prove
   is emitted as HTML; the rest becomes plain JavaScript that attaches in the
@@ -261,15 +262,32 @@ below.
   an inline script: add `import_map_source(build)`, its `'sha256-...'`
   source, to the application's `script-src`. A head may not hold another
   import map.
-- **Bundled pages.** A build generation is one bundle of every compiled page:
-  each page's entry, a file for the code several pages share, and a file for
-  each module a page imports dynamically, which loads only when it is used. A
-  release bundle is minified, with local, top-level, function and class names
-  shortened; a development bundle is not. Files are served under the
-  generation's URL as `entry-N-M.mjs` and `chunk-<name>.mjs`, with
+- **Bundled pages.** A build generation is one bundle of every page,
+  compiled or legacy: each page's entry, a file for the code several pages
+  share, and a file for each module a page imports dynamically, which loads
+  only when it is used. A release bundle is minified, with local, top-level,
+  function and class names shortened; a development bundle is not. Files are
+  served under the generation's URL as `entry-N-M.mjs` (compiled pages),
+  `legacy-N.mjs` (legacy pages) and `chunk-<name>.mjs`, with
   `chunk-runtime.mjs` for the helpers files share when there is more than
   one; no per-module URL exists. A single page with no dynamic import is one
   file.
+- **Module mounts.** A `Module_Mount` is build input only. Its modules are
+  named by the mount's prefix and their path, with `.jsx` named `.js`, and
+  pages import them by that name; none has a URL, and neither have Saba's own
+  modules. A script in HTML the application handler writes itself is an
+  ordinary file, served by an asset mount or the handler, and the build does
+  not touch it.
+- **Legacy pages.** Each `.jsx` under `Page_Mount.directory` (or
+  `Page_Mount.files`) names a route, and its module must be in a module mount
+  under `Page_Mount.module_prefix`. The page's document is the shell: the
+  preloads of every file its entry imports statically close the shell's
+  head, and the entry's script stands where the shell has
+  `<!--saba:page-->`, so the browser asks for all of them at once. The
+  entry mounts the page's default export into `#app` and sets the title from
+  its `title` export. A page whose module is missing or fails to link fails
+  the build, or answers 503 under `isolate_page_failures`. Legacy documents
+  revalidate by ETag.
 - **Imports.** A page imports Saba's modules by name: `saba` (the runtime in
   `/__saba/dom.js`), `saba/http`, `saba/data`, `saba/mutations`,
   `saba/editor`, `saba/attach`, `saba/sliding-window`, `saba/slot-window` and
@@ -298,7 +316,7 @@ below.
   `script-src 'self'`.
 - **Response headers.** `Server.response_headers` (or
   `application.Config.response_headers`) is added to every response Saba
-  answers itself: pages, their build files, asset and module mounts, and
+  answers itself: pages, their build files, asset mounts, and
   everything under `/__saba/`, including 304s and 404s. Use it for the
   security policy (`Content-Security-Policy`, `X-Frame-Options`,
   `Referrer-Policy`). A field the response already carries keeps its own
@@ -309,10 +327,10 @@ below.
 - **Text holes.** A value the compiler can't prove is text is drawn between two
   comment markers, so the element's `firstChild` is a comment. Write
   `` {`${x}`} `` when the hole must be a single text node.
-- **Development source maps.** In development a module compiled from JSX ends
-  with `//# sourceMappingURL=<module>.js.map`, and that URL serves a map
-  whose file and source names are relative to it and which embeds the JSX
-  source. Module mounts never serve a map in production.
+- **Development.** The development server builds pages as a release does,
+  without minifying, and builds them again when a file under
+  `hot_reload_directory` changes; open pages reload once the new build
+  serves. A build that fails is logged, and the previous one keeps serving.
 - **Bundle source maps.** Every bundle file has a map that leads through the
   bundler and the JSX compiler back to the JSX and JavaScript the application
   wrote. A release keeps the maps on the server, in `Build_Cache.source_maps`
@@ -320,7 +338,7 @@ below.
   file, named by `//# sourceMappingURL=<file>.mjs.map`, with the sources
   embedded. `Template_Build.source_maps` serves them from a release too; turn
   it on only where the source may be public.
-- **Error reports.** A compiled page sends each uncaught error and unhandled
+- **Error reports.** A page sends each uncaught error and unhandled
   rejection to `POST /__saba/errors`, at most eight different ones per page
   load, including errors thrown while the application's modules load. The
   server reads every stack frame in the current generation's files back to
@@ -391,15 +409,14 @@ below.
   concatenation of several lists with their names prefixed (`img/logo.svg`).
   In-memory files go through what a directory's files go through: the same
   limits, content types, JSX compile, exclusions, encodings and validators,
-  so a request gets the same bytes and ETag. Hidden names (a `.DS_Store`
+  so a request or a build gets the same bytes. Hidden names (a `.DS_Store`
   that `#load_directory` picked up) and `.jsx` sources in an asset mount are
   skipped, as in a directory. A name no directory could hold (empty,
   absolute, a trailing slash, an empty, `.` or `..` segment, a backslash, a
   colon or a control character) or a name given twice refuses the mount.
   Saba borrows the bytes, so they must outlive the server, as
-  `#load_directory` data does. Development serves in-memory files from the
-  build made at startup: modules are compiled once and have no source maps,
-  and an edit to them needs a new binary. Development still watches
+  `#load_directory` data does. Nothing on disk changes in-memory files, so an
+  edit to them needs a new binary. Development still watches
   `hot_reload_directory` (`web` when empty), which must exist; to edit while
   the server runs, point the mounts at directories in development.
   In development the reload client is added before `</head>` of each identity

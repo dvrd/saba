@@ -22,8 +22,8 @@ embedded_page_get :: proc(cache: pages.Page_Cache, path: string, development: bo
 	return pages.serve_prepared_pages(&request, cache, development)
 }
 
-// Legacy pages named by in-memory sources, with the shell's text, serve what
-// the same directory and shell file serve.
+// Legacy pages named by in-memory sources, with the shell's text, build and
+// serve what the same directory and shell file do: the same generation.
 @(test)
 legacy_pages_serve_embedded_sources_as_from_disk :: proc(t: ^testing.T) {
 	directory, directory_error := os.make_directory_temp("", "saba-pages-embedded-*", context.allocator)
@@ -44,12 +44,13 @@ legacy_pages_serve_embedded_sources_as_from_disk :: proc(t: ^testing.T) {
 	allocator := mem.dynamic_arena_allocator(&arena)
 
 	for development in ([]bool{false, true}) {
-		disk, disk_ok := pages.prepare_pages({directory = directory, shell = shell, module_prefix = "/m/"}, development, allocator)
-		memory, memory_ok := pages.prepare_pages({files = files, shell_source = EMBEDDED_SHELL, module_prefix = "/m/"}, development, allocator)
+		disk, disk_ok := legacy_build({directory = directory, shell = shell, module_prefix = "/m/"}, development, allocator)
+		memory, memory_ok := legacy_build({files = files, shell_source = EMBEDDED_SHELL, module_prefix = "/m/"}, development, allocator)
 		if !testing.expect(t, disk_ok && memory_ok) {
 			return
 		}
-		testing.expect_value(t, len(memory.routes), len(disk.routes))
+		testing.expect_value(t, len(memory.build.documents), 3)
+		testing.expect_value(t, memory.build.id, disk.build.id)
 		for path in ([]string{"/", "/about", "/items/7", "/.draft", "/notes", "/missing"}) {
 			expected, expected_matched := embedded_page_get(disk, path, development, allocator)
 			actual, matched := embedded_page_get(memory, path, development, allocator)
@@ -111,7 +112,7 @@ legacy_pages_keep_a_directory_index_over_a_sibling :: proc(t: ^testing.T) {
 		module_prefix = "/m/",
 	}
 	context.logger = log.nil_logger()
-	_, prepared := pages.prepare_pages(mount, false, allocator)
+	_, prepared := legacy_build(mount, false, allocator)
 	testing.expect(t, prepared)
 }
 
@@ -134,7 +135,6 @@ compiled_templates_build_from_source_text_as_from_files :: proc(t: ^testing.T) {
 	assert(os.write_entire_file(fmt.tprintf("%s/data.js", directory), data) == nil)
 	mods, mods_ok := modules.prepare_module_mounts(
 		{{files = {{"data.js", transmute([]u8)data}}, prefix = "/ui/"}},
-		false,
 		allocator,
 	)
 	if !testing.expect(t, mods_ok) {

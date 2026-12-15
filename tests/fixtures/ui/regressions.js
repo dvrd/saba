@@ -1,7 +1,7 @@
 // Behaviour that needs a real DOM: attachment to a document other software has
 // touched, physical row moves, attribute sinks and staged template writes.
 import {binding, effect, jsx, keyed, mount, onCleanup, run, signal, trusted} from "/__saba/dom.js";
-import * as template from "/template-test/attach.js";
+import * as template from "saba/attach";
 
 function check(condition, message) {
   if (!condition) throw new Error(message);

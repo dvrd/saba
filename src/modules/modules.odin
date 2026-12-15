@@ -3,128 +3,12 @@ package saba_modules
 import assets "../assets"
 import "core:fmt"
 import "core:log"
-import "core:net"
 import "core:os"
-import "core:path/filepath"
-import "core:path/slashpath"
 import "core:strings"
 import jsx "../jsx"
 import "core:mem"
-import core "../core"
-import rt "base:runtime"
-import "core:sync"
 
-// Mounts an entire module directory. Development transforms JSX on request;
-// production file-only callers may serve already generated JavaScript. Server
-// module mounts use the startup cache for production JSX automatically.
-// matched is false for requests outside the mount or for non-module assets.
-serve_modules :: proc(
-	request: ^Request,
-	directory: string,
-	prefix := "/",
-	development := false,
-	exclude: []string = nil,
-) -> (
-	response: Response,
-	matched: bool,
-) {
-	relative, response_error, module_matched := module_request(request, prefix, development)
-	if !module_matched {
-		return {}, false
-	}
-	if response_error || module_excluded(exclude, relative) {
-		return not_found(request), true
-	}
-	root, root_error := root_directory(directory, request.allocator)
-	if root_error != nil {
-		log.errorf("Could not resolve module directory %s: %v", directory, root_error)
-		return Response{status = .Internal_Server_Error}, true
-	}
-	return read_module(request, root, relative, development), true
-}
-
-read_module :: proc(request: ^Request, root, relative: string, development: bool) -> Response {
-	if development && strings.has_suffix(relative, SOURCE_MAP_SUFFIX) {
-		return read_module_map(request, root, relative)
-	}
-	javascript, has_javascript, javascript_allowed := module_file(root, relative, request.allocator)
-	if !javascript_allowed {
-		return not_found(request)
-	}
-	if development {
-		source, has_source, source_allowed := module_file(
-			root,
-			fmt.tprintf("%s.jsx", relative[:len(relative) - len(".js")]),
-			request.allocator,
-		)
-		if !source_allowed {
-			return not_found(request)
-		}
-
-		if has_source && has_javascript {
-			log.errorf("JSX output collides with an existing JavaScript file: %s", relative)
-			return Response{status = .Internal_Server_Error}
-		}
-
-		if has_source {
-			// The client sees the mount-relative name; the log keeps the full path.
-			return serve_jsx(
-				request,
-				source,
-				fmt.tprintf("%s.jsx", relative[:len(relative) - len(".js")]),
-				fmt.tprintf("%s%s", slashpath.base(relative), SOURCE_MAP_SUFFIX),
-			)
-		}
-	}
-	if !has_javascript {
-		return not_found(request)
-	}
-	body, read := assets.read_limited(javascript, assets.DEFAULT_ASSET_LIMITS.max_file_bytes, request.allocator)
-	if read.kind != .None {
-		log.errorf("Could not read module %s: %v %v", javascript, read.kind, read.io)
-		return Response{status = .Internal_Server_Error}
-	}
-	return assets.representation_response(request, body, "text/javascript; charset=utf-8", development)
-}
-
-// `display` names the source in the diagnostic sent to the browser. It defaults
-// to the file's base name so a filesystem layout never reaches a client. A
-// non-empty source_map_url ends the module with a sourceMappingURL comment that
-// names it; development passes the module's own name plus ".map".
-serve_jsx :: proc(request: ^Request, source_path: string, display := "", source_map_url := "") -> Response {
-	source, read := assets.read_limited(source_path, assets.DEFAULT_ASSET_LIMITS.max_file_bytes, request.allocator)
-
-	if read.kind != .None {
-		log.errorf("Could not read JSX module %s: %v %v", source_path, read.kind, read.io)
-		return Response{status = .Internal_Server_Error}
-	}
-
-	output, error := transform_jsx(string(source), source_path, request.allocator)
-
-	if error.message != "" {
-		shown := display
-		if shown == "" {
-			shown = filepath.base(source_path)
-		}
-		log.errorf("%s:%d:%d: %s", error.file, error.line, error.column, error.message)
-		message := fmt.aprintf("%s:%d:%d: %s", shown, error.line, error.column, error.message, allocator = request.allocator)
-		return make_response(
-			request,
-			.Internal_Server_Error,
-			{{"Content-Type", "text/plain; charset=utf-8"}, {"Cache-Control", "no-store"}, assets.NOSNIFF},
-			transmute([]u8)message,
-		)
-	}
-
-	if source_map_url != "" {
-		output = fmt.aprintf("%s\n//# sourceMappingURL=%s\n", output, source_map_url, allocator = request.allocator)
-	}
-
-	return assets.representation_response(request, transmute([]u8)output, "text/javascript; charset=utf-8", true)
-}
-
-// A development module compiled from JSX names its map as `<module>.js.map`
-// beside itself. Production never serves or advertises one.
+// A source map names its JavaScript by the module's name plus this suffix.
 SOURCE_MAP_SUFFIX :: ".map"
 
 @(private)
@@ -135,47 +19,6 @@ Source_Map_Document :: struct {
 	sources_content: []string `json:"sourcesContent"`,
 	names:           []string,
 	mappings:        string,
-}
-
-// The map for a development module, compiled again from its JSX source. file and
-// sources are bare names, relative to the map's own URL, so no filesystem path
-// reaches the browser. The source is embedded because the module route never
-// serves .jsx. A module written as JavaScript keeps its own map file, if any.
-read_module_map :: proc(request: ^Request, root, relative: string) -> Response {
-	module := relative[:len(relative) - len(SOURCE_MAP_SUFFIX)]
-	stem := module[:len(module) - len(".js")]
-	source_path, has_source, source_allowed := module_file(root, fmt.tprintf("%s.jsx", stem), request.allocator)
-	if !source_allowed {
-		return not_found(request)
-	}
-	if !has_source {
-		path, found, allowed := module_file(root, relative, request.allocator)
-		if !found || !allowed {
-			return not_found(request)
-		}
-		body, read := assets.read_limited(path, assets.DEFAULT_ASSET_LIMITS.max_file_bytes, request.allocator)
-		if read.kind != .None {
-			log.errorf("Could not read source map %s: %v %v", path, read.kind, read.io)
-			return Response{status = .Internal_Server_Error}
-		}
-		return assets.representation_response(request, body, "application/json; charset=utf-8", true)
-	}
-	source, read := assets.read_limited(source_path, assets.DEFAULT_ASSET_LIMITS.max_file_bytes, request.allocator)
-	if read.kind != .None {
-		log.errorf("Could not read JSX module %s: %v %v", source_path, read.kind, read.io)
-		return Response{status = .Internal_Server_Error}
-	}
-	compiled: jsx.Source_Map
-	_, error := transform_jsx(string(source), source_path, request.allocator, &compiled)
-	if error.message != "" {
-		// The module request reports the diagnostic; a map has nothing to describe.
-		return not_found(request)
-	}
-	body, ok := source_map_document(compiled, string(source), module, fmt.tprintf("%s.jsx", stem), request.allocator)
-	if !ok {
-		return Response{status = .Internal_Server_Error}
-	}
-	return assets.representation_response(request, transmute([]u8)body, "application/json; charset=utf-8", true)
 }
 
 @(private)
@@ -190,12 +33,16 @@ identity_mappings :: proc(source: string, allocator: mem.Allocator) -> string {
 	return strings.to_string(b)
 }
 
-// One mount can expose a whole web root or a component subtree.
+// The application's browser modules, as input to the page build. A module is
+// named by prefix plus its path in the directory, with .jsx named .js, and
+// pages import it by that name. Nothing here has a URL of its own: pages are
+// served as bundles (see pages.Template_Build), and a module reaches the
+// browser only inside one.
 Module_Mount :: struct {
 	directory: string,
 	prefix:    string,
 	// Mount-relative files or directories that are not browser modules, for
-	// example "server" or "tools/build.js". They are neither compiled nor served.
+	// example "server" or "tools/build.js". They are not compiled.
 	exclude:   []string,
 	// A JSX module that fails to read or compile is logged and left out instead of
 	// failing every mount. Pair it with Template_Build.isolate_page_failures,
@@ -203,18 +50,11 @@ Module_Mount :: struct {
 	isolate_failures: bool,
 	// Instead of directory, modules the application holds in memory, named as
 	// for an asset mount (see assets.Asset_Mount.files) and borrowed for the
-	// server's lifetime. They are compiled at startup in development as well,
-	// and served from that build: nothing on disk can change them, and
-	// development serves no source maps for them.
+	// server's lifetime. Nothing on disk can change them.
 	files:            []assets.Embedded_File,
 }
 
 module_excluded :: proc(exclude: []string, relative: string) -> bool {
-	relative := relative
-	// A development map belongs to its module and is excluded with it.
-	if strings.has_suffix(relative, ".js.map") {
-		relative = relative[:len(relative) - len(SOURCE_MAP_SUFFIX)]
-	}
 	for entry in exclude {
 		name := strings.trim(entry, "/")
 		if name == "" {
@@ -240,69 +80,11 @@ module_excluded :: proc(exclude: []string, relative: string) -> bool {
 
 Module_Cache :: struct {
 	mount:    Module_Mount,
-	files:    map[string]assets.Prepared_Representation,
-	// URLs of JSX modules left out under isolate_failures. They still claim
-	// their URL, so a collision is refused whatever the walk order.
+	// Each module's JavaScript by its path in the mount, JSX already compiled.
+	files:    map[string]string,
+	// Modules left out under isolate_failures. They still claim their name, so
+	// a collision is refused whatever the walk order.
 	left_out: map[string]bool,
-}
-
-serve_prepared_modules :: proc(request: ^Request, mounts: []Module_Cache, development: bool) -> (Response, bool) {
-	for &mount in mounts {
-		if development && mount.mount.directory != "" {
-			if response, matched := serve_modules(request, mount.mount.directory, mount.mount.prefix, true, mount.mount.exclude); matched {
-				return response, true
-			}
-			continue
-		}
-
-		if response, matched := prepared_module_response(request, &mount); matched {
-			return response, true
-		}
-	}
-
-	return {}, false
-}
-
-// A module from the startup build: every production mount, and a development
-// mount of files held in memory.
-prepared_module_response :: proc(request: ^Request, mount: ^Module_Cache) -> (Response, bool) {
-	relative, invalid, matched := module_request(request, mount.mount.prefix)
-	if !matched {
-		return {}, false
-	}
-	if invalid {
-		return not_found(request), true
-	}
-	prepared, found := mount.files[relative]
-	if !found {
-		return not_found(request), true
-	}
-	return assets.prepared_representation_response(request, &prepared), true
-}
-
-// maps also matches `<module>.js.map`, which only the development route serves.
-module_request :: proc(request: ^Request, prefix: string, maps := false) -> (path: string, invalid, matched: bool) {
-	if (request.method != "GET" && request.method != "HEAD") ||
-	   !strings.has_prefix(prefix, "/") ||
-	   !strings.has_suffix(prefix, "/") ||
-	   !strings.has_prefix(request.path, prefix) {
-		return
-	}
-
-	relative, decoded := net.percent_decode(request.path[len(prefix):], request.allocator)
-	if !decoded {
-		return "", true, true
-	}
-	if !strings.has_suffix(relative, ".js") &&
-	   !strings.has_suffix(relative, ".jsx") &&
-	   !(maps && strings.has_suffix(relative, ".js.map")) {
-		return "", false, false
-	}
-	if strings.has_suffix(relative, ".jsx") || !module_relative_ok(relative) {
-		return "", true, true
-	}
-
-	return relative, false, true
 }
 
 JSX_RUNTIME_URL :: jsx.JSX_RUNTIME_URL
@@ -327,8 +109,8 @@ EDITOR :: #load("editor.js", string)
 ATTACH_URL :: "/__saba/attach.js"
 ATTACH :: #load("attach.js", string)
 
-// The framework modules every legacy page may request by a fixed URL. Their
-// validators and encoded variants are computed once per process, not per request.
+// The framework's own modules, by the name pages import them by. They are
+// build input like any application module.
 Builtin_Module :: struct {
 	url, source: string,
 }
@@ -346,83 +128,14 @@ BUILTIN_MODULES :: [?]Builtin_Module {
 	{ATTACH_URL, ATTACH},
 }
 
-@(private)
-builtin_prepared: [len(BUILTIN_MODULES)]assets.Prepared_Representation
-@(private)
-builtin_once: sync.Once
-
-// Idempotent and safe from any thread. The application prepares before
-// listening; a direct caller prepares on its first request instead.
-prepare_builtin_modules :: proc() {
-	sync.once_do(&builtin_once, proc() {
-		// Process-lifetime storage, deliberately outside any request or build arena.
-		batch: [len(BUILTIN_MODULES)]^assets.Prepared_Representation
-		for module, index in BUILTIN_MODULES {
-			builtin_prepared[index] = assets.prepare_representation(
-				transmute([]u8)module.source,
-				"text/javascript; charset=utf-8",
-			)
-			builtin_prepared[index].prepared = true
-			batch[index] = &builtin_prepared[index]
-		}
-		assets.prepare_variants_batch(batch[:], rt.heap_allocator())
-	})
-}
-
-builtin_module :: proc(url: string) -> (^assets.Prepared_Representation, bool) {
-	for module, index in BUILTIN_MODULES {
-		if module.url == url {
-			prepare_builtin_modules()
-			return &builtin_prepared[index], true
-		}
-	}
-	return nil, false
-}
-
-// Matches GET and HEAD of one framework module URL.
-builtin_module_response :: proc(request: ^Request) -> (Response, bool) {
-	if request.method != "GET" && request.method != "HEAD" {
-		return {}, false
-	}
-	prepared, found := builtin_module(request.path)
-	if !found {
-		return {}, false
-	}
-	return assets.prepared_representation_response(request, prepared), true
-}
-
-@(private)
-builtin_response :: proc(request: ^Request, url: string) -> Response {
-	prepared, _ := builtin_module(url)
-	return assets.prepared_representation_response(request, prepared)
-}
-
-jsx_runtime_response :: proc(request: ^Request) -> Response {
-	return builtin_response(request, JSX_RUNTIME_URL)
-}
-
-page_entry_response :: proc(request: ^Request) -> Response {
-	return builtin_response(request, PAGE_ENTRY_URL)
-}
-
-data_response :: proc(request: ^Request) -> Response {
-	return builtin_response(request, DATA_URL)
-}
-
-sliding_window_response :: proc(request: ^Request) -> Response {
-	return builtin_response(request, SLIDING_WINDOW_URL)
-}
-
-// Server-owned memory keeps compiled modules alive through the final response.
-// Nothing is written into the source tree or published until every mount succeeds.
+// Reads and compiles every mount into allocator, for one page build. Nothing
+// is written into the source tree.
 prepare_module_mounts :: proc(
 	mounts: []Module_Mount,
-	development: bool,
 	allocator: mem.Allocator,
 	// Zero fields select the asset defaults: 16 mounts, 4096 modules, 16384
 	// directory entries, 8 MiB per file and 64 MiB retained across all mounts.
 	limits := assets.Asset_Limits{},
-	encode := true,
 ) -> (
 	[]Module_Cache,
 	bool,
@@ -501,16 +214,11 @@ prepare_module_mounts :: proc(
 			isolate_failures = mount.isolate_failures,
 		}
 		if in_memory {
-			if !compile_module_files(&prepared[index], allocator, l, &counts, encode) {
+			if !compile_module_files(&prepared[index], allocator, l, &counts) {
 				return nil, false
 			}
-		} else if !development && !compile_module_directory(&prepared[index], allocator, l, &counts, encode) {
+		} else if !compile_module_directory(&prepared[index], allocator, l, &counts) {
 			return nil, false
-		}
-	}
-	if encode {
-		for &cache in prepared {
-			assets.add_variants(&cache.files, l, &counts, allocator)
 		}
 	}
 	return prepared, true
@@ -521,7 +229,6 @@ compile_module_directory :: proc(
 	allocator: mem.Allocator,
 	limits := assets.Asset_Limits{},
 	counts: ^assets.Asset_Counts = nil,
-	encode := true,
 ) -> bool {
 	l, limits_valid := assets.normalize_limits(limits)
 	if !limits_valid {
@@ -534,7 +241,7 @@ compile_module_directory :: proc(
 		counts = &local
 	}
 	root := cache.mount.directory
-	cache.files = make(map[string]assets.Prepared_Representation, allocator)
+	cache.files = make(map[string]string, allocator)
 	walker := os.walker_create(root)
 	defer os.walker_destroy(&walker)
 
@@ -601,7 +308,7 @@ compile_module_directory :: proc(
 			return false
 		}
 
-		if !store_module(cache, url, string(source), resolved, is_jsx, l, counts, encode, allocator) {
+		if !store_module(cache, url, string(source), resolved, is_jsx, l, counts, allocator) {
 			return false
 		}
 	}
@@ -615,15 +322,14 @@ compile_module_directory :: proc(
 }
 
 // The in-memory twin of compile_module_directory: the same filter, exclusions,
-// collisions, limits, JSX compile and encodings. A name no directory walk could
-// yield refuses the mount (see assets.embedded_name); hidden names are skipped.
-// Plain JavaScript is served from the application's bytes, not a copy.
+// collisions, limits and JSX compile. A name no directory walk could yield
+// refuses the mount (see assets.embedded_name); hidden names are skipped.
+// Plain JavaScript stays the application's bytes, not a copy.
 compile_module_files :: proc(
 	cache: ^Module_Cache,
 	allocator: mem.Allocator,
 	limits := assets.Asset_Limits{},
 	counts: ^assets.Asset_Counts = nil,
-	encode := true,
 ) -> bool {
 	l, limits_valid := assets.normalize_limits(limits)
 	if !limits_valid {
@@ -635,7 +341,7 @@ compile_module_files :: proc(
 	if counts == nil {
 		counts = &local
 	}
-	cache.files = make(map[string]assets.Prepared_Representation, allocator)
+	cache.files = make(map[string]string, allocator)
 
 	for file in cache.mount.files {
 		counts.entries += 1
@@ -680,7 +386,7 @@ compile_module_files :: proc(
 			return false
 		}
 
-		if !store_module(cache, url, string(file.data), relative, is_jsx, l, counts, encode, allocator) {
+		if !store_module(cache, url, string(file.data), relative, is_jsx, l, counts, allocator) {
 			return false
 		}
 	}
@@ -697,7 +403,6 @@ store_module :: proc(
 	is_jsx: bool,
 	l: assets.Asset_Limits,
 	counts: ^assets.Asset_Counts,
-	encode: bool,
 	allocator: mem.Allocator,
 ) -> bool {
 	remaining := l.max_total_bytes - counts.bytes
@@ -741,10 +446,7 @@ store_module :: proc(
 		return false
 	}
 
-	// Variants wait until every module is counted (assets.add_variants).
-	stored := assets.prepare_representation(transmute([]u8)output, "text/javascript; charset=utf-8")
-	stored.prepared = true
-	cache.files[key] = stored
+	cache.files[key] = output
 	counts.files += 1
 	counts.bytes += len(output)
 	return true
@@ -752,7 +454,4 @@ store_module :: proc(
 
 transform_jsx :: jsx.transform_jsx
 
-Request :: core.Request
-Response :: core.Response
-make_response :: core.make_response
-not_found :: core.not_found
+

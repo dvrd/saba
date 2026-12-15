@@ -193,7 +193,7 @@ check_production :: proc(t: ^testing.T, binary, web: string) -> bool {
 	{
 		s := launch(t, binary, web) or_return
 		defer dispose(&s)
-		for path in ([]string{"/assets/data.txt", "/assets/empty.txt", "/view.js", "/", "/__saba/dom.js", "/__saba/page-entry.js"}) {
+		for path in ([]string{"/assets/data.txt", "/assets/empty.txt", "/"}) {
 			get := exchange(t, &s, path) or_return
 			testing.expectf(t, get.status == 200 && get.fields["Cache-Control"] == "no-cache", "%s: %d %v", path, get.status, get.fields) or_return
 			tag := etag(get.body)
@@ -230,7 +230,7 @@ check_production :: proc(t: ^testing.T, binary, web: string) -> bool {
 		validated := exchange(t, &s, "/assets/data.txt", fields = {{"If-None-Match", original.fields["ETag"]}}) or_return
 		testing.expect_value(t, validated.status, 304) or_return
 		for method in ([]string{"GET", "HEAD"}) {
-			for path in ([]string{"/assets/%2e%2e/index.html", "/assets/private.jsx", "/assets/escape.txt", "/%2e%2e/view.js", "/private.jsx"}) {
+			for path in ([]string{"/assets/%2e%2e/index.html", "/assets/private.jsx", "/assets/escape.txt"}) {
 				e := exchange(t, &s, path, method, {{"If-None-Match", "*"}}) or_return
 				testing.expectf(t, e.status == 404, "%s %s: %d", method, path, e.status) or_return
 			}
@@ -250,7 +250,7 @@ check_production :: proc(t: ^testing.T, binary, web: string) -> bool {
 check_development :: proc(t: ^testing.T, binary, web: string) -> bool {
 	s := launch(t, binary, web, development = true) or_return
 	defer dispose(&s)
-	for path in ([]string{"/assets/data.txt", "/view.js", "/"}) {
+	for path in ([]string{"/assets/data.txt", "/"}) {
 		get := exchange(t, &s, path, fields = {{"If-None-Match", "*"}}) or_return
 		testing.expectf(t, get.status == 200 && get.fields["Cache-Control"] == "no-store", "%s: %d %v", path, get.status, get.fields) or_return
 		_, tagged := get.fields["ETag"]
@@ -260,13 +260,21 @@ check_development :: proc(t: ^testing.T, binary, web: string) -> bool {
 	}
 	changes := [][3]string {
 		{"/assets/data.txt", "assets/data.txt", "changed asset"},
-		{"/view.js", "view.jsx", "export default function View(){ return <p>changed module</p>; }"},
 		{"/", "index.html", "<html><head></head><body>changed shell<!--saba:page--></body></html>"},
 	}
 	for c in changes {
 		previous := exchange(t, &s, c[0]) or_return
 		write(t, fmt.tprintf("%s/%s", web, c[1]), c[2]) or_return
-		current := exchange(t, &s, c[0], fields = {{"If-None-Match", "*"}}) or_return
+		// A page is built again by the watcher; the wait is a bound, not a measurement.
+		current: Exchange
+		deadline := time.tick_add(time.tick_now(), 30 * time.Second)
+		for {
+			current = exchange(t, &s, c[0], fields = {{"If-None-Match", "*"}}) or_return
+			if current.body != previous.body || time.tick_diff(time.tick_now(), deadline) <= 0 {
+				break
+			}
+			time.sleep(50 * time.Millisecond)
+		}
 		testing.expectf(t, current.status == 200 && current.body != previous.body && strings.contains(current.body, "changed"), "%s after a change: %d %q", c[0], current.status, current.body) or_return
 		head := exchange(t, &s, c[0], "HEAD") or_return
 		testing.expectf(t, same_fields(head.fields, current.fields), "%s: HEAD %v, GET %v", c[0], head.fields, current.fields) or_return

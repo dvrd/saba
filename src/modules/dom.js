@@ -4,6 +4,9 @@ let activeScope = null;
 // The scopes rooted on a node: one scope, or a Set of several, kept on the
 // node itself.
 const scopesKey = Symbol("saba.scopes");
+// True on a node that has had scopes, cleanups, refs or an empty Text kept
+// on it. Disposal reads this one property on every other node.
+const ownedKey = Symbol("saba.owned");
 const nodeRefs = new WeakMap();
 const references = new WeakMap();
 const styles = new Map();
@@ -60,6 +63,7 @@ function addRootOwner(node, scope) {
 
 function addNodeScope(node, scope) {
   const scopes = node[scopesKey];
+  node[ownedKey] = true;
   if (scopes === undefined) node[scopesKey] = scope;
   else if (scopes instanceof Set) scopes.add(scope);
   else if (scopes !== scope) node[scopesKey] = new Set([scopes, scope]);
@@ -156,6 +160,7 @@ function adopt(item, scope, node) {
   if (node) {
     if (!scope?.slotBinding) slotOwnerWatches.get(node)?.();
     const cleanups = node[cleanupsKey];
+    node[ownedKey] = true;
     if (cleanups === undefined) node[cleanupsKey] = item;
     else if (cleanups instanceof Set) cleanups.add(item);
     else node[cleanupsKey] = new Set([cleanups, item]);
@@ -1008,6 +1013,7 @@ function appendText(parent, read, claimedText = null) {
     // normalize() may have detached the sole empty Text. Keep that position
     // owned until the next nonempty value or a managed replacement.
     if (!value && !indexed) {
+      parent[ownedKey] = true;
       parent[emptyTextKey] = text;
       indexed = true;
     } else if (value && indexed && (text.parentNode || !parent.firstChild)) {
@@ -1439,6 +1445,7 @@ function prepareRow(record, renderRow, owner) {
     withContext(scope, position, () => append(fragment, value));
     fragment.append(last);
     scope.roots = [first, last];
+    first[ownedKey] = true;
     first[scopesKey] = scope;
     row.first = first;
     row.last = last;
@@ -1456,6 +1463,10 @@ function prepareRow(record, renderRow, owner) {
 // A row's scope and node owners are released; its nodes stay where they are.
 function releaseRow(row, errors) {
   disposeScope(row.scope, errors);
+  if (row.first === row.last) {
+    disposeNodes([row.first], errors);
+    return;
+  }
   const nodes = [];
   for (let node = row.first; node;) {
     nodes.push(node);
@@ -2269,6 +2280,7 @@ function captureRef(reference, node) {
   }
 
   state.node = node;
+  node[ownedKey] = true;
   if (!nodeRefs.has(node)) {
     nodeRefs.set(node, new Set());
   }
@@ -2385,7 +2397,8 @@ function disposeScope(scope, errors) {
   if (scope.disposed) return;
   // An abort listener may write signals. Flush them after every descendant
   // has been revoked so queued work cannot reach its former DOM.
-  batch(() => disposeScopeTree(scope, errors));
+  if (batchDepth > 0) disposeScopeTree(scope, errors);
+  else batch(() => disposeScopeTree(scope, errors));
 }
 
 function disposeScopeTree(scope, errors) {
@@ -2423,7 +2436,8 @@ function disposeScopeTree(scope, errors) {
 
 function disposeNodes(nodes, errors) {
   if (batchDepth > 0) {
-    disposeNodeTrees(nodes, errors);
+    if (nodes.length === 1) disposeNodeTree(nodes[0], errors);
+    else disposeNodeTrees(nodes, errors);
     return;
   }
   batch(() => disposeNodeTrees(nodes, errors));
@@ -2446,7 +2460,7 @@ function disposeNodeTrees(nodes, errors) {
 
 function disposeNodeTree(node, errors) {
   const child = node.firstChild;
-  if (node[emptyTextKey]) {
+  if (node[ownedKey] === true && node[emptyTextKey]) {
     // The snapshot includes an owned empty Text detached by normalize().
     disposeNodeTrees(childrenToDispose(node), errors);
   } else if (child && child.nextSibling) {
@@ -2461,6 +2475,7 @@ function disposeNodeTree(node, errors) {
 }
 
 function disposeNodeOwners(node, errors) {
+  if (node[ownedKey] !== true) return;
   const scopes = node[scopesKey];
   if (scopes instanceof Set) {
     for (const scope of [...scopes]) disposeScopeTree(scope, errors);

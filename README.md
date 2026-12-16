@@ -301,18 +301,6 @@ below.
   request), so a return visit or a prefetch is a 304. `Compiled_Page.no_store`
   answers in full each time, and so does a page with `language` and no
   `vary`, since a cache could not know what selects it.
-- **Who gets a build file.** A JavaScript file of the build (and its map in
-  development) is served only to a request that a page using it would serve.
-  A page uses its entry, every module the entry imports statically or
-  dynamically, the modules in `Compiled_Page.preload`, and the files they
-  import. If one of those pages has no `authorize`, the file goes to anyone
-  (`public, max-age=31536000, immutable`); otherwise Saba runs each page's
-  `authorize` on the file's request and serves the file if one allows it
-  (`private, max-age=31536000, immutable`). A refused file answers 404, like
-  one that does not exist. The file's request has the file's path and no route
-  parameters, so an `authorize` that needs a parameter, such as the `id` of
-  `/items/[id]`, refuses its page's files. Saba's own recovery stylesheet and
-  prefetch rules hold no application code and go to anyone.
 - **Prefetch.** Each generation serves `speculation-rules.json`, and every
   document names it in a `Speculation-Rules` header, so no inline script is
   needed. Chromium prefetches a link to one of the build's pages once the

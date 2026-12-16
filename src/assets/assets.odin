@@ -428,9 +428,6 @@ Prepared_Cache_Policy :: enum {
 	No_Store,
 	Private_No_Store,
 	Immutable,
-	// Immutable, kept only by the browser that asked: the answer depended on
-	// who asked.
-	Private_Immutable,
 }
 
 prepared_representation_response :: proc(
@@ -459,7 +456,6 @@ prepared_representation_response :: proc(
 		.No_Store           = "no-store",
 		.Private_No_Store   = "private, no-store",
 		.Immutable          = "public, max-age=31536000, immutable",
-		.Private_Immutable  = "private, max-age=31536000, immutable",
 	}
 	tag: string
 	status := core.HTTP_Status.OK

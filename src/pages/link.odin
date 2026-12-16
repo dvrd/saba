@@ -27,9 +27,6 @@ Module_Linker :: struct {
 	// URLs outside the build each module imports statically through the
 	// import map. They load at the same time as the build modules.
 	mapped:        map[string][]string,
-	// The build modules each module imports, statically or dynamically. A page
-	// uses every module its entry reaches through them.
-	edges:         map[string][]string,
 }
 
 Import_Site :: struct {
@@ -247,7 +244,6 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 	start := 0
 	recovery := ""
 	mapped_urls := make([dynamic]string, build.allocator)
-	targets := make([dynamic]string, build.allocator)
 	for site in sites {
 		if site.recovery {
 			if recovery == "" {
@@ -312,7 +308,6 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 		if !link_module(build, target) {
 			return false
 		}
-		append(&targets, target)
 		strings.write_string(&out, source[start:site.loc.start])
 		strings.write_string(&out, js_literal(target, context.allocator))
 		start = int(site.loc.end)
@@ -323,11 +318,9 @@ link_module :: proc(build: ^Module_Linker, key: string) -> bool {
 		if !link_module(build, module) {
 			return false
 		}
-		append(&targets, module)
 		fmt.sbprintf(&out, "\nimport {{unavailable as %s}} from %s;\n", recovery, js_literal(module, context.allocator))
 	}
 	build.output[key] = strings.to_string(out)
-	build.edges[key] = targets[:]
 	if len(mapped_urls) > 0 {
 		build.mapped[key] = mapped_urls[:]
 	}

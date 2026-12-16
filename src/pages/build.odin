@@ -182,19 +182,6 @@ Build_Cache :: struct {
 	source_maps: map[string]string,
 	// From Template_Build.client_errors.
 	client_errors: Client_Error_Reports,
-	// The pages that use each bundle file (and its source map), by URL. A
-	// file is served only to a request that one of them would serve. Saba's
-	// own files outside the bundle (the recovery stylesheet, prefetch rules)
-	// are not listed and are served to anyone.
-	file_pages: map[string]Build_File_Pages,
-}
-
-Build_File_Pages :: struct {
-	// Patterns of the pages whose entry reaches the file, through static and
-	// dynamic imports and Compiled_Page.preload.
-	pages:  []string,
-	// One of them has no authorize, so the file is served to anyone.
-	public: bool,
 }
 
 // Generations are named by content: the digest covers every linked module and
@@ -302,7 +289,6 @@ prepare_templates :: proc(
 		same_origin = config.externals,
 		import_map = config.import_map,
 		mapped    = make(map[string][]string),
-		edges     = make(map[string][]string),
 	}
 	import_map_tag := ""
 	if len(config.import_map) > 0 {
@@ -603,8 +589,6 @@ prepare_templates :: proc(
 		served[SPECULATION_RULES_PATH] = speculation_rules(configs, failed_pages, config.prefetch_exclude, allocator)
 	}
 	kept_maps := make(map[string]string)
-	// Bundle file key -> patterns of the pages that use it.
-	page_files := make(map[string][dynamic]string)
 	if len(pending) > 0 {
 		entries := make([dynamic]string)
 		for document in pending {
@@ -657,17 +641,6 @@ prepare_templates :: proc(
 					net.percent_encode(slashpath.base(map_key), allocator),
 				)
 				served[map_key] = composed
-			}
-		}
-		for document in pending {
-			if !record_page_files(&page_files, by_key, entry_file, module_file, linker.edges, document) {
-				return false
-			}
-		}
-		for file in bundle {
-			if file.key not_in page_files {
-				log.errorf("Bundle file %s belongs to no page", file.key)
-				return false
 			}
 		}
 		for &document in pending {
@@ -754,25 +727,12 @@ prepare_templates :: proc(
 			"text/html; charset=utf-8",
 		)
 	}
-	build.file_pages = make(map[string]Build_File_Pages)
 	for key in keys {
 		source, _ := strings.replace_all(served[key], placeholder, id)
-		url := fmt.aprintf("%s%s%s", BUILD_PATH, id, key)
-		build.files[url] = assets.prepare_representation(
+		build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)] = assets.prepare_representation(
 			transmute([]u8)source,
 			build_content_type(key),
 		)
-		// A source map goes to whoever may load its file.
-		file_key := strings.trim_suffix(key, modules.SOURCE_MAP_SUFFIX)
-		if users, used := page_files[file_key]; used {
-			access := Build_File_Pages{pages = users[:]}
-			for pattern in users {
-				if configs[pattern].authorize == nil {
-					access.public = true
-				}
-			}
-			build.file_pages[url] = access
-		}
 	}
 	{
 		// Neither map gains a key until the batch is done.
@@ -1019,7 +979,6 @@ drop_new_linker_keys :: proc(linker: ^Module_Linker, before: Linker_Keys) {
 	for key in drop {
 		delete_key(&linker.output, key)
 		delete_key(&linker.mapped, key)
-		delete_key(&linker.edges, key)
 	}
 	clear(&drop)
 	for key in linker.input {
@@ -1115,86 +1074,6 @@ build_content_type :: proc(key: string) -> string {
 	return assets.asset_content_type(key)
 }
 
-// Adds the document's pattern to every bundle file it uses: its entry file,
-// the files holding every module the entry reaches (dynamic imports and
-// Compiled_Page.preload included), and the files those import statically.
-@(private)
-record_page_files :: proc(
-	page_files: ^map[string][dynamic]string,
-	files: map[string]^Bundled_File,
-	entry_file, module_file: map[string]string,
-	edges: map[string][]string,
-	document: Pending_Document,
-) -> bool {
-	reached := make(map[string]bool, context.temp_allocator)
-	modules_left := make([dynamic]string, context.temp_allocator)
-	append(&modules_left, document.start)
-	append(&modules_left, ..document.extra)
-	files_left := make([dynamic]string, context.temp_allocator)
-	entry, has_entry := entry_file[document.start]
-	if !has_entry {
-		log.errorf("Page %s (%s) has no bundle entry", document.pattern, document.language)
-		return false
-	}
-	append(&files_left, entry)
-	for len(modules_left) > 0 {
-		module := pop(&modules_left)
-		if module in reached {
-			continue
-		}
-		reached[module] = true
-		if key, held := module_file[module]; held {
-			append(&files_left, key)
-		}
-		append(&modules_left, ..edges[module])
-	}
-	used := make(map[string]bool, context.temp_allocator)
-	for len(files_left) > 0 {
-		key := pop(&files_left)
-		if key in used {
-			continue
-		}
-		used[key] = true
-		if file, found := files[key]; found {
-			append(&files_left, ..file.imports)
-		}
-	}
-	for key in used {
-		users := page_files[key]
-		if !slice.contains(users[:], document.pattern) {
-			append(&users, document.pattern)
-			page_files[key] = users
-		}
-	}
-	return true
-}
-
-// Whether one of the pages that use a build file would serve this request.
-// Each page's authorize sees the file's request: its path is the file's,
-// and it carries no route parameters.
-@(private)
-build_file_allowed :: proc(request: ^Request, cache: Page_Cache, access: Build_File_Pages) -> bool {
-	if access.public {
-		return true
-	}
-	for pattern in access.pages {
-		doc, found := cache.build.documents[pattern]
-		if !found {
-			continue
-		}
-		authorize := doc.config.authorize
-		if authorize == nil {
-			return true
-		}
-		denial, allowed := authorize(doc.config.data, request)
-		if allowed {
-			return true
-		}
-		core.discard_response(&denial)
-	}
-	return false
-}
-
 serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {
 	if !strings.has_prefix(request.path, BUILD_PATH) {
 		return {}, false
@@ -1204,17 +1083,6 @@ serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bo
 	}
 	path, valid := document_path(request.path, request.allocator)
 	rep, found := cache.build.files[path]
-	policy := assets.Prepared_Cache_Policy.Immutable
-	if valid && found {
-		if access, listed := cache.build.file_pages[path]; listed {
-			// Refused exactly as a file that does not exist, so the answer
-			// tells a stranger nothing.
-			found = build_file_allowed(request, cache, access)
-			if !access.public {
-				policy = .Private_Immutable
-			}
-		}
-	}
 	if !valid || !found {
 		// A generation that has retired. The answer may not be remembered for
 		// a URL that is immutable where it exists.
@@ -1226,7 +1094,7 @@ serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bo
 			),
 			true
 	}
-	return assets.prepared_representation_response(request, &rep, policy), true
+	return assets.prepared_representation_response(request, &rep, .Immutable), true
 }
 
 serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {

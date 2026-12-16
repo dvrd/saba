@@ -446,7 +446,7 @@ a_broken_page_answers_503_on_its_own :: proc(t: ^testing.T) {
 }
 
 // A release keeps each bundle file's map on the server, composed back to the
-// JSX, and serves none. With source_maps it serves them beside the files.
+// JSX, and serves none. Only a development build serves them beside the files.
 @(test)
 source_maps_lead_back_to_the_jsx :: proc(t: ^testing.T) {
 	fixture := delivery_fixture()
@@ -500,9 +500,8 @@ source_maps_lead_back_to_the_jsx :: proc(t: ^testing.T) {
 		testing.expectf(t, found && strings.has_suffix(decoded.sources[original.source], "badge.jsx") && original.line == 1, "badge-text maps to %v in %v", original, decoded.sources)
 	}
 
-	fixture.mount.templates.source_maps = true
-	mapped, mapped_ok := delivery_prepare(fixture, allocator)
-	if !testing.expect(t, mapped_ok, "prepare with maps failed") {
+	mapped, mapped_ok := delivery_prepare(fixture, allocator, development = true)
+	if !testing.expect(t, mapped_ok, "development prepare failed") {
 		return
 	}
 	testing.expect(t, mapped.build.id != cache.build.id)

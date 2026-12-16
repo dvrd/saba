@@ -378,8 +378,7 @@ below.
   wrote. A release keeps the maps on the server, in `Build_Cache.source_maps`
   by file URL, and serves none. A development build serves each beside its
   file, named by `//# sourceMappingURL=<file>.mjs.map`, with the sources
-  embedded. `Template_Build.source_maps` serves them from a release too; turn
-  it on only where the source may be public.
+  embedded. A release never serves them: they embed the source.
 - **Error reports.** A page sends each uncaught error and unhandled
   rejection to `POST /__saba/errors`, at most eight different ones per page
   load, including errors thrown while the application's modules load. The

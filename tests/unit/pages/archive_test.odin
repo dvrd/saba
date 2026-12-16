@@ -73,6 +73,7 @@ delivery_destroy :: proc(fixture: ^Delivery_Fixture) {
 delivery_prepare :: proc(
 	fixture: Delivery_Fixture,
 	allocator: mem.Allocator,
+	development := false,
 ) -> (
 	pages.Page_Cache,
 	bool,
@@ -84,7 +85,7 @@ delivery_prepare :: proc(
 	if !ok {
 		return {}, false
 	}
-	return pages.prepare_pages(fixture.mount, false, allocator, mods)
+	return pages.prepare_pages(fixture.mount, development, allocator, mods)
 }
 
 delivery_get :: proc(

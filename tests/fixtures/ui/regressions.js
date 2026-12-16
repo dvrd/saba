@@ -189,6 +189,64 @@ function minimalMoves(host) {
   } finally { release(); }
 }
 
+// Random reorders, removals and insertions, against a plain model: the order
+// is the one asked for, every kept row is the same element, and every row and
+// marker the list made is gone once it is released.
+function randomUpdates(host) {
+  let seed = 20261215;
+  const random = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  let nextId = 1;
+  let model = Array.from({length: 12}, () => nextId++);
+  const rows = signal(model.map(id => ({id})));
+  const release = mount(host, () => jsx("ul", null, keyed(rows, row => row.id, row =>
+    jsx("li", {"data-id": binding(() => row().id)}, binding(() => "row " + row().id)))));
+  try {
+    const list = host.querySelector("ul");
+    let elements = new Map([...list.children].map(node => [Number(node.dataset.id), node]));
+    const operations = [
+      ids => { const a = random(ids.length), b = random(ids.length); [ids[a], ids[b]] = [ids[b], ids[a]]; },
+      ids => { if (ids.length > 1) { const last = ids.length - 1; [ids[0], ids[last]] = [ids[last], ids[0]]; } },
+      ids => { if (ids.length) ids.splice(random(ids.length), 1); },
+      ids => { ids.splice(random(ids.length + 1), 0, nextId++); },
+      ids => { ids.splice(random(ids.length + 1), 0, nextId++, nextId++, nextId++); },
+      ids => ids.reverse(),
+      ids => { for (let i = ids.length - 1; i > 0; i--) { const j = random(i + 1); [ids[i], ids[j]] = [ids[j], ids[i]]; } },
+      ids => { const n = ids.length; ids.splice(0, n, ...Array.from({length: random(6)}, () => nextId++)); },
+      ids => { if (ids.length > 3) { const from = random(ids.length), [id] = ids.splice(from, 1); ids.splice(random(ids.length + 1), 0, id); } },
+      ids => { if (ids.length > 2) ids.splice(1, ids.length - 2); },
+    ];
+    for (let step = 0; step < 400; step++) {
+      const ids = model.slice();
+      const operation = random(operations.length);
+      operations[operation](ids);
+      if (ids.length === 0 && random(2)) ids.push(nextId++);
+      rows.set(ids.map(id => ({id})));
+      const shown = [...list.children].map(node => Number(node.dataset.id));
+      check(shown.join() === ids.join(), "random update " + step + " (operation " + operation + "): " + shown.join() + " for " + ids.join());
+      for (const node of list.children) {
+        const id = Number(node.dataset.id);
+        check(node.textContent === "row " + id, "random update " + step + ": row " + id + " shows " + node.textContent);
+        if (elements.has(id)) check(elements.get(id) === node, "random update " + step + ": row " + id + " was rebuilt");
+      }
+      elements = new Map([...list.children].map(node => [Number(node.dataset.id), node]));
+      model = ids;
+    }
+    // A key asked for twice is refused before anything changes, whether the
+    // second copy is in the changed middle or matches a row kept at an end.
+    rows.set([1, 2, 3, 4].map(id => ({id})));
+    for (const ids of [[1, 2, 2, 4], [1, 9, 1, 4], [4, 2, 3, 4], [1, 9, 9, 4]]) {
+      const error = caught(() => rows.set(ids.map(id => ({id}))));
+      check(error && /Duplicate row key/.test(error.message), "duplicate keys " + ids.join() + " were accepted");
+      const shown = [...list.children].map(node => Number(node.dataset.id)).join();
+      check(shown === "1,2,3,4", "refused keys " + ids.join() + " changed the list to " + shown);
+    }
+  } finally { release(); }
+  check(host.childNodes.length === 0, "a released list left nodes behind");
+}
+
 function attributeSinks(host) {
   const handled = [];
   const variants = jsx("button", {ONCLICK: () => handled.push("upper"), OnKeyDown: () => handled.push("mixed")});
@@ -353,6 +411,7 @@ export async function verifyRegressions(host) {
   foreignNodes();
   stagedWrites();
   minimalMoves(host);
+  randomUpdates(host);
   attributeSinks(host);
   effectOwnership(host);
   staticTrees(host);

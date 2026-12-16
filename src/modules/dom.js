@@ -1414,7 +1414,11 @@ class Row {
     this.first = null;
     this.last = null;
     this.scope = scope;
-    this.index = -1;
+    this.key = undefined;
+    // The keyed update that last saw this row, and its place among the kept
+    // rows of that update's middle.
+    this.pass = 0;
+    this.position = 0;
     this.value = record;
     this.version = 0;
     this.sinks = null;
@@ -1600,19 +1604,28 @@ function stableRows(positions) {
   return settled;
 }
 
+// Bumped by each keyed update, to mark the rows it has seen.
+let keyedPass = 0;
+// The row of a new key while its update is checked.
+const PENDING_ROW = Object.freeze({pass: 0});
+
 function appendKeyed(parent, descriptor) {
   const first = document.createComment("keyed");
   const last = document.createComment("/keyed");
   rangeEnds.set(first, last);
   put(parent, first, last);
   const owner = scopeHere();
-  let rows = new Map();
+  // Key to row, and the rows in order. Both persist between updates: an
+  // update changes only what it adds, removes or moves.
+  const rows = new Map();
+  let order = [];
   const configuration = signal(descriptor);
   own(
     () => {
       const errors = [];
-      for (const row of rows.values()) removeRow(row, errors);
+      for (const row of order) removeRow(row, errors);
       rows.clear();
+      order = [];
       if (errors.length) throw new AggregateError(errors, "Keyed row cleanup failed.");
     },
     owner,
@@ -1624,98 +1637,164 @@ function appendKeyed(parent, descriptor) {
     const records = Array.isArray(source) ? source : Array.from(source);
     const count = records.length;
     const keys = new Array(count);
-    // Key to row, for the rows kept; a new row is entered once it is built.
-    const next = new Map();
-    let kept = 0;
     for (let i = 0; i < count; i++) {
       const key = keyOf(records[i]);
       if (typeof key !== "string" && !Number.isFinite(key)) {
         throw new TypeError("A row key must be a string or finite number.");
       }
-      if (next.has(key)) throw new Error(`Duplicate row key: ${key}`);
-      const row = rows.get(key);
-      if (row !== undefined) kept++;
-      next.set(key, row);
       keys[i] = key;
     }
-    untrack(() => {
-      const ordered = new Array(count), fresh = new Uint8Array(count), errors = [];
-      try {
-        for (let i = 0; i < count; i++) {
-          let row = next.get(keys[i]);
-          if (row === undefined) {
-            row = prepareRow(records[i], renderRow, owner);
-            fresh[i] = 1;
-            next.set(keys[i], row);
-          }
-          ordered[i] = row;
-        }
-      } catch (error) {
-        for (let i = 0; i < count; i++) if (fresh[i]) removeRow(ordered[i], errors);
-        throw error;
-      }
-
-      const focused = document.activeElement;
-      const selection = focused?.selectionStart != null
-        ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection]
-        : null;
-      batch(() => {
-        if (kept === 0) {
-          // No row stays: release them all, take their nodes out at once and
-          // put the new rows in as one fragment.
-          if (rows.size > 0) {
-            for (const row of rows.values()) releaseRow(row, errors);
-            removeBetween(first, last);
-          }
-          if (count > 0) insertRows(ordered, 0, count, last);
-        } else {
-          for (const [key, row] of rows) if (!next.has(key)) removeRow(row, errors);
-          // Kept rows that already appear in the requested relative order
-          // stay where they are. Only the others move, so a focused row is
-          // not detached unless its own position changes relative to its
-          // neighbours.
-          const positions = new Int32Array(count);
-          for (let i = 0; i < count; i++) positions[i] = fresh[i] ? -1 : ordered[i].index;
-          const settled = stableRows(positions);
-          // Consecutive new rows go in as one fragment and are activated once.
-          let before = last, runStart = -1;
-          const placeRun = (end) => {
-            if (runStart < 0) return;
-            if (runStart === end) placeRow(ordered[end], before, true);
-            else insertRows(ordered, end, runStart + 1, before);
-            runStart = -1;
-          };
-          for (let i = count - 1; i >= 0; i--) {
-            const row = ordered[i];
-            if (fresh[i]) {
-              if (runStart < 0) runStart = i;
-              if (i === 0 || !fresh[i - 1]) {
-                placeRun(i);
-                before = ordered[i].first;
-              }
-              continue;
-            }
-            setRecord(row, records[i]);
-            if (!settled[i]) placeRow(row, before, false);
-            before = row.first;
-          }
-        }
-        for (let i = 0; i < count; i++) ordered[i].index = i;
-        rows = next;
-      });
-      if (focused?.isConnected) {
-        if (document.activeElement !== focused) focused.focus({ preventScroll: true });
-        if (
-          selection && (focused.selectionStart !== selection[0] ||
-            focused.selectionEnd !== selection[1] || focused.selectionDirection !== selection[2])
-        ) {
-          focused.setSelectionRange(...selection);
-        }
-      }
-      if (errors.length) throw new AggregateError(errors, "Keyed row cleanup failed.");
-    });
+    untrack(() => reconcileKeyed(records, keys, renderRow));
   }, first);
   return configuration;
+
+  function reconcileKeyed(records, keys, renderRow) {
+    const old = order, count = keys.length;
+    // Rows that stay at the start or the end, and pairs swapped across the
+    // ends, need no lookup. Their keys equal distinct old keys, so they are
+    // distinct; only the middle is checked for duplicates.
+    let start = 0, oldEnd = old.length - 1, newEnd = count - 1, swaps = null;
+    while (start <= oldEnd && start <= newEnd) {
+      if (old[start].key === keys[start]) start++;
+      else if (old[oldEnd].key === keys[newEnd]) {
+        oldEnd--;
+        newEnd--;
+      } else if (start < oldEnd && old[start].key === keys[newEnd] && old[oldEnd].key === keys[start]) {
+        (swaps ||= []).push(start, oldEnd, newEnd);
+        start++;
+        oldEnd--;
+        newEnd--;
+      } else break;
+    }
+    const pass = ++keyedPass;
+    for (let i = start; i <= oldEnd; i++) old[i].pass = pass;
+    // Validate the middle before anything changes. A new key is entered as
+    // pending, so a second copy of it is found, and taken out again if the
+    // update is refused.
+    let fresh = 0;
+    for (let i = start; i <= newEnd; i++) {
+      const key = keys[i];
+      const row = rows.get(key);
+      if (row === undefined) {
+        rows.set(key, PENDING_ROW);
+        fresh++;
+      } else if (row.pass === pass) {
+        row.pass = -pass;
+      } else {
+        // A row outside the old middle is already placed at the ends, and
+        // one seen twice is asked for twice.
+        for (let j = start; j < i; j++) if (rows.get(keys[j]) === PENDING_ROW) rows.delete(keys[j]);
+        throw new Error(`Duplicate row key: ${key}`);
+      }
+    }
+
+    const middle = newEnd - start + 1;
+    const placed = new Array(middle);
+    const errors = [];
+    if (fresh) {
+      try {
+        for (let i = start; i <= newEnd; i++) {
+          if (fresh !== middle && rows.get(keys[i]) !== PENDING_ROW) continue;
+          const row = prepareRow(records[i], renderRow, owner);
+          row.key = keys[i];
+          placed[i - start] = row;
+        }
+      } catch (error) {
+        for (let i = start; i <= newEnd; i++) if (rows.get(keys[i]) === PENDING_ROW) rows.delete(keys[i]);
+        for (const row of placed) if (row) removeRow(row, errors);
+        throw error;
+      }
+    }
+
+    const focused = document.activeElement;
+    const selection = focused?.selectionStart != null
+      ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection]
+      : null;
+    batch(() => {
+      // Rows of the old middle that the new one does not ask for go.
+      const keptInMiddle = middle - fresh;
+      if (keptInMiddle === 0 && start === 0 && oldEnd === old.length - 1 && old.length > 0) {
+        // No row stays: release them all and take their nodes out at once.
+        for (const row of old) releaseRow(row, errors);
+        removeBetween(first, last);
+        rows.clear();
+      } else {
+        for (let i = start; i <= oldEnd; i++) {
+          const row = old[i];
+          if (row.pass === pass) {
+            removeRow(row, errors);
+            rows.delete(row.key);
+          }
+        }
+      }
+      for (const row of placed) if (row) rows.set(row.key, row);
+      if (keptInMiddle > 0) {
+        for (let j = 0; j < middle; j++) if (!placed[j]) placed[j] = rows.get(keys[start + j]);
+      }
+
+      const next = new Array(count);
+      for (let i = 0; i < start; i++) next[i] = old[i];
+      for (let j = 0; j < middle; j++) next[start + j] = placed[j];
+      for (let i = newEnd + 1, o = oldEnd + 1; i < count; i++, o++) next[i] = old[o];
+      if (swaps) {
+        for (let s = 0; s < swaps.length; s += 3) {
+          next[swaps[s]] = old[swaps[s + 1]];
+          next[swaps[s + 2]] = old[swaps[s]];
+        }
+      }
+
+      if (swaps) {
+        for (let s = 0; s < swaps.length; s += 3) {
+          const a = old[swaps[s]], b = old[swaps[s + 1]];
+          // b takes a's place and a takes b's.
+          const afterB = b.last.nextSibling;
+          placeRow(b, a.first, false);
+          if (afterB !== a.first) placeRow(a, afterB, false);
+        }
+      }
+
+      // The middle: kept rows already in order stay; the others move, and
+      // consecutive new rows go in together.
+      if (middle > 0 && keptInMiddle === 0) {
+        insertRows(placed, 0, middle, newEnd + 1 < count ? next[newEnd + 1].first : last);
+      } else if (middle > 0) {
+        for (let i = start, k = 0; i <= oldEnd; i++) if (old[i].pass === -pass) old[i].position = k++;
+        const positions = new Int32Array(middle);
+        for (let j = 0; j < middle; j++) positions[j] = placed[j].pass === -pass ? placed[j].position : -1;
+        const settled = stableRows(positions);
+        let before = newEnd + 1 < count ? next[newEnd + 1].first : last;
+        let runStart = -1;
+        for (let j = middle - 1; j >= 0; j--) {
+          const row = placed[j];
+          if (positions[j] < 0) {
+            if (runStart < 0) runStart = j;
+            if (j === 0 || positions[j - 1] >= 0) {
+              if (runStart === j) placeRow(row, before, true);
+              else insertRows(placed, j, runStart + 1, before);
+              runStart = -1;
+              before = row.first;
+            }
+            continue;
+          }
+          if (!settled[j]) placeRow(row, before, false);
+          before = row.first;
+        }
+      }
+
+      for (let i = 0; i < count; i++) setRecord(next[i], records[i]);
+      order = next;
+    });
+    if (focused?.isConnected) {
+      if (document.activeElement !== focused) focused.focus({ preventScroll: true });
+      if (
+        selection && (focused.selectionStart !== selection[0] ||
+          focused.selectionEnd !== selection[1] || focused.selectionDirection !== selection[2])
+      ) {
+        focused.setSelectionRange(...selection);
+      }
+    }
+    if (errors.length) throw new AggregateError(errors, "Keyed row cleanup failed.");
+  }
 }
 
 function rootsOf(node) {

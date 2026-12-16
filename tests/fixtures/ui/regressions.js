@@ -279,6 +279,51 @@ function foreignRowWork(host) {
   } finally { release(); }
 }
 
+// A row's handlers are added when their first event passes the document,
+// so they run in their native place: before an ancestor's listener, able to
+// stop it, with this and currentTarget set, for events that do not bubble too.
+function rowHandlers(host) {
+  const seen = [];
+  const rows = signal([{id: 1}, {id: 2}]);
+  const release = mount(host, () => jsx("ul", null, keyed(rows, row => row.id, row => {
+    const {id} = row();
+    return jsx("li", {"data-id": id}, jsx("button", {
+      onClick(event) {
+        seen.push(["click", id, this === event.currentTarget && this.tagName]);
+        if (id === 2) event.stopPropagation();
+      },
+      onFocus() { seen.push(["focus", id]); },
+    }, "row " + id));
+  })));
+  try {
+    const list = host.querySelector("ul");
+    list.addEventListener("click", () => seen.push(["list"]));
+    const button = id => list.querySelector('[data-id="' + id + '"] button');
+    button(1).click();
+    check(JSON.stringify(seen) === '[["click",1,"BUTTON"],["list"]]', "a row handler ran out of place: " + JSON.stringify(seen));
+    seen.length = 0;
+    button(2).click();
+    check(JSON.stringify(seen) === '[["click",2,"BUTTON"]]', "a row handler did not stop its event: " + JSON.stringify(seen));
+    seen.length = 0;
+    button(1).focus();
+    check(JSON.stringify(seen) === '[["focus",1]]', "a row focus handler did not run: " + JSON.stringify(seen));
+    seen.length = 0;
+    button(1).dispatchEvent(new MouseEvent("click", {bubbles: false}));
+    check(JSON.stringify(seen) === '[["click",1,"BUTTON"]]', "a dispatched event missed its row handler: " + JSON.stringify(seen));
+    // A row added later works the same way.
+    rows.set([{id: 1}, {id: 2}, {id: 3}]);
+    seen.length = 0;
+    button(3).click();
+    check(JSON.stringify(seen) === '[["click",3,"BUTTON"],["list"]]', "a later row's handler did not run: " + JSON.stringify(seen));
+    // A removed row's handler does nothing, even when its node is clicked.
+    const removed = button(3);
+    rows.set([{id: 1}, {id: 2}]);
+    seen.length = 0;
+    removed.click();
+    check(seen.length === 0, "a removed row's handler ran: " + JSON.stringify(seen));
+  } finally { release(); }
+}
+
 function attributeSinks(host) {
   const handled = [];
   const variants = jsx("button", {ONCLICK: () => handled.push("upper"), OnKeyDown: () => handled.push("mixed")});
@@ -445,6 +490,7 @@ export async function verifyRegressions(host) {
   minimalMoves(host);
   randomUpdates(host);
   foreignRowWork(host);
+  rowHandlers(host);
   attributeSinks(host);
   effectOwnership(host);
   staticTrees(host);

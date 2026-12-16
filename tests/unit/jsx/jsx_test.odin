@@ -1676,8 +1676,9 @@ function Row(row) { return <tr class={row().on ? "on" : ""}><td class="id">{row(
 	output, err := transform_jsx(source, "row.jsx", context.temp_allocator)
 	testing.expect_value(t, err.message, "")
 	// Quoted attributes stay in the prototype. A hole that is its element's
-	// only child fills the element; another hole has a marker.
-	declaration := `const __saba_t0 = __saba_cloneTemplate(["tr", [], ["td", ["class", "id"]], ["td", [], ["a", ["href", "/items"]], 0]]);`
+	// only child fills the empty Text the prototype carries there; another
+	// hole has a marker.
+	declaration := `const __saba_t0 = __saba_cloneTemplate(["tr", [], ["td", ["class", "id"], ""], ["td", [], ["a", ["href", "/items"], ""], 0]]);`
 	testing.expectf(t, strings.contains(output, declaration), "%s", output)
 	testing.expect(t, strings.index(output, declaration) < strings.index(output, "const first"))
 	// Every node with work is reached first, by a fixed path, then its work

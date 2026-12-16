@@ -437,8 +437,12 @@ emit_built_node :: proc(p: ^Emitter, spec: ^Emitter, b: ^Clone_Build, el: ^k.JSX
 		case ^k.JSXFragment, ^k.JSXSpreadChild:
 		}
 		// A hole: the element itself when it is the only child, else a marker.
+		// The only child starts as an empty Text the clone carries, so text
+		// fills it without making a node.
 		target := node
-		if !sole {
+		if sole {
+			jsx_emit(spec, `, ""`)
+		} else {
 			jsx_emit(spec, ", 0")
 			target = clone_node_name(b, b.next)
 			b.next += 1

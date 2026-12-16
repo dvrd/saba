@@ -127,10 +127,44 @@ function refusals(host) {
   cache.close();
 }
 
+// An element's only child, in a cloned subtree, fills the empty Text the
+// clone carries: text writes it, and anything else, or nothing, replaces it.
+function soleChildren(host) {
+  const value = signal("one");
+  const empty = "", nothing = null, word = "plain", number = 7;
+  const dispose = mount(host, () => <table><tbody><tr>
+    <td class="live">{value()}</td>
+    <td class="empty">{empty}</td>
+    <td class="nothing">{nothing}</td>
+    <td class="word">{word}</td>
+    <td class="number">{number}</td>
+    <td class="element">{<b>bold</b>}</td>
+  </tr></tbody></table>);
+  try {
+    const cell = name => host.querySelector("td." + name);
+    const shape = name => [...cell(name).childNodes].map(node => node.nodeName + ":" + (node.data ?? node.textContent)).join("|");
+    check(shape("live") === "#text:one", "live text did not fill its cell: " + shape("live"));
+    check(cell("empty").childNodes.length === 0, "an empty string left a node: " + shape("empty"));
+    check(cell("nothing").childNodes.length === 0, "null left a node: " + shape("nothing"));
+    check(shape("word") === "#text:plain" && shape("number") === "#text:7", "static text did not fill its cell");
+    check(shape("element") === "B:bold", "an element did not replace the empty Text: " + shape("element"));
+    const text = cell("live").firstChild;
+    value.set("two");
+    check(cell("live").firstChild === text && text.data === "two", "a text update replaced the node");
+    value.set(<i>node</i>);
+    check(shape("live") === "I:node", "an element did not replace text: " + shape("live"));
+    value.set(null);
+    check(cell("live").childNodes.length === 0, "null left content: " + shape("live"));
+    value.set("back");
+    check(shape("live") === "#text:back", "text after nothing did not show: " + shape("live"));
+  } finally { dispose(); }
+}
+
 export async function observeControl(host) {
   await statusBranches(host);
   eachRows(host);
   showBranches(host);
   refusals(host);
+  soleChildren(host);
   return true;
 }

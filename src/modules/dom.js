@@ -87,6 +87,9 @@ let activation = null;
 // its text binding, if any.
 let preparingRow = null;
 let preparingText = null;
+// Whether the keyed list whose rows are being built is in the document's
+// own tree, where every event on its nodes passes the document first.
+let rowsInDocument = false;
 const slotRows = new WeakMap();
 const slotOwnerWatches = new WeakMap();
 // Whether any slot window has watched a node. Until one has, attaching work
@@ -930,12 +933,17 @@ export function cloneRef(node, reference) {
 }
 
 // A hole that is its element's only child fills the element.
+// The element's only child is the empty Text the clone carries for it.
 export function cloneInsert(parent, value) {
-  if (value == null || typeof value === "boolean") return;
+  const placeholder = parent.firstChild;
   if (isText(value)) {
-    parent.textContent = String(value);
+    const text = String(value);
+    if (text !== "") placeholder.data = text;
+    else placeholder.remove();
     return;
   }
+  placeholder.remove();
+  if (value == null || typeof value === "boolean") return;
   const savedPosition = position, savedAnchor = anchor;
   position = parent;
   anchor = null;
@@ -952,8 +960,8 @@ export function cloneInsertFn(parent, text, read) {
   position = parent;
   anchor = null;
   try {
-    if (text) appendText(parent, read);
-    else runFirst(new SoleRange(parent, read));
+    if (text) appendText(parent, read, null, parent.firstChild);
+    else runFirst(new SoleRange(parent, read, parent.firstChild));
   } finally {
     position = savedPosition;
     anchor = savedAnchor;
@@ -1046,10 +1054,11 @@ function append(parent, value) {
 
 // The compiler proves the result is a string. Evaluating it can still read
 // other signals or create owned work through a getter or coercion.
-function appendText(parent, read, claimedText = null) {
+// placeholder: an empty Text already in place, used as the binding's node.
+function appendText(parent, read, claimedText = null, placeholder = null) {
   if (preparingRow !== null && activeScope === preparingRow) preparingText = parent;
-  const text = claimedText || document.createTextNode("");
-  if (!claimedText) put(parent, text);
+  const text = claimedText || placeholder || document.createTextNode("");
+  if (!claimedText && !placeholder) put(parent, text);
   const owner = scopeHere();
   let releaseBranch;
   let indexed = false;
@@ -1234,12 +1243,13 @@ function appendRange(parent, read, start, end) {
 // the element, and whoever removes the element releases what is attached to
 // them. One object per range: its evaluation and writes are methods.
 class SoleRange extends Computation {
-  constructor(parent, read) {
+  // placeholder: the empty Text the clone carries, which text fills.
+  constructor(parent, read, placeholder) {
     super(read, true, scopeHere(), parent);
     this.parent = parent;
     this.branch = null;
     this.staged = null;
-    this.text = null;
+    this.text = placeholder;
     this.list = null;
     this.lazyScope = true;
   }
@@ -1762,6 +1772,8 @@ function appendKeyed(parent, descriptor) {
     const placed = new Array(middle);
     const errors = [];
     if (fresh) {
+      const previousInDocument = rowsInDocument;
+      rowsInDocument = first.isConnected && first.getRootNode() === document;
       try {
         for (let i = start; i <= newEnd; i++) {
           if (fresh !== middle && rows.get(keys[i]) !== PENDING_ROW) continue;
@@ -1773,6 +1785,8 @@ function appendKeyed(parent, descriptor) {
         for (let i = start; i <= newEnd; i++) if (rows.get(keys[i]) === PENDING_ROW) rows.delete(keys[i]);
         for (const row of placed) if (row) removeRow(row, errors);
         throw error;
+      } finally {
+        rowsInDocument = previousInDocument;
       }
     }
 
@@ -2237,9 +2251,22 @@ function attachListener(node, name, listener, claimed) {
   // listener per event type, so no function is made per element. A second
   // handler of the same type on one node gets its own function.
   const key = eventKey(event);
-  if (node[key.listener] === undefined) {
-    node[key.listener] = listener;
+  if (node[key.listener] === undefined && node[key.pending] === undefined) {
     node[key.owner] = owner;
+    // A keyed row of a list in the document registers nothing yet: the
+    // first event of this type that passes the document adds the listener
+    // to the nodes on its path, before the event reaches them. The DOM reads
+    // a node's listeners when the event arrives there, so the handler runs
+    // in its native place. Most rows never see most events.
+    if (!claimed && owner && preparingRow !== null && rowsInDocument) {
+      node[key.pending] = listener;
+      if (!key.installing) {
+        key.installing = true;
+        document.addEventListener(event, key.install, true);
+      }
+      return;
+    }
+    node[key.listener] = listener;
     if (claimed) afterSetup("listeners", () => listen(node, event, key.handler, owner, key));
     else listen(node, event, key.handler, owner, key);
     return;
@@ -2273,9 +2300,21 @@ function eventKey(type) {
   let key = eventKeys.get(type);
   if (!key) {
     const listener = Symbol(`saba.on.${type}`), owner = Symbol(`saba.scope.${type}`);
+    const pending = Symbol(`saba.pending.${type}`);
     key = {
       listener,
       owner,
+      pending,
+      installing: false,
+      install(event) {
+        for (let node = event.target; node; node = node.parentNode) {
+          const waiting = node[pending];
+          if (waiting === undefined) continue;
+          node[pending] = undefined;
+          node[listener] = waiting;
+          node.addEventListener(type, key.handler);
+        }
+      },
       handler(event) {
         const scope = this[owner];
         if (scope?.disposed) return;

@@ -4,9 +4,66 @@ let activeScope = null;
 // The scopes rooted on a node: one scope, or a Set of several, kept on the
 // node itself.
 const scopesKey = Symbol("saba.scopes");
-// True on a node that has had scopes, cleanups, refs or an empty Text kept
-// on it. Disposal reads this one property on every other node.
+// Set on a node that has had scopes, cleanups, refs or an empty Text kept on
+// it, and on a node made while a keyed row was built or updated. Disposal
+// reads this one property on every other node. Its value is that row, or
+// true.
 const ownedKey = Symbol("saba.owned");
+
+// A keyed row's nodes are released with its scope: everything its own
+// scopes attached to them stops with that scope, so removing the row needs no
+// walk over its nodes. Something from outside the row can still attach to
+// them: a node made elsewhere and handed to the row, a ref owned by another
+// component, or update(), mount() and template attachment on one of its
+// elements. Each of those marks the row foreign, and a foreign row is walked.
+//
+// The row being built or updated where the current code runs, or null.
+// A lazy scope (a function) carries the row it belongs to as .row.
+const UNKNOWN_ROW = Object.freeze({foreign: true});
+// Set once a node is handed to a row from code whose row is unknown: from
+// then on every row is walked.
+let everyRowForeign = false;
+
+function contextRow() {
+  const scope = activeScope;
+  if (scope === null || scope === undefined) return null;
+  if (typeof scope === "function") return scope.row === undefined ? UNKNOWN_ROW : scope.row;
+  if (scope.lazyScope === true) return scope.owner ? scope.owner.row : null;
+  return scope.row === undefined ? null : scope.row;
+}
+
+function markOwned(node) {
+  if (node[ownedKey] === undefined) node[ownedKey] = true;
+}
+
+// Stamp a node made here with the row it belongs to.
+function stampRow(node) {
+  const row = contextRow();
+  if (row !== null && row !== UNKNOWN_ROW) node[ownedKey] = row;
+}
+
+// A node handed to append(): one made outside the current row marks the row.
+function checkHandedNode(node) {
+  const row = contextRow();
+  if (row === null) return;
+  if (row === UNKNOWN_ROW) everyRowForeign = true;
+  else if (node[ownedKey] !== row) row.foreign = true;
+}
+
+// Work attached from outside to a node: mark every row the node is in.
+function markRowsAround(node) {
+  for (let current = node; current; current = current.parentNode) {
+    const scopes = current[scopesKey];
+    if (scopes === undefined) continue;
+    if (scopes instanceof Set) {
+      for (const scope of scopes) if (scope.row) scope.row.foreign = true;
+    } else if (scopes.row) scopes.row.foreign = true;
+  }
+}
+
+function rowNeedsWalk(row) {
+  return row.foreign || everyRowForeign;
+}
 const nodeRefs = new WeakMap();
 const references = new WeakMap();
 const styles = new Map();
@@ -69,7 +126,7 @@ function addRootOwner(node, scope) {
 
 function addNodeScope(node, scope) {
   const scopes = node[scopesKey];
-  node[ownedKey] = true;
+  markOwned(node);
   if (scopes === undefined) node[scopesKey] = scope;
   else if (scopes instanceof Set) scopes.add(scope);
   else if (scopes !== scope) node[scopesKey] = new Set([scopes, scope]);
@@ -170,7 +227,7 @@ function adopt(item, scope, node) {
   if (node) {
     if (slotWatching && !scope?.slotBinding) slotOwnerWatches.get(node)?.();
     const cleanups = node[cleanupsKey];
-    node[ownedKey] = true;
+    markOwned(node);
     if (cleanups === undefined) node[cleanupsKey] = item;
     else if (cleanups instanceof Set) cleanups.add(item);
     else node[cleanupsKey] = new Set([cleanups, item]);
@@ -650,6 +707,7 @@ function ownedEffect(callback) {
     if (stopped || owner?.disposed) return owner;
     return scope = createScope(owner);
   };
+  current.row = owner ? owner.row ?? null : null;
   const stopRun = own(() => {
     stopped = true;
     const errors = release();
@@ -804,6 +862,7 @@ export function clone(t, values) {
   t.sites ||= specSites(t.spec, [], []);
   const space = namespaceFor(t.spec[0], position);
   const root = space === html ? document.importNode(t.proto, true) : specNode(t.spec, document, space);
+  stampRow(root);
   const sites = t.sites;
   const nodes = new Array(sites.length);
   for (let i = 0; i < sites.length; i++) nodes[i] = siteNode(root, sites[i].path);
@@ -827,6 +886,7 @@ export function cloneBuilt(t, build) {
   if (!t.proto) prepareTemplate(t);
   const space = namespaceFor(t.spec[0], position);
   const root = space === html ? document.importNode(t.proto, true) : specNode(t.spec, document, space);
+  stampRow(root);
   try {
     build(root);
     return root;
@@ -966,6 +1026,7 @@ function append(parent, value) {
   if (Array.isArray(value)) {
     for (const item of value) append(parent, item);
   } else if (value instanceof Node) {
+    checkHandedNode(value);
     put(parent, value);
   } else if (isText(value)) {
     put(parent, document.createTextNode(String(value)));
@@ -995,7 +1056,9 @@ function appendText(parent, read, claimedText = null) {
   track(() => {
     let staged, value;
     try {
-      value = withContext(() => staged ||= createScope(owner), position, read);
+      const stage = () => staged ||= createScope(owner);
+      stage.row = owner ? owner.row ?? null : null;
+      value = withContext(stage, position, read);
     } catch (error) {
       if (staged) disposeScope(staged, []);
       throw error;
@@ -1021,7 +1084,7 @@ function appendText(parent, read, claimedText = null) {
     // normalize() may have detached the sole empty Text. Keep that position
     // owned until the next nonempty value or a managed replacement.
     if (!value && !indexed) {
-      parent[ownedKey] = true;
+      markOwned(parent);
       parent[emptyTextKey] = text;
       indexed = true;
     } else if (value && indexed && (text.parentNode || !parent.firstChild)) {
@@ -1085,6 +1148,7 @@ function appendRange(parent, read, start, end) {
   // One evaluation's state. Evaluations of one range never overlap.
   let staged = null, fragment, value, nextList, freshText;
   const stage = () => staged ||= createScope(owner);
+  stage.row = owner ? owner.row ?? null : null;
   const build = () => {
     fragment = document.createDocumentFragment();
     nextList = untrack(() => append(fragment, value));
@@ -1419,6 +1483,8 @@ class Row {
     // rows of that update's middle.
     this.pass = 0;
     this.position = 0;
+    // Something from outside the row has attached to its nodes.
+    this.foreign = false;
     this.value = record;
     this.version = 0;
     this.sinks = null;
@@ -1435,6 +1501,7 @@ function setRecord(row, record) {
 function prepareRow(record, renderRow, owner) {
   const scope = createScope(owner);
   const row = new Row(record, scope);
+  scope.row = row;
   const read = () => {
     observe(row);
     return row.value;
@@ -1462,13 +1529,15 @@ function prepareRow(record, renderRow, owner) {
     }
     const first = document.createComment("row");
     const last = document.createComment("/row");
+    // A row of several nodes is walked when it goes.
+    row.foreign = true;
     rangeEnds.set(first, last);
     fragment = document.createDocumentFragment();
     fragment.append(first);
     withContext(scope, position, () => append(fragment, value));
     fragment.append(last);
     scope.roots = [first, last];
-    first[ownedKey] = true;
+    markOwned(first);
     first[scopesKey] = scope;
     row.first = first;
     row.last = last;
@@ -1486,6 +1555,7 @@ function prepareRow(record, renderRow, owner) {
 // A row's scope and node owners are released; its nodes stay where they are.
 function releaseRow(row, errors) {
   disposeScope(row.scope, errors);
+  if (!rowNeedsWalk(row)) return;
   if (row.first === row.last) {
     disposeNodes([row.first], errors);
     return;
@@ -1529,7 +1599,7 @@ function removeBetween(first, last) {
 function removeRow(row, errors) {
   disposeScope(row.scope, errors);
   if (row.first === row.last) {
-    disposeNodes([row.first], errors);
+    if (rowNeedsWalk(row)) disposeNodes([row.first], errors);
     row.first.remove();
     return;
   }
@@ -2058,6 +2128,7 @@ export function jsx(tag, properties, ...children) {
     : space === html
     ? document.createElement(tag)
     : document.createElementNS(space, tag);
+  stampRow(node);
   try {
     const inputs = elementAttributes(node, props, false);
     withContext(activeScope, tag === Fragment ? position : node, () => {
@@ -2121,6 +2192,7 @@ export function prepareSlotBindings(element, text, renderRow, record, write) {
 }
 
 export function ownSlotWindow(host, dispose) {
+  markRowsAround(host);
   return own(dispose, scopeHere(), host);
 }
 
@@ -2218,6 +2290,7 @@ function eventKey(type) {
 
 // The template entry preflights all markers before invoking these bridges.
 export function templateElement(element, props = {}) {
+  markRowsAround(element);
   const inputs = elementAttributes(element, props, true);
   for (const [name, value] of inputs) attachAttribute(element, name, value, true);
   captureRef(props.ref, element);
@@ -2226,10 +2299,12 @@ export function templateElement(element, props = {}) {
 
 export function templateRange(start, end, value) {
   const read = value?.type === bindingType ? value.read : () => value;
+  markRowsAround(start);
   withContext(activeScope, start.parentNode, () => appendRange(start.parentNode, read, start, end));
 }
 
 export function templateRoot(host, setup, ready) {
+  markRowsAround(host);
   const scope = createScope(scopeHere());
   scope.roots = [host];
   addRootOwner(host, scope);
@@ -2299,6 +2374,8 @@ function createScope(parent) {
     pending: null,
     mounted: false,
     disposed: false,
+    // The keyed row this scope belongs to, or null.
+    row: parent ? parent.row ?? null : null,
   };
   if (parent) (parent.children ||= new Set()).add(scope);
   return scope;
@@ -2372,7 +2449,12 @@ function captureRef(reference, node) {
   }
 
   state.node = node;
-  node[ownedKey] = true;
+  markOwned(node);
+  // A ref owned outside the row it is bound in.
+  const row = contextRow();
+  if (row === UNKNOWN_ROW) everyRowForeign = true;
+  else if (row !== null && state.owner.row !== row) row.foreign = true;
+  markRowsAround(node);
   if (!nodeRefs.has(node)) {
     nodeRefs.set(node, new Set());
   }
@@ -2552,7 +2634,7 @@ function disposeNodeTrees(nodes, errors) {
 
 function disposeNodeTree(node, errors) {
   const child = node.firstChild;
-  if (node[ownedKey] === true && node[emptyTextKey]) {
+  if (node[ownedKey] !== undefined && node[emptyTextKey]) {
     // The snapshot includes an owned empty Text detached by normalize().
     disposeNodeTrees(childrenToDispose(node), errors);
   } else if (child && child.nextSibling) {
@@ -2567,7 +2649,7 @@ function disposeNodeTree(node, errors) {
 }
 
 function disposeNodeOwners(node, errors) {
-  if (node[ownedKey] !== true) return;
+  if (node[ownedKey] === undefined) return;
   const scopes = node[scopesKey];
   if (scopes instanceof Set) {
     for (const scope of [...scopes]) disposeScopeTree(scope, errors);
@@ -2606,6 +2688,7 @@ function resolveElement(target) {
 // Replacing a region disposes its previous components and mounts its new ones.
 export function update(target, content) {
   target = resolveElement(target);
+  markRowsAround(target);
   const fragment = document.createDocumentFragment();
   withContext(activeScope, target, () => append(fragment, content));
 
@@ -2637,6 +2720,7 @@ export function onCleanup(callback) {
 
 export function mount(parent, Component, properties = {}) {
   parent = resolveElement(parent);
+  markRowsAround(parent);
 
   const content = document.createDocumentFragment();
   withContext(activeScope, parent, () => append(content, jsx(Component, properties)));

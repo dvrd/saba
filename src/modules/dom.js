@@ -1534,17 +1534,23 @@ function removeRow(row, errors) {
   row.last.remove();
 }
 
-function appendRowNodes(fragment, row) {
-  if (row.first === row.last) {
-    fragment.append(row.first);
-    return;
+// New rows from..to-1 go in, in order, before a node. Each goes straight to
+// its place: through a fragment every node would be moved twice. They are
+// activated together once all are in.
+function insertRows(rows, from, to, before) {
+  const parent = before.parentNode;
+  const inserted = waitingScopes ? [] : null;
+  for (let i = from; i < to; i++) {
+    const row = rows[i];
+    for (let node = row.first; node;) {
+      const following = node.nextSibling;
+      parent.insertBefore(node, before);
+      if (inserted) inserted.push(node);
+      if (node === row.last) break;
+      node = following;
+    }
   }
-  for (let node = row.first; node;) {
-    const following = node.nextSibling;
-    fragment.append(node);
-    if (node === row.last) break;
-    node = following;
-  }
+  if (inserted && before.isConnected) activate(inserted);
 }
 
 function placeRow(row, before, added) {
@@ -1661,13 +1667,7 @@ function appendKeyed(parent, descriptor) {
             for (const row of rows.values()) releaseRow(row, errors);
             removeBetween(first, last);
           }
-          if (count > 0) {
-            const fragment = document.createDocumentFragment();
-            for (let i = 0; i < count; i++) appendRowNodes(fragment, ordered[i]);
-            const inserted = waitingScopes ? [...fragment.childNodes] : null;
-            last.before(fragment);
-            if (inserted && last.isConnected) activate(inserted);
-          }
+          if (count > 0) insertRows(ordered, 0, count, last);
         } else {
           for (const [key, row] of rows) if (!next.has(key)) removeRow(row, errors);
           // Kept rows that already appear in the requested relative order
@@ -1682,13 +1682,7 @@ function appendKeyed(parent, descriptor) {
           const placeRun = (end) => {
             if (runStart < 0) return;
             if (runStart === end) placeRow(ordered[end], before, true);
-            else {
-              const fragment = document.createDocumentFragment();
-              for (let r = end; r <= runStart; r++) appendRowNodes(fragment, ordered[r]);
-              const inserted = waitingScopes ? [...fragment.childNodes] : null;
-              before.parentNode.insertBefore(fragment, before);
-              if (inserted && before.isConnected) activate(inserted);
-            }
+            else insertRows(ordered, end, runStart + 1, before);
             runStart = -1;
           };
           for (let i = count - 1; i >= 0; i--) {

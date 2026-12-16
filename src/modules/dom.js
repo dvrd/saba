@@ -23,7 +23,10 @@ const svg = "http://www.w3.org/2000/svg";
 const math = "http://www.w3.org/1998/Math/MathML";
 let position = null;
 let activation = null;
+// While a keyed row is built: its scope, and the element whose sole child is
+// its text binding, if any.
 let preparingRow = null;
+let preparingText = null;
 const slotRows = new WeakMap();
 const slotOwnerWatches = new WeakMap();
 let describingSlot = false;
@@ -175,6 +178,8 @@ function stopOwned(item) {
 // reuses them: an evaluation that reads the same sources in the same order, as
 // almost every one does, allocates nothing for them.
 let evaluations = 0;
+// A computation's dependencies before its first read. Never written.
+const NO_DEPS = Object.freeze([]);
 
 function observe(source) {
   const node = tracking;
@@ -193,11 +198,15 @@ function observe(source) {
     (node.replaced ||= []).push(deps[index]);
     deps[index] = source;
     node.depVersions[index] = source.version;
+  } else if (deps === NO_DEPS) {
+    // Most computations read one source: an array of one, not of sixteen.
+    node.deps = [source];
+    node.depVersions = [source.version];
   } else {
     deps.push(source);
     node.depVersions.push(source.version);
   }
-  if (node.effect || node.sinks?.size) connect(source, node);
+  if (node.effect || node.sinks !== null) connect(source, node);
 }
 
 // Drop what the last evaluation no longer read.
@@ -215,28 +224,44 @@ function settleDeps(node) {
   }
 }
 
+// A source's readers: null, the one reader, or a Set of several. Most
+// sources have one reader and need no Set.
 function connect(source, sink) {
-  const sinks = source.sinks ||= new Set();
-  if (sinks.has(sink)) return;
-  const wake = sinks.size === 0 && source.deps !== undefined && !source.disposed;
-  sinks.add(sink);
-  if (wake) {
-    for (const input of source.deps) connect(input, source);
+  const sinks = source.sinks;
+  if (sinks === null) {
+    source.sinks = sink;
+    if (source.deps !== undefined && !source.disposed) {
+      for (const input of source.deps) connect(input, source);
+    }
+  } else if (sinks instanceof Set) {
+    sinks.add(sink);
+  } else if (sinks !== sink) {
+    source.sinks = new Set([sinks, sink]);
   }
 }
 
 function disconnect(source, sink) {
   const sinks = source.sinks;
-  if (sinks && sinks.delete(sink) && !sinks.size && source.deps !== undefined) {
+  if (sinks === sink) source.sinks = null;
+  else if (sinks instanceof Set && sinks.delete(sink)) {
+    if (sinks.size === 0) source.sinks = null;
+  } else return;
+  if (source.sinks === null && source.deps !== undefined) {
     for (const input of source.deps) disconnect(input, source);
   }
+}
+
+function invalidateSinks(sinks, level) {
+  if (sinks === null) return;
+  if (sinks instanceof Set) for (const sink of sinks) invalidate(sink, level);
+  else invalidate(sinks, level);
 }
 
 function invalidate(node, level) {
   if (node.disposed || node.state >= level) return;
   node.state = level;
   if (node.effect) pendingEffects.add(node);
-  else if (node.sinks) for (const sink of node.sinks) invalidate(sink, CHECK);
+  else invalidateSinks(node.sinks, CHECK);
 }
 
 function evaluate(node) {
@@ -272,7 +297,7 @@ function evaluate(node) {
 function refresh(node) {
   if (node.running) throw new Error("Reactive dependency cycle.");
   if (node.disposed) return;
-  if (node.state === CLEAN && (node.sinks?.size || node.epoch === revision)) return;
+  if (node.state === CLEAN && (node.sinks !== null || node.epoch === revision)) return;
   if (node.state !== DIRTY) {
     node.state = CLEAN;
     node.epoch = revision;
@@ -408,7 +433,7 @@ function changed(source) {
     runningEffect.wroteFlush = flushId;
     runningEffect.wrotePass = flushPass;
   }
-  if (source.sinks) for (const sink of source.sinks) invalidate(sink, DIRTY);
+  invalidateSinks(source.sinks, DIRTY);
   flush();
 }
 
@@ -462,7 +487,7 @@ export function selector(source) {
   const wake = (key) => {
     const entry = keys.get(key);
     if (!entry) return;
-    if (entry.sinks?.size) changed(entry);
+    if (entry.sinks !== null) changed(entry);
     else keys.delete(key);
   };
   track(() => {
@@ -474,7 +499,7 @@ export function selector(source) {
     wake(previous);
     wake(next);
     if (keys.size > swept) {
-      for (const [key, entry] of keys) if (!entry.sinks?.size) keys.delete(key);
+      for (const [key, entry] of keys) if (entry.sinks === null) keys.delete(key);
       swept = Math.max(64, keys.size * 2);
     }
   });
@@ -496,8 +521,8 @@ class Computation {
     this.scope = owner;
     this.target = target;
     this.position = position;
-    this.deps = [];
-    this.depVersions = [];
+    this.deps = NO_DEPS;
+    this.depVersions = NO_DEPS;
     this.depCount = 0;
     this.replaced = null;
     this.mark = 0;
@@ -530,8 +555,8 @@ class Computation {
     pendingEffects.delete(this);
     for (const input of this.deps) disconnect(input, this);
     if (this.replaced) for (const input of this.replaced) disconnect(input, this);
-    this.deps.length = 0;
-    this.depVersions.length = 0;
+    this.deps = NO_DEPS;
+    this.depVersions = NO_DEPS;
     this.replaced = null;
     this.callback = null;
     this.owner = null;
@@ -948,7 +973,7 @@ function append(parent, value) {
 // The compiler proves the result is a string. Evaluating it can still read
 // other signals or create owned work through a getter or coercion.
 function appendText(parent, read, claimedText = null) {
-  if (preparingRow && activeScope === preparingRow.scope) preparingRow.textParent = parent;
+  if (preparingRow !== null && activeScope === preparingRow) preparingText = parent;
   const text = claimedText || document.createTextNode("");
   if (!claimedText) put(parent, text);
   const owner = scopeHere();
@@ -1341,7 +1366,7 @@ export function Show(props) {
 }
 
 function passiveTextRoot(value, scope, effectsBefore) {
-  if (!value || value !== preparingRow.textParent || value.nodeType !== Node.ELEMENT_NODE ||
+  if (!value || value !== preparingText || value.nodeType !== Node.ELEMENT_NODE ||
       value.parentNode || value.firstChild !== value.lastChild || value.firstChild?.nodeType !== Node.TEXT_NODE) {
     return false;
   }
@@ -1356,20 +1381,55 @@ function freshElementRoot(value) {
   return value?.nodeType === Node.ELEMENT_NODE && !value.parentNode;
 }
 
+// A keyed row. It is also the source its record is read from: the row
+// function gets read(), and a kept row whose record changes is written with
+// setRecord().
+class Row {
+  constructor(record, scope) {
+    this.first = null;
+    this.last = null;
+    this.scope = scope;
+    this.index = -1;
+    this.value = record;
+    this.version = 0;
+    this.sinks = null;
+    this.mark = 0;
+  }
+}
+
+function setRecord(row, record) {
+  if (Object.is(row.value, record)) return;
+  row.value = record;
+  changed(row);
+}
+
 function prepareRow(record, renderRow, owner) {
   const scope = createScope(owner);
-  const current = signal(record);
+  const row = new Row(record, scope);
+  const read = () => {
+    observe(row);
+    return row.value;
+  };
   let fragment;
-  const previous = preparingRow;
+  const previous = preparingRow, previousText = preparingText;
+  const previousScope = activeScope;
   const effectsBefore = activation?.effects.length;
-  preparingRow = {scope, textParent: null};
+  preparingRow = scope;
+  preparingText = null;
   try {
-    const value = withContext(scope, position, () => renderRow(() => current()));
+    activeScope = scope;
+    let value;
+    try {
+      value = renderRow(read);
+    } finally {
+      activeScope = previousScope;
+    }
     // One element built by the row bounds it without range markers.
     if (passiveTextRoot(value, scope, effectsBefore) || freshElementRoot(value)) {
       scope.roots = [value];
       addRootOwner(value, scope);
-      return {first: value, last: value, current, scope};
+      row.first = row.last = value;
+      return row;
     }
     const first = document.createComment("row");
     const last = document.createComment("/row");
@@ -1380,13 +1440,16 @@ function prepareRow(record, renderRow, owner) {
     fragment.append(last);
     scope.roots = [first, last];
     first[scopesKey] = scope;
-    return { first, last, current, scope };
+    row.first = first;
+    row.last = last;
+    return row;
   } catch (error) {
     disposeScope(scope, []);
     if (fragment) disposeNodes([...fragment.childNodes], []);
     throw error;
   } finally {
     preparingRow = previous;
+    preparingText = previousText;
   }
 }
 
@@ -1441,19 +1504,32 @@ function removeRow(row, errors) {
   row.last.remove();
 }
 
+function appendRowNodes(fragment, row) {
+  if (row.first === row.last) {
+    fragment.append(row.first);
+    return;
+  }
+  for (let node = row.first; node;) {
+    const following = node.nextSibling;
+    fragment.append(node);
+    if (node === row.last) break;
+    node = following;
+  }
+}
+
 function placeRow(row, before, added) {
   if (row.last.nextSibling === before) return;
   const parent = before.parentNode;
-  const inserted = [];
+  const inserted = added && waitingScopes ? [] : null;
   for (let node = row.first; node;) {
     const next = node.nextSibling;
-    if (added) inserted.push(node);
+    if (inserted) inserted.push(node);
     if (!added && parent.moveBefore) parent.moveBefore(node, before);
     else parent.insertBefore(node, before);
     if (node === row.last) break;
     node = next;
   }
-  if (added && before.isConnected) activate(inserted);
+  if (inserted && before.isConnected) activate(inserted);
 }
 
 // positions[i] is the previous index of the row requested at i, or -1 for a
@@ -1508,29 +1584,38 @@ function appendKeyed(parent, descriptor) {
   );
   track(() => {
     const { items, keyOf, renderRow } = configuration();
-    const records = Array.from(typeof items === "function" ? items() : items);
-    const keys = records.map(keyOf);
-    const seen = new Set();
-    for (const key of keys) {
+    const source = typeof items === "function" ? items() : items;
+    const records = Array.isArray(source) ? source : Array.from(source);
+    const count = records.length;
+    const keys = new Array(count);
+    // Key to row, for the rows kept; a new row is entered once it is built.
+    const next = new Map();
+    let kept = 0;
+    for (let i = 0; i < count; i++) {
+      const key = keyOf(records[i]);
       if (typeof key !== "string" && !Number.isFinite(key)) {
         throw new TypeError("A row key must be a string or finite number.");
       }
-      if (seen.has(key)) throw new Error(`Duplicate row key: ${key}`);
-      seen.add(key);
+      if (next.has(key)) throw new Error(`Duplicate row key: ${key}`);
+      const row = rows.get(key);
+      if (row !== undefined) kept++;
+      next.set(key, row);
+      keys[i] = key;
     }
     untrack(() => {
-      const next = new Map(), added = new Set(), errors = [];
+      const ordered = new Array(count), fresh = new Uint8Array(count), errors = [];
       try {
-        for (let i = 0; i < keys.length; i++) {
-          let row = rows.get(keys[i]);
-          if (!row) {
+        for (let i = 0; i < count; i++) {
+          let row = next.get(keys[i]);
+          if (row === undefined) {
             row = prepareRow(records[i], renderRow, owner);
-            added.add(row);
+            fresh[i] = 1;
+            next.set(keys[i], row);
           }
-          next.set(keys[i], row);
+          ordered[i] = row;
         }
       } catch (error) {
-        for (const row of added) removeRow(row, errors);
+        for (let i = 0; i < count; i++) if (fresh[i]) removeRow(ordered[i], errors);
         throw error;
       }
 
@@ -1538,59 +1623,60 @@ function appendKeyed(parent, descriptor) {
       const selection = focused?.selectionStart != null
         ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection]
         : null;
-      // Retained rows that already appear in the requested relative order
-      // stay where they are. Only the others move, so a focused row is not
-      // detached unless its own position changes relative to its neighbours.
-      const previous = new Map();
-      for (const key of rows.keys()) if (next.has(key)) previous.set(key, previous.size);
-      const settled = stableRows(keys.map(key => previous.has(key) ? previous.get(key) : -1));
       batch(() => {
-        if (previous.size === 0 && rows.size > 0) {
-          // No row stays: release them all, then take their nodes out at once.
-          for (const row of rows.values()) releaseRow(row, errors);
-          removeBetween(first, last);
+        if (kept === 0) {
+          // No row stays: release them all, take their nodes out at once and
+          // put the new rows in as one fragment.
+          if (rows.size > 0) {
+            for (const row of rows.values()) releaseRow(row, errors);
+            removeBetween(first, last);
+          }
+          if (count > 0) {
+            const fragment = document.createDocumentFragment();
+            for (let i = 0; i < count; i++) appendRowNodes(fragment, ordered[i]);
+            const inserted = waitingScopes ? [...fragment.childNodes] : null;
+            last.before(fragment);
+            if (inserted && last.isConnected) activate(inserted);
+          }
         } else {
           for (const [key, row] of rows) if (!next.has(key)) removeRow(row, errors);
-        }
-        // Consecutive new rows go in as one fragment and are activated once.
-        let before = last, run = null, runBefore = null;
-        const placeRun = () => {
-          if (!run) return;
-          if (run.length === 1) {
-            placeRow(run[0], runBefore, true);
-            run = null;
-            return;
-          }
-          const fragment = document.createDocumentFragment(), inserted = [];
-          for (let r = run.length - 1; r >= 0; r--) {
-            for (let node = run[r].first; node;) {
-              const following = node.nextSibling;
-              inserted.push(node);
-              fragment.append(node);
-              if (node === run[r].last) break;
-              node = following;
+          // Kept rows that already appear in the requested relative order
+          // stay where they are. Only the others move, so a focused row is
+          // not detached unless its own position changes relative to its
+          // neighbours.
+          const positions = new Int32Array(count);
+          for (let i = 0; i < count; i++) positions[i] = fresh[i] ? -1 : ordered[i].index;
+          const settled = stableRows(positions);
+          // Consecutive new rows go in as one fragment and are activated once.
+          let before = last, runStart = -1;
+          const placeRun = (end) => {
+            if (runStart < 0) return;
+            if (runStart === end) placeRow(ordered[end], before, true);
+            else {
+              const fragment = document.createDocumentFragment();
+              for (let r = end; r <= runStart; r++) appendRowNodes(fragment, ordered[r]);
+              const inserted = waitingScopes ? [...fragment.childNodes] : null;
+              before.parentNode.insertBefore(fragment, before);
+              if (inserted && before.isConnected) activate(inserted);
             }
-          }
-          runBefore.parentNode.insertBefore(fragment, runBefore);
-          if (runBefore.isConnected) activate(inserted);
-          run = null;
-        };
-        for (let i = keys.length - 1; i >= 0; i--) {
-          const row = next.get(keys[i]);
-          if (added.has(row)) {
-            if (!run) {
-              run = [];
-              runBefore = before;
+            runStart = -1;
+          };
+          for (let i = count - 1; i >= 0; i--) {
+            const row = ordered[i];
+            if (fresh[i]) {
+              if (runStart < 0) runStart = i;
+              if (i === 0 || !fresh[i - 1]) {
+                placeRun(i);
+                before = ordered[i].first;
+              }
+              continue;
             }
-            run.push(row);
-          } else {
-            placeRun();
-            row.current.set(records[i]);
+            setRecord(row, records[i]);
             if (!settled[i]) placeRow(row, before, false);
+            before = row.first;
           }
-          before = row.first;
         }
-        placeRun();
+        for (let i = 0; i < count; i++) ordered[i].index = i;
         rows = next;
       });
       if (focused?.isConnected) {
@@ -1726,7 +1812,26 @@ export function checkedAttribute(name, value, tag = "") {
   return value;
 }
 
+// A name that takes a string as it is: no URL or markup check, no live
+// property, no namespace and no rename.
+const plainNames = new Map();
+
+function plainAttribute(name) {
+  let plain = plainNames.get(name);
+  if (plain === undefined) {
+    const key = name.toLowerCase();
+    plain = name !== "style" && name !== "className" && name !== "htmlFor" && key !== "srcdoc" &&
+      !urlAttributes.has(key) && !liveProperties.has(name) && !name.includes(":") && name !== "xmlns";
+    if (plainNames.size < 1024) plainNames.set(name, plain);
+  }
+  return plain;
+}
+
 function writeAttribute(node, name, value, previous) {
+  if (typeof value === "string" && plainAttribute(name)) {
+    node.setAttribute(name, value);
+    return;
+  }
   if (name === "style") {
     setStyle(node, value, previous);
     return;
@@ -1805,8 +1910,15 @@ class AttributeBinding extends Computation {
 }
 
 // JSX event props use onClick/onPointerDown; DOM listeners use click/pointerdown.
+const eventNames = new Map();
+
 function domEventName(eventProp) {
-  return eventProp.slice(2).toLowerCase();
+  let name = eventNames.get(eventProp);
+  if (name === undefined) {
+    name = eventProp.slice(2).toLowerCase();
+    if (eventNames.size < 256) eventNames.set(eventProp, name);
+  }
+  return name;
 }
 
 export function jsx(tag, properties, ...children) {

@@ -112,6 +112,18 @@ serve :: proc(config: Config) -> (ok: bool) {
 	return core.serve(server)
 }
 
+// The handler's own routes are never prefetched as pages.
+page_mount :: proc(config: Config, allocator: mem.Allocator) -> pages_api.Page_Mount {
+	mount := config.pages
+	if len(config.handler_routes) > 0 {
+		excluded := make([]string, len(config.handler_routes) + len(mount.templates.prefetch_exclude), allocator)
+		copy(excluded, config.handler_routes)
+		copy(excluded[len(config.handler_routes):], mount.templates.prefetch_exclude)
+		mount.templates.prefetch_exclude = excluded
+	}
+	return mount
+}
+
 prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 	config := &state.config
 	for path in config.handler_routes {
@@ -162,7 +174,7 @@ prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 		return false
 	}
 
-	state.pages, valid = pages_api.prepare_pages(config.pages, config.development, allocator, build_modules)
+	state.pages, valid = pages_api.prepare_pages(page_mount(config^, allocator), config.development, allocator, build_modules)
 	if !valid {
 		log.error("Could not prepare pages")
 	}
@@ -396,7 +408,7 @@ rebuild_pages :: proc(data: rawptr) -> (published: bool) {
 		log.error("Page rebuild failed while compiling module mounts; the previous build stays active")
 		return false
 	}
-	next, ready := pages_api.prepare_pages(state.config.pages, true, allocator, mounts)
+	next, ready := pages_api.prepare_pages(page_mount(state.config, allocator), true, allocator, mounts)
 	if !ready {
 		log.error("Page rebuild failed; the previous build stays active")
 		return false

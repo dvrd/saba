@@ -296,6 +296,25 @@ below.
   dynamically: each is resolved as an import from the variant's `module_url`,
   and the file that holds it is preloaded with the files that file imports.
   One that does not resolve fails the build.
+- **Document caching.** A compiled document revalidates by ETag
+  (`private, no-cache` under `authorize`, which still runs on every
+  request), so a return visit or a prefetch is a 304. `Compiled_Page.no_store`
+  answers in full each time, and so does a page with `language` and no
+  `vary`, since a cache could not know what selects it.
+- **Prefetch.** Each generation serves `speculation-rules.json`, and every
+  document names it in a `Speculation-Rules` header, so no inline script is
+  needed. Chromium prefetches a link to one of the build's pages once the
+  pointer rests on it or as it is pressed (eagerness `moderate`). Only page
+  routes match, never `/__saba/` or the application's `handler_routes`, and
+  only as a prefetch, so no page's script runs before the reader opens it.
+  `Template_Build.prefetch_exclude` adds paths (a prefix ends in `/`), a
+  link with `data-saba-no-prefetch` is skipped, and `prefetch = .Off` sends
+  no rules. Other browsers ignore the header.
+- **Page transitions.** The build stylesheet turns on cross-document View
+  Transitions, so moving between the build's pages cross-fades where the
+  browser supports it, and switches at once under
+  `prefers-reduced-motion: reduce`. `view_transitions = .Off` leaves them to
+  the application's CSS.
 - **Data starts.** `Compiled_Page.starts(data, request)` returns the
   same-origin paths the page's script will `get()` as it starts, such as
   `/api/users/42`. It runs after `authorize`. A browser that sends `Sec-CH-UA`

@@ -157,7 +157,6 @@ serve_fixture :: proc(s: ^Browser_Server) {
 					pages = {
 						{
 							path = "/items/[id]",
-							revalidate = true,
 							variants = {
 								{
 									language = "en",

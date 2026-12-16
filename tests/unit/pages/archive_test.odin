@@ -290,14 +290,6 @@ refused_builds_name_their_reason :: proc(t: ^testing.T) {
 				"must be a root-absolute .js path",
 			},
 			{
-				"vary",
-				proc(f: ^Delivery_Fixture) {
-					f.mount.templates.pages[0].revalidate = true
-					f.mount.templates.pages[0].language = proc(_: rawptr, _: ^core.Request) -> string {return "en"}
-				},
-				"requires Vary",
-			},
-			{
 				"limit",
 				proc(f: ^Delivery_Fixture) {f.mount.limits = {max_file_bytes = 16}},
 				"limit 16 bytes",

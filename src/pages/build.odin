@@ -54,7 +54,11 @@ Compiled_Page :: struct {
 	language:   proc(data: rawptr, request: ^Request) -> string,
 	authorize:  proc(data: rawptr, request: ^Request) -> (denial: Response, allowed: bool),
 	data:       rawptr,
-	revalidate: bool, // false means no-store, even with a matching validator
+	// The document revalidates by ETag (private when authorize is set), so a
+	// return visit or a prefetch costs a 304. no_store answers in full each
+	// time. A page with language and no vary is no-store either way: a cache
+	// could not know what selects its representation.
+	no_store:   bool,
 	vary:       string, // headers the application uses to select the representation
 	host:       Page_Host,
 	// HTML added to this page's head, after the build's head.
@@ -86,6 +90,23 @@ STARTS_MAX :: 16
 // before the link is first painted.
 RECOVERY_STYLESHEET_PATH :: "/__saba/recover.css"
 RECOVERY_STYLESHEET :: `@keyframes saba-recover{from{visibility:hidden}to{visibility:visible}}[data-saba-recover]{animation:saba-recover 0s 4s both}`
+// A navigation between two of the build's pages cross-fades; a reader who
+// asks for reduced motion sees the new page at once.
+VIEW_TRANSITION_RULES :: `@view-transition{navigation:auto}@media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}`
+
+// The build's prefetch rules, served as a build file and named by each
+// document's Speculation-Rules header, so no inline script is needed.
+SPECULATION_RULES_PATH :: "/__saba/speculation-rules.json"
+
+Prefetch :: enum {
+	Hover, // a link to a page is prefetched once the pointer rests on it
+	Off,
+}
+
+View_Transitions :: enum {
+	Cross_Fade,
+	Off, // the application's own CSS decides
+}
 
 // Saba writes these itself; an application head may not.
 HEAD_REFUSED :: [?]string{"<title", "<base", "<meta charset", "<html", "</head", "<body"}
@@ -135,6 +156,18 @@ Template_Build :: struct {
 	// POST /__saba/errors, where the server reads each stack back to the
 	// sources through the kept maps and logs it, or hands it to on_report.
 	client_errors:       Client_Error_Reports,
+	// Chromium prefetches a link to one of the build's pages once the pointer
+	// rests on it, or as it is pressed (Speculation Rules, moderate). Only
+	// page routes are named, and only as a prefetch: no page's script runs
+	// before the reader opens it. Other browsers ignore the rules.
+	prefetch:            Prefetch,
+	// Paths never prefetched, beside /__saba/: an exact path, or a prefix
+	// ending in /. The application adds its handler_routes, which a catch-all
+	// page would otherwise cover. A link can opt out with data-saba-no-prefetch.
+	prefetch_exclude:    []string,
+	// Navigations between the build's pages cross-fade (cross-document View
+	// Transitions), except under prefers-reduced-motion.
+	view_transitions:    View_Transitions,
 }
 
 Compiled_Document :: struct {
@@ -142,6 +175,8 @@ Compiled_Document :: struct {
 	// The page's source could not be read, compiled or linked; it answers 503.
 	failed:   bool,
 	variants: map[string]assets.Prepared_Representation,
+	// The URL of the build's prefetch rules; empty without them.
+	speculation_rules: string,
 }
 
 Build_Cache :: struct {
@@ -344,10 +379,6 @@ prepare_templates :: proc(
 				append(&patterns, pattern)
 			}
 			seen[shape] = pattern
-		}
-		if page.revalidate && page.language != nil && page.vary == "" {
-			log.errorf("Compiled page %s: negotiated document revalidation requires Vary", page.path)
-			return false
 		}
 		languages := make(map[string]bool)
 		failed := false
@@ -556,6 +587,13 @@ prepare_templates :: proc(
 	// already left the linker, so nothing of it reaches the bundle.
 	served := make(map[string]string)
 	served[RECOVERY_STYLESHEET_PATH] = RECOVERY_STYLESHEET
+	if config.view_transitions == .Cross_Fade {
+		served[RECOVERY_STYLESHEET_PATH] = RECOVERY_STYLESHEET + VIEW_TRANSITION_RULES
+	}
+	prefetched := config.prefetch == .Hover && len(configs) > len(failed_pages)
+	if prefetched {
+		served[SPECULATION_RULES_PATH] = speculation_rules(configs, failed_pages, config.prefetch_exclude, allocator)
+	}
 	kept_maps := make(map[string]string)
 	if len(pending) > 0 {
 		entries := make([dynamic]string)
@@ -675,11 +713,13 @@ prepare_templates :: proc(
 	for key, document in kept_maps {
 		build.source_maps[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)] = document
 	}
+	rules := fmt.aprintf("%s%s%s", BUILD_PATH, id, SPECULATION_RULES_PATH) if prefetched else ""
 	for pattern, page in configs {
 		build.documents[pattern] = {
-			config   = page,
-			failed   = failed_pages[pattern],
-			variants = make(map[string]assets.Prepared_Representation),
+			config            = page,
+			failed            = failed_pages[pattern],
+			variants          = make(map[string]assets.Prepared_Representation),
+			speculation_rules = rules,
 		}
 	}
 	// Identity first; the encodings of the whole generation then share threads.
@@ -768,7 +808,7 @@ add_legacy_pages :: proc(
 		)
 		variants := make([]Template_Variant, 1, allocator)
 		variants[0] = {language = LEGACY_LANGUAGE}
-		configs[route] = {path = route, variants = variants, revalidate = true}
+		configs[route] = {path = route, variants = variants}
 		if !link_module(linker, start) {
 			log.errorf("Could not link page %s (%s)%s", route, module, ISOLATED_SUFFIX if config.isolate_page_failures else "")
 			if !config.isolate_page_failures {
@@ -1029,6 +1069,9 @@ head_ok :: proc(head: string) -> bool {
 }
 
 build_content_type :: proc(key: string) -> string {
+	if key == SPECULATION_RULES_PATH {
+		return "application/speculationrules+json"
+	}
 	if module_script(key) {
 		return "text/javascript; charset=utf-8"
 	}
@@ -1086,7 +1129,7 @@ serve_document :: proc(request: ^Request, doc: Compiled_Document, development :=
 	}
 	rep := doc.variants[lang]
 	policy := assets.Prepared_Cache_Policy.Revalidate
-	if development || !doc.config.revalidate {
+	if development || doc.config.no_store || (doc.config.language != nil && doc.config.vary == "") {
 		policy = .Private_No_Store if doc.config.authorize != nil else .No_Store
 	} else if doc.config.authorize != nil {
 		policy = .Private_Revalidate
@@ -1102,12 +1145,12 @@ serve_document :: proc(request: ^Request, doc: Compiled_Document, development :=
 		rep = {body = rep.body, content_type = rep.content_type}
 	}
 	if doc.config.starts == nil {
-		return assets.prepared_representation_response(request, &rep, policy, vary)
+		return with_speculation_rules(request, doc, assets.prepared_representation_response(request, &rep, policy, vary))
 	}
 	if vary != "*" {
 		vary = "Sec-CH-UA" if vary == "" else fmt.aprintf("%s, Sec-CH-UA", vary, allocator = request.allocator)
 	}
-	response := assets.prepared_representation_response(request, &rep, policy, vary)
+	response := with_speculation_rules(request, doc, assets.prepared_representation_response(request, &rep, policy, vary))
 	if response.status != .OK || core.header_value(request, "sec-ch-ua") == "" {
 		return response
 	}
@@ -1135,6 +1178,94 @@ serve_document :: proc(request: ^Request, doc: Compiled_Document, development :=
 	headers[len(response.headers)] = {"Link", strings.to_string(link)}
 	response.headers = headers
 	return response
+}
+
+with_speculation_rules :: proc(request: ^Request, doc: Compiled_Document, response: Response) -> Response {
+	if doc.speculation_rules == "" || response.status != .OK {
+		return response
+	}
+	response := response
+	headers := make([]core.Header, len(response.headers) + 1, request.allocator)
+	copy(headers, response.headers)
+	headers[len(response.headers)] = {"Speculation-Rules", fmt.aprintf(`"%s"`, doc.speculation_rules, allocator = request.allocator)}
+	response.headers = headers
+	return response
+}
+
+// One prefetch rule for every page route that built, as URL patterns on the
+// path alone: :name stays a segment, *name is the rest, *name? may be none.
+speculation_rules :: proc(
+	configs: map[string]Compiled_Page,
+	failed: map[string]bool,
+	exclude: []string,
+	allocator: mem.Allocator,
+) -> string {
+	routes := make([dynamic]string, context.temp_allocator)
+	for pattern in configs {
+		if !failed[pattern] {
+			append(&routes, url_pattern(pattern))
+		}
+	}
+	slice.sort(routes[:])
+	excluded := make([dynamic]string, context.temp_allocator)
+	append(&excluded, "/__saba/*")
+	for path in exclude {
+		escaped := url_pattern_literal(path)
+		append(&excluded, strings.concatenate({escaped, "*"}, context.temp_allocator) if strings.has_suffix(path, "/") else escaped)
+	}
+	out := strings.builder_make(allocator)
+	write_any :: proc(out: ^strings.Builder, paths: []string) {
+		strings.write_string(out, `{"or":[`)
+		for path, i in paths {
+			if i > 0 {
+				strings.write_byte(out, ',')
+			}
+			strings.write_string(out, `{"href_matches":{"pathname":`)
+			strings.write_string(out, js_literal(path, context.temp_allocator))
+			strings.write_string(out, "}}")
+		}
+		strings.write_string(out, "]}")
+	}
+	strings.write_string(&out, `{"prefetch":[{"source":"document","where":{"and":[`)
+	write_any(&out, routes[:])
+	strings.write_string(&out, `,{"not":`)
+	write_any(&out, excluded[:])
+	strings.write_string(&out, `},{"not":{"selector_matches":"[data-saba-no-prefetch]"}}]},"eagerness":"moderate"}]}`)
+	return strings.to_string(out)
+}
+
+url_pattern_literal :: proc(path: string) -> string {
+	out := strings.builder_make(context.temp_allocator)
+	for c in path {
+		if strings.contains_rune(`\:*?+(){}`, c) {
+			strings.write_byte(&out, '\\')
+		}
+		strings.write_rune(&out, c)
+	}
+	return strings.to_string(out)
+}
+
+url_pattern :: proc(route: string) -> string {
+	if route == "/" {
+		return "/"
+	}
+	out := strings.builder_make(context.temp_allocator)
+	for segment, i in strings.split(route[1:], "/", context.temp_allocator) {
+		switch {
+		case strings.has_prefix(segment, ":"):
+			// Named by position, so a parameter's name never has to be a valid
+			// pattern name. Chromium refuses regular-expression groups here.
+			fmt.sbprintf(&out, "/:p%d", i)
+		case strings.has_suffix(segment, "?") && strings.has_prefix(segment, "*"):
+			strings.write_string(&out, "{/*}?")
+		case strings.has_prefix(segment, "*"):
+			strings.write_string(&out, "/*")
+		case:
+			strings.write_byte(&out, '/')
+			strings.write_string(&out, url_pattern_literal(segment))
+		}
+	}
+	return strings.to_string(out)
 }
 
 // A root-absolute path the page's own get() could ask for, with nothing that

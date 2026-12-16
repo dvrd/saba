@@ -163,7 +163,7 @@ compiled_templates_build_from_source_text_as_from_files :: proc(t: ^testing.T) {
 		variants := make([]pages.Template_Variant, 1, allocator)
 		variants[0] = variant
 		compiled := make([]pages.Compiled_Page, 1, allocator)
-		compiled[0] = {path = "/welcome", variants = variants, revalidate = true}
+		compiled[0] = {path = "/welcome", variants = variants}
 		return pages.prepare_pages({templates = {pages = compiled}, limits = limits}, false, allocator, mods)
 	}
 	disk, disk_ok := build(from_file, mods, allocator)

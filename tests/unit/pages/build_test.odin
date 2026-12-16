@@ -73,6 +73,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 						},
 					},
 					vary = "Accept-Language",
+					no_store = true,
 					language = proc(data: rawptr, request: ^core.Request) -> string {
 						assert((^string)(data)^ == "hook data")
 						return core.header_value(request, "Accept-Language")
@@ -141,7 +142,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 		allocator = allocator,
 	}
 	sheet, sheet_found := pages.serve_build_asset(&recovery_request, old)
-	testing.expect(t, sheet_found && sheet.status == .OK && string(sheet.body) == pages.RECOVERY_STYLESHEET)
+	testing.expect(t, sheet_found && sheet.status == .OK && string(sheet.body) == pages.RECOVERY_STYLESHEET + pages.VIEW_TRANSITION_RULES)
 	testing.expect_value(t, field(sheet, "Content-Type"), "text/css; charset=utf-8")
 	testing.expect_value(t, field(sheet, "Cache-Control"), "public, max-age=31536000, immutable")
 	testing.expect(t, strings.contains(body, old.build.id))
@@ -260,7 +261,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	// A negotiated page selects its language and enforces access before
 	// checking any validator. Use the actual bytes from this generation.
 	doc_cache := current.build.documents["/items/:id"]
-	doc_cache.config.revalidate = true
+	doc_cache.config.no_store = false
 	doc_cache.config.vary = "Accept-Language"
 	req := core.Request {
 		method    = "GET",
@@ -322,7 +323,6 @@ a_document_preloads_the_data_its_page_starts :: proc(t: ^testing.T) {
 		starts := []string{"/api/inbox?page=1", "https://elsewhere.example/x", "/api/a>b", "/__saba/build/x", "/api/me"}
 		return slice.clone(starts, request.allocator)
 	}
-	compiled[0].revalidate = true
 	starting := fixture
 	starting.mount.templates.pages = compiled
 	cache, ok := delivery_prepare(starting, allocator)
@@ -420,7 +420,6 @@ compiled_documents_fall_back_to_their_default_and_follow_their_policy :: proc(t:
 		escaped,
 	)
 
-	doc.config.revalidate = true
 	doc.config.vary = "Accept-Language"
 	spanish_tag := doc.variants["es"].tag
 	spanish := string(spanish_tag[:])
@@ -430,6 +429,11 @@ compiled_documents_fall_back_to_their_default_and_follow_their_policy :: proc(t:
 	testing.expect(t, strings.has_prefix(field(public, "Vary"), "Accept-Language"))
 	request.headers = {{"Accept-Language", "es"}, {"If-None-Match", spanish}}
 	testing.expect_value(t, pages.serve_document(&request, doc).status, core.HTTP_Status.Not_Modified)
+	// no_store answers in full each time, whatever it declares.
+	doc.config.no_store = true
+	stored := pages.serve_document(&request, doc)
+	testing.expect(t, stored.status == .OK && field(stored, "Cache-Control") == "no-store" && field(stored, "ETag") == "")
+	doc.config.no_store = false
 
 	// Development always sends fresh bytes, whatever the page declares.
 	development := pages.serve_document(&request, doc, true)
@@ -459,4 +463,57 @@ immutable_externals_must_be_https :: proc(t: ^testing.T) {
 	}
 	context.logger = log.nil_logger() // The refusal is reported.
 	testing.expect(t, !pages.link_module(&linker, "/ui/plain.js"), "a plain http:// import was linked as external")
+}
+
+// Every page that built is prefetched on hover, by its route as a path
+// pattern; Saba's own paths and the excluded ones never are. The build
+// stylesheet cross-fades navigations unless they are turned off.
+@(test)
+documents_name_the_builds_prefetch_rules :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	base := fixture.mount.templates.pages[0]
+	compiled := make([]pages.Compiled_Page, 4, allocator)
+	routes := []string{"/", "/items/[id]", "/docs/[...rest]", "/guide/[[...rest]]"}
+	for &page, i in compiled {
+		page = base
+		page.path = routes[i]
+	}
+	prefetching := fixture
+	prefetching.mount.templates.pages = compiled
+	prefetching.mount.templates.prefetch_exclude = {"/docs/api/", "/logout"}
+	cache, ok := delivery_prepare(prefetching, allocator)
+	if !testing.expect(t, ok) {
+		return
+	}
+	request := core.Request{method = "GET", path = "/", allocator = allocator}
+	answer := pages.serve_document(&request, cache.build.documents["/"])
+	header := field(answer, "Speculation-Rules")
+	testing.expect(t, strings.has_prefix(header, `"/__saba/build/`) && strings.has_suffix(header, `/__saba/speculation-rules.json"`))
+	rules, found := cache.build.files[header[1:len(header) - 1]]
+	if !testing.expectf(t, found, "%s", header) {
+		return
+	}
+	testing.expect_value(t, rules.content_type, "application/speculationrules+json")
+	testing.expect_value(
+		t,
+		string(rules.body),
+		`{"prefetch":[{"source":"document","where":{"and":[{"or":[{"href_matches":{"pathname":"/"}},{"href_matches":{"pathname":"/docs/*"}},{"href_matches":{"pathname":"/guide{/*}?"}},{"href_matches":{"pathname":"/items/:p1"}}]},{"not":{"or":[{"href_matches":{"pathname":"/__saba/*"}},{"href_matches":{"pathname":"/docs/api/*"}},{"href_matches":{"pathname":"/logout"}}]}},{"not":{"selector_matches":"[data-saba-no-prefetch]"}}]},"eagerness":"moderate"}]}`,
+	)
+	style := cache.build.files[fmt.tprintf("/__saba/build/%s/__saba/recover.css", cache.build.id)]
+	testing.expect(t, strings.contains(string(style.body), "@view-transition{navigation:auto}"))
+
+	prefetching.mount.templates.prefetch = .Off
+	prefetching.mount.templates.view_transitions = .Off
+	quiet, quiet_ok := delivery_prepare(prefetching, allocator)
+	if !testing.expect(t, quiet_ok) {
+		return
+	}
+	testing.expect_value(t, field(pages.serve_document(&request, quiet.build.documents["/"]), "Speculation-Rules"), "")
+	style = quiet.build.files[fmt.tprintf("/__saba/build/%s/__saba/recover.css", quiet.build.id)]
+	testing.expect(t, !strings.contains(string(style.body), "view-transition"))
 }

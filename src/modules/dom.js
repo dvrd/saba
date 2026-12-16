@@ -32,6 +32,9 @@ let preparingRow = null;
 let preparingText = null;
 const slotRows = new WeakMap();
 const slotOwnerWatches = new WeakMap();
+// Whether any slot window has watched a node. Until one has, attaching work
+// to a node needs no lookup.
+let slotWatching = false;
 let describingSlot = false;
 
 // Compiler metadata is attached to the actual row function so imports and
@@ -52,13 +55,16 @@ export function getSlotRow(row) {
 // Ownership can change without a DOM mutation (for example a template scope
 // attached to an existing element). Notify its window at registration time.
 export function watchSlotOwner(node, callback) {
-  if (callback) slotOwnerWatches.set(node, callback);
+  if (callback) {
+    slotWatching = true;
+    slotOwnerWatches.set(node, callback);
+  }
   else slotOwnerWatches.delete(node);
 }
 
 function addRootOwner(node, scope) {
   addNodeScope(node, scope);
-  if (!scope.slotBinding) slotOwnerWatches.get(node)?.();
+  if (slotWatching && !scope.slotBinding) slotOwnerWatches.get(node)?.();
 }
 
 function addNodeScope(node, scope) {
@@ -123,7 +129,11 @@ let flushPass = 0;
 const pendingEffects = new Set();
 
 function scopeHere() {
-  return typeof activeScope === "function" ? activeScope() : activeScope;
+  const scope = activeScope;
+  if (typeof scope === "function") return scope();
+  // A range that makes its branch scope only when something asks for one.
+  if (scope !== null && scope.lazyScope === true) return scope.stageScope();
+  return scope;
 }
 
 function withContext(scope, parent, callback) {
@@ -158,7 +168,7 @@ function own(dispose, scope, node) {
 function adopt(item, scope, node) {
   if (scope) (scope.owned ||= new Set()).add(item);
   if (node) {
-    if (!scope?.slotBinding) slotOwnerWatches.get(node)?.();
+    if (slotWatching && !scope?.slotBinding) slotOwnerWatches.get(node)?.();
     const cleanups = node[cleanupsKey];
     node[ownedKey] = true;
     if (cleanups === undefined) node[cleanupsKey] = item;
@@ -523,7 +533,6 @@ class Computation {
     this.callback = callback;
     this.effect = effect;
     this.owner = owner;
-    this.scope = owner;
     this.target = target;
     this.position = position;
     this.deps = NO_DEPS;
@@ -555,7 +564,7 @@ class Computation {
   stop() {
     if (this.disposed) return;
     this.disposed = true;
-    this.scope?.owned?.delete(this);
+    this.owner?.owned?.delete(this);
     if (this.target) removeCleanup(this.target, this);
     pendingEffects.delete(this);
     for (const input of this.deps) disconnect(input, this);
@@ -565,7 +574,6 @@ class Computation {
     this.replaced = null;
     this.callback = null;
     this.owner = null;
-    this.scope = null;
     this.target = null;
     this.position = null;
   }
@@ -1165,19 +1173,24 @@ class SoleRange extends Computation {
   constructor(parent, read) {
     super(read, true, scopeHere(), parent);
     this.parent = parent;
-    this.scope = this.owner;
     this.branch = null;
     this.staged = null;
     this.text = null;
     this.list = null;
-    this.stage = () => this.staged ||= createScope(this.scope);
+    this.lazyScope = true;
+  }
+
+  // While read() runs this range is the active scope: a component it builds
+  // gets the branch scope made here.
+  stageScope() {
+    return this.staged ||= createScope(this.owner);
   }
 
   run() {
     this.staged = null;
     let value;
     try {
-      value = withContext(this.stage, this.parent, this.callback);
+      value = withContext(this, this.parent, this.callback);
     } catch (error) {
       if (this.staged) disposeScope(this.staged, []);
       throw error;
@@ -1200,7 +1213,7 @@ class SoleRange extends Computation {
     const fragment = document.createDocumentFragment();
     let list;
     try {
-      withContext(this.stage, this.parent, () => {
+      withContext(this, this.parent, () => {
         list = untrack(() => append(fragment, value));
       });
     } catch (error) {
@@ -1215,6 +1228,13 @@ class SoleRange extends Computation {
   // Put content in place of the current content. content is a Text when
   // text is not given.
   replace(content, branch, list, text = content) {
+    if (this.branch === null && this.parent.firstChild === null && content.nodeType === Node.TEXT_NODE) {
+      // The first fill of an empty element: nothing to release.
+      this.list = list ?? null;
+      this.text = text;
+      this.parent.append(content);
+      return;
+    }
     const errors = [];
     this.release(errors);
     this.branch = branch;
@@ -1241,7 +1261,6 @@ class SoleRange extends Computation {
     const branch = this.branch;
     this.branch = null;
     super.stop();
-    this.stage = null;
     if (branch) {
       const errors = [];
       disposeScope(branch, errors);
@@ -2286,7 +2305,7 @@ function captureRef(reference, node) {
   }
 
   nodeRefs.get(node).add(state);
-  slotOwnerWatches.get(node)?.();
+  if (slotWatching) slotOwnerWatches.get(node)?.();
 }
 
 export function lifetime() {

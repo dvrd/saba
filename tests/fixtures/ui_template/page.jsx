@@ -1,4 +1,4 @@
-import {signal, effect, onCleanup} from "/__saba/dom.js";
+import {signal, effect, onCleanup, Status, Loading, Ready} from "/__saba/dom.js";
 
 export const title = "Inbox & activity";
 
@@ -17,8 +17,14 @@ function Badge(props) {
 
 export default function Inbox(props) {
   const first = signal(2), second = signal(9);
+  const badges = props.run.cache.watch(["badges"]);
   return <main>
     <h1>Inbox &amp; activity</h1>
+    <p class="help">Read <a href="/docs/inbox" class="docs">the guide</a>.</p>
+    <Status of={badges}>
+      <Loading><p class="wait">Loading <b>badges</b>…</p></Loading>
+      <Ready><p class="ready">{'Loaded ' + badges.value()}</p></Ready>
+    </Status>
     <Badge count={first()} suffix="" run={props.run}/>
     <Badge count={second()} suffix="" run={props.run} fail={props.fail}/>
     <p class="score">{'Score ' + second()}</p>

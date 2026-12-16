@@ -42,6 +42,8 @@ Template_Build :: struct {
 	// Source-map entries of each staged instance, by where its text begins
 	// in declarations.
 	staged:                          [dynamic]Staged_Origins,
+	// Status and Loading are the runtime's own, imported under those names.
+	status_branches:                 bool,
 }
 
 // An instance's code is built apart and placed among the declarations later.
@@ -190,6 +192,24 @@ extract_page :: proc(
 		expanding    = make(map[string]bool),
 		attach       = jsx_helper_name(p.source, "__saba_template"),
 		setup_prefix = jsx_helper_name(p.source, "__saba_instance"),
+	}
+	{
+		status, loading := false, false
+		for statement in program.body {
+			imp, ok := statement^.(^k.ImportDeclaration)
+			if !ok || len(imp.attributes) != 0 || imp.phase != "" || imp.source.value != JSX_RUNTIME_URL {
+				continue
+			}
+			for spec in imp.specifiers {
+				named, is_named := spec^.(k.ImportSpecifier)
+				if !is_named || named.local.name != named.imported.name {
+					continue
+				}
+				status ||= named.local.name == "Status"
+				loading ||= named.local.name == "Loading"
+			}
+		}
+		b.status_branches = status && loading
 	}
 	root: Template_Function
 	root_name, title: string
@@ -387,6 +407,7 @@ template_intrinsic :: proc(el: ^k.JSXElement, parent: string) -> bool {
 	     "small",
 	     "button",
 	     "input",
+	     "img",
 	     "label",
 	     "a",
 	     "form",
@@ -405,7 +426,7 @@ template_intrinsic :: proc(el: ^k.JSXElement, parent: string) -> bool {
 	case:
 		return false
 	}
-	if (tag == "br" || tag == "input") && len(el.children) > 0 {
+	if (tag == "br" || tag == "input" || tag == "img") && len(el.children) > 0 {
 		return false
 	}
 
@@ -444,7 +465,7 @@ template_intrinsic :: proc(el: ^k.JSXElement, parent: string) -> bool {
 	     "h5",
 	     "h6":
 		switch tag {
-		case "span", "b", "i", "em", "strong", "small", "output", "br", "input":
+		case "span", "b", "i", "em", "strong", "small", "output", "br", "input", "img", "a":
 		case:
 			return false
 		}
@@ -479,10 +500,13 @@ template_position :: proc(
 	if !template_intrinsic(el, parent_tag) {
 		return false
 	}
-	// The HTML parser ignores nested <form> even across an intervening div.
-	if tag_of(el) == "form" {
+	// The HTML parser ignores nested <form> even across an intervening div,
+	// and closes an open <a> or <button> before another.
+	tag := tag_of(el)
+	if tag == "form" || tag == "a" || tag == "button" {
 		for i := parent; i >= 0; i = b.targets[i].parent {
-			if b.targets[i].tag == "form" {
+			ancestor := b.targets[i].tag
+			if ancestor == tag || (tag != "form" && (ancestor == "a" || ancestor == "button")) {
 				return false
 			}
 		}
@@ -543,7 +567,37 @@ write_static_attributes :: proc(b: ^Template_Build, attrs: []k.JSXAttributeItem)
 		     "colspan",
 		     "rowspan",
 		     "scope",
-		     "value":
+		     "value",
+		     "alt",
+		     "width",
+		     "height",
+		     "target",
+		     "rel",
+		     "hreflang",
+		     "loading",
+		     "decoding",
+		     "fetchpriority",
+		     "method",
+		     "autocomplete",
+		     "min",
+		     "max",
+		     "step",
+		     "minlength",
+		     "maxlength",
+		     "inputmode",
+		     "enterkeyhint":
+		case "href", "src", "action", "formaction":
+			// A link or a source works before the script runs. The runtime
+			// refuses a javascript: URL here, so the build writes only a
+			// value that plainly is not one (see direct_url_ok).
+			value, present := attr.value.?
+			if !present {
+				continue
+			}
+			literal, is_literal := value^.(^k.StringLiteral)
+			if !is_literal || !direct_url_ok(key, b.p.source[literal.loc.start + 1:literal.loc.end - 1]) {
+				continue
+			}
 		case:
 			if !(strings.has_prefix(key, "aria-") || strings.has_prefix(key, "data-")) ||
 			   strings.has_prefix(strings.to_lower(key), "data-saba-") {
@@ -593,7 +647,7 @@ template_element :: proc(b: ^Template_Build, el: ^k.JSXElement, parent: int) {
 		template_child(b, child, target, tag)
 	}
 	jsx_emit(p, ")")
-	if tag != "br" && tag != "input" {
+	if tag != "br" && tag != "input" && tag != "img" {
 		fmt.sbprintf(&b.html, "</%s>", tag)
 	}
 }
@@ -663,7 +717,17 @@ template_child :: proc(b: ^Template_Build, child: k.JSXChild, parent: int, paren
 	local := b.next_local
 	b.next_local += 1
 	append(&b.targets, Template_Target{"", parent, b.instance, local})
-	fmt.sbprintf(&b.html, "<!--saba:%d:start--><!--saba:%d:end-->", local, local)
+	fmt.sbprintf(&b.html, "<!--saba:%d:start-->", local)
+	// A <Status> shows its <Loading> branch until its data arrives. Served in
+	// the range, that branch is the first paint, and the range's first write
+	// replaces it with the same branch built by the runtime.
+	if element, is_element := child.(^k.JSXElement); is_element {
+		if loading := status_loading(b, element); loading != nil &&
+		   static_markup(b, loading.children[:], parent_tag, false, 0) {
+			static_markup(b, loading.children[:], parent_tag, true, 0)
+		}
+	}
+	fmt.sbprintf(&b.html, "<!--saba:%d:end-->", local)
 	jsx_emit(p, fmt.tprintf(", %s.range(%d, ", b.attach, target))
 	switch v in child {
 	case ^k.JSXElement:
@@ -681,6 +745,89 @@ template_child :: proc(b: ^Template_Build, child: k.JSXChild, parent: int, paren
 	case ^k.JSXFragment:
 	}
 	jsx_emit(p, ")")
+}
+
+// The <Loading> branch of a <Status> element, when both are the runtime's.
+status_loading :: proc(b: ^Template_Build, el: ^k.JSXElement) -> ^k.JSXElement {
+	if !b.status_branches || tag_of(el) != "Status" {
+		return nil
+	}
+	for child in el.children {
+		if branch, ok := child.(^k.JSXElement); ok && tag_of(branch) == "Loading" {
+			return branch
+		}
+	}
+	return nil
+}
+
+// Markup that needs no code: plain elements with quoted attributes and literal
+// text, in positions the HTML parser keeps. The first pass only checks, so a
+// branch is written whole or not at all. Links, forms and buttons are left
+// out: their parser rules depend on ancestors this markup does not track.
+static_markup :: proc(b: ^Template_Build, children: []k.JSXChild, parent_tag: string, write: bool, depth: int) -> bool {
+	if depth > JSX_DEPTH_MAX {
+		return false
+	}
+	for child in children {
+		switch v in child {
+		case ^k.JSXText:
+			text, decoded := jsx_try_decode(b.p, jsx_clean_text(b.p.source[v.loc.start:v.loc.end], context.temp_allocator))
+			if !decoded || !template_text_allowed(text, parent_tag) {
+				return false
+			}
+			if write {
+				html_text(&b.html, text)
+			}
+		case ^k.JSXExpressionContainer:
+			if _, empty := v.expression^.(^k.JSXEmptyExpression); empty {
+				continue
+			}
+			text, known := literal_child_text(v.expression)
+			if !known || !template_text_allowed(text, parent_tag) {
+				return false
+			}
+			if write {
+				html_text(&b.html, text)
+			}
+		case ^k.JSXFragment:
+			if !static_markup(b, v.children[:], parent_tag, write, depth + 1) {
+				return false
+			}
+		case ^k.JSXElement:
+			tag := tag_of(v)
+			if tag == "a" || tag == "form" || tag == "button" || !template_intrinsic(v, parent_tag) {
+				return false
+			}
+			for item in v.opening_element.attributes {
+				attr, plain := item.(k.JSXAttribute)
+				if !plain {
+					return false
+				}
+				if _, named := attr.name.(k.JSXIdentifier); !named {
+					return false
+				}
+				if value, present := attr.value.?; present {
+					if _, literal := value^.(^k.StringLiteral); !literal {
+						return false
+					}
+				}
+			}
+			if write {
+				fmt.sbprintf(&b.html, "<%s", tag)
+				write_static_attributes(b, v.opening_element.attributes[:])
+				strings.write_byte(&b.html, '>')
+			}
+			if !static_markup(b, v.children[:], tag, write, depth + 1) {
+				return false
+			}
+			if write && tag != "br" && tag != "input" && tag != "img" {
+				fmt.sbprintf(&b.html, "</%s>", tag)
+			}
+		case ^k.JSXSpreadChild:
+			return false
+		}
+	}
+	return true
 }
 
 // Use only values whose JavaScript child normalization can be reproduced

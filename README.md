@@ -396,6 +396,12 @@ below.
   DOM while its key stays and passes the item as an accessor.
   `<Show when={…}>` shows its children or its `<Else>` branch. None of them
   renders an element of its own.
+- **First paint.** A page's HTML carries what works before its script runs:
+  links (`href` only when it is plainly not `javascript:`), images with
+  `src`, `alt`, `width` and `height`, form `action` and `method`, and the
+  `<Loading>` branch of a `<Status>` imported from the runtime when that
+  branch is plain markup. Attaching replaces the served branch with the one
+  the runtime builds.
 - **Signal writes.** An event handler's writes update the page once, after it
   returns; the handler still reads its own writes. A `computed` that writes a
   signal throws. `linkedSignal(fn)` is a signal that resets to `fn()` when

@@ -1691,3 +1691,58 @@ function Row(row) { return <tr class={row().on ? "on" : ""}><td class="id">{row(
 		testing.expectf(t, !strings.contains(plain, "cloneTemplate"), "%s: %s", kept, plain)
 	}
 }
+
+// Links and images work before the script runs: the served HTML carries what
+// the runtime would write, and never a URL the runtime refuses.
+@(test)
+page_html_carries_links_and_images :: proc(t: ^testing.T) {
+	source := `export default function Page() {
+  return <main>
+    <p>Read <a href="/docs" class="more">the docs</a> or <a href="https://example.com/x">this</a>.</p>
+    <img src="/logo.png" alt="Logo" width="120" height="40" loading="lazy"/>
+    <a href="javascript:alert(1)">unsafe</a>
+    <a href="mailto:me@example.com">mail</a>
+    <form action="/search" method="get"><button type="submit">Go</button></form>
+    <a href="/outer"><span><a href="/inner">nested</a></span></a>
+  </main>
+}`
+	page, err := compile_page_template(source, "page.jsx", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	testing.expect(t, page.supported)
+	html := page.html
+	testing.expectf(t, strings.contains(html, `<a data-saba-node="2" href="/docs" class="more">the docs</a>`), "%s", html)
+	testing.expectf(t, strings.contains(html, `href="https://example.com/x"`), "%s", html)
+	testing.expectf(t, strings.contains(html, `<img data-saba-node="4" src="/logo.png" alt="Logo" width="120" height="40" loading="lazy">`), "%s", html)
+	testing.expectf(t, !strings.contains(html, "</img>"), "%s", html)
+	testing.expectf(t, !strings.contains(html, "javascript:") && !strings.contains(html, "mailto:"), "%s", html)
+	testing.expectf(t, strings.contains(html, `action="/search" method="get"`), "%s", html)
+	// A link inside a link would be closed by the parser: it stays a range.
+	testing.expectf(t, strings.contains(html, `href="/outer"`) && !strings.contains(html, `href="/inner"`), "%s", html)
+}
+
+// The served page shows a <Status> element's <Loading> branch until the
+// script runs and the data arrives.
+@(test)
+page_html_carries_the_loading_branch :: proc(t: ^testing.T) {
+	source := `import { Status, Loading, Ready } from "/__saba/dom.js";
+export default function Page() {
+  return <main><Status of={user}><Loading><p class="wait">Loading <b>profile</b>…</p></Loading><Ready><h1>{user.value().name}</h1></Ready></Status></main>
+}`
+	page, err := compile_page_template(source, "page.jsx", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	testing.expect(t, page.supported)
+	testing.expectf(t, strings.contains(page.html, `<!--saba:1:start--><p class="wait">Loading <b>profile</b>…</p><!--saba:1:end-->`), "%s", page.html)
+	// A look-alike, or a branch with code in it, leaves the range empty.
+	for other in ([]string{
+		`import { Loading, Ready } from "./mine.js"; import { Status } from "/__saba/dom.js";`,
+		`import { Status, Loading as Wait, Ready } from "/__saba/dom.js"; const Loading = Wait;`,
+	}) {
+		page, err = compile_page_template(strings.concatenate({other, source[strings.index(source, "\n"):]}, context.temp_allocator), "page.jsx", context.temp_allocator)
+		testing.expect_value(t, err.message, "")
+		testing.expectf(t, strings.contains(page.html, `<!--saba:1:start--><!--saba:1:end-->`), "%s", page.html)
+	}
+	coded, _ := strings.replace_all(source, `Loading <b>profile</b>…`, `{label()}`, context.temp_allocator)
+	page, err = compile_page_template(coded, "page.jsx", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	testing.expectf(t, strings.contains(page.html, `<!--saba:1:start--><!--saba:1:end-->`), "%s", page.html)
+}

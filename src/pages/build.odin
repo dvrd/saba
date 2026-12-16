@@ -64,7 +64,18 @@ Compiled_Page :: struct {
 	// an import written in the variant's module_url; a build module brings its
 	// own static imports with it. One that does not resolve fails the build.
 	preload:    []string,
+	// The data the page asks for as it starts, by same-origin path, such as
+	// "/api/users/" + id. Called for each request the page answers, after
+	// authorize. A browser that takes a fetch preload for the page's own
+	// get() (one that sends Sec-CH-UA) is told by a Link header to fetch
+	// each with the document, so the answer is on its way before the page's
+	// script has loaded. Others fetch it from the page as before: a preload
+	// they cannot match would be asked for twice.
+	starts:     proc(data: rawptr, request: ^Request) -> []string,
 }
+
+// At most this many starts become preloads, so the Link header stays small.
+STARTS_MAX :: 16
 
 // The recovery link is in the document before any script runs, so it still
 // works when the entry never loads. It stays invisible for four seconds
@@ -1090,5 +1101,53 @@ serve_document :: proc(request: ^Request, doc: Compiled_Document, development :=
 		// The application inserts its reload client before core content coding.
 		rep = {body = rep.body, content_type = rep.content_type}
 	}
-	return assets.prepared_representation_response(request, &rep, policy, vary)
+	if doc.config.starts == nil {
+		return assets.prepared_representation_response(request, &rep, policy, vary)
+	}
+	if vary != "*" {
+		vary = "Sec-CH-UA" if vary == "" else fmt.aprintf("%s, Sec-CH-UA", vary, allocator = request.allocator)
+	}
+	response := assets.prepared_representation_response(request, &rep, policy, vary)
+	if response.status != .OK || core.header_value(request, "sec-ch-ua") == "" {
+		return response
+	}
+	link := strings.builder_make(request.allocator)
+	count := 0
+	for url in doc.config.starts(doc.config.data, request) {
+		if !start_url_ok(url) {
+			log.warnf("Page %s: start %q is not a same-origin path; it is not preloaded", doc.config.path, url)
+			continue
+		}
+		if count == STARTS_MAX {
+			break
+		}
+		if count > 0 {
+			strings.write_string(&link, ", ")
+		}
+		fmt.sbprintf(&link, "<%s>; rel=preload; as=fetch; crossorigin", url)
+		count += 1
+	}
+	if count == 0 {
+		return response
+	}
+	headers := make([]core.Header, len(response.headers) + 1, request.allocator)
+	copy(headers, response.headers)
+	headers[len(response.headers)] = {"Link", strings.to_string(link)}
+	response.headers = headers
+	return response
+}
+
+// A root-absolute path the page's own get() could ask for, with nothing that
+// would end or split a Link header value.
+start_url_ok :: proc(url: string) -> bool {
+	if !strings.has_prefix(url, "/") || strings.has_prefix(url, "//") ||
+	   strings.has_prefix(url, "/__saba/") || len(url) > 2048 {
+		return false
+	}
+	for c in transmute([]u8)url {
+		if c <= ' ' || c >= 0x7f || c == '<' || c == '>' || c == '"' || c == '\\' || c == ',' || c == ';' || c == '#' {
+			return false
+		}
+	}
+	return true
 }

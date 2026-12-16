@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:log"
 import "core:mem"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import core "shared:saba/core"
@@ -304,6 +305,46 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 		pages.serve_document(&req, doc_cache).status,
 		core.HTTP_Status.Unauthorized,
 	)
+}
+
+// A page's starts reach a browser that takes fetch preloads as a Link header
+// on the document; one that would fetch them twice gets none.
+@(test)
+a_document_preloads_the_data_its_page_starts :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	compiled := []pages.Compiled_Page{fixture.mount.templates.pages[0]}
+	compiled[0].starts = proc(data: rawptr, request: ^core.Request) -> []string {
+		starts := []string{"/api/inbox?page=1", "https://elsewhere.example/x", "/api/a>b", "/__saba/build/x", "/api/me"}
+		return slice.clone(starts, request.allocator)
+	}
+	compiled[0].revalidate = true
+	starting := fixture
+	starting.mount.templates.pages = compiled
+	cache, ok := delivery_prepare(starting, allocator)
+	if !testing.expect(t, ok) {
+		return
+	}
+	document := cache.build.documents["/"]
+	request := core.Request{method = "GET", path = "/", allocator = allocator}
+	request.headers = {{"Sec-CH-UA", `"Chromium";v="159"`}}
+	context.logger = log.nil_logger() // the refused starts are logged
+	answer := pages.serve_document(&request, document)
+	testing.expect_value(t, answer.status, core.HTTP_Status.OK)
+	testing.expect_value(t, field(answer, "Link"), "</api/inbox?page=1>; rel=preload; as=fetch; crossorigin, </api/me>; rel=preload; as=fetch; crossorigin")
+	testing.expect(t, strings.has_prefix(field(answer, "Vary"), "Sec-CH-UA"))
+	request.headers = {{"Sec-CH-UA", `"Chromium";v="159"`}, {"If-None-Match", field(answer, "ETag")}}
+	unchanged := pages.serve_document(&request, document)
+	testing.expect(t, unchanged.status == .Not_Modified && field(unchanged, "Link") == "")
+	testing.expect_value(t, field(unchanged, "Vary"), field(answer, "Vary"))
+	request.headers = {}
+	other := pages.serve_document(&request, document)
+	testing.expect(t, other.status == .OK && field(other, "Link") == "")
+	testing.expect_value(t, field(other, "Vary"), field(answer, "Vary"))
 }
 
 // A negotiated document falls back to its first variant, and its caching

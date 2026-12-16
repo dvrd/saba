@@ -296,6 +296,16 @@ below.
   dynamically: each is resolved as an import from the variant's `module_url`,
   and the file that holds it is preloaded with the files that file imports.
   One that does not resolve fails the build.
+- **Data starts.** `Compiled_Page.starts(data, request)` returns the
+  same-origin paths the page's script will `get()` as it starts, such as
+  `/api/users/42`. It runs after `authorize`. A browser that sends `Sec-CH-UA`
+  (Chromium and its kin) gets them as a `Link` preload on the document, so the
+  data is on its way before the script has loaded, and the page's `get()`
+  takes that answer. Firefox and WebKit fetch a preloaded `get()` a second
+  time, so they get no preload and ask from the page as before. The document
+  varies on `Sec-CH-UA`. A start that is not a root-absolute path outside
+  `/__saba/`, or that holds a space, `<`, `>`, `"`, `,`, `;`, `#` or `\`, is
+  logged and left out; at most 16 are sent.
 - **Failure isolation.** With `Template_Build.isolate_page_failures` and
   `Module_Mount.isolate_failures`, a page or JSX module that fails to read,
   compile or link is logged, and the page's route answers 503 with

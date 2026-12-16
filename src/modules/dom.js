@@ -617,7 +617,6 @@ let inertDocument = null;
 function prepareTemplate(t) {
   inertDocument ||= document.implementation.createHTMLDocument("");
   t.proto = specNode(t.spec, inertDocument, html);
-  t.sites = specSites(t.spec, [], []);
 }
 
 function siteNode(root, path) {
@@ -634,6 +633,7 @@ function siteNode(root, path) {
 // in order, and its live properties follow its children.
 export function clone(t, values) {
   if (!t.proto) prepareTemplate(t);
+  t.sites ||= specSites(t.spec, [], []);
   const space = namespaceFor(t.spec[0], position);
   const root = space === html ? document.importNode(t.proto, true) : specNode(t.spec, document, space);
   const sites = t.sites;
@@ -650,6 +650,110 @@ export function clone(t, values) {
 
 export function cloneChild(t, values) {
   return { type: cloneType, template: t, values };
+}
+
+// Compiler-private. A clone whose builder the compiler wrote: build(root)
+// reaches each node with work by a fixed path and applies its attributes,
+// events and holes in source order, through the functions below.
+export function cloneBuilt(t, build) {
+  if (!t.proto) prepareTemplate(t);
+  const space = namespaceFor(t.spec[0], position);
+  const root = space === html ? document.importNode(t.proto, true) : specNode(t.spec, document, space);
+  try {
+    build(root);
+    return root;
+  } catch (error) {
+    disposeNodes([root], []);
+    throw error;
+  }
+}
+
+export function cloneAttr(node, name, value) {
+  attachAttribute(node, name, value, false);
+}
+
+export function cloneAttrFn(node, name, read) {
+  bindAttribute(node, name, read, null);
+}
+
+export function cloneOn(node, name, listener) {
+  attachListener(node, name, listener, false);
+}
+
+// An element whose props need jsx()'s object handling, such as a spread.
+export function cloneProps(node, props) {
+  const reference = props.ref;
+  if (reference != null && !references.has(reference)) {
+    throw new TypeError("ref must be an object created by ref(name).");
+  }
+  return elementAttributes(node, props, false);
+}
+
+export function cloneAfter(node, inputs, props) {
+  for (const [name, value] of inputs) attachAttribute(node, name, value);
+  captureRef(props.ref, node);
+}
+
+export function cloneRef(node, reference) {
+  if (reference != null && !references.has(reference)) {
+    throw new TypeError("ref must be an object created by ref(name).");
+  }
+  captureRef(reference, node);
+}
+
+// A hole that is its element's only child fills the element.
+export function cloneInsert(parent, value) {
+  if (value == null || typeof value === "boolean") return;
+  if (isText(value)) {
+    parent.textContent = String(value);
+    return;
+  }
+  const savedPosition = position, savedAnchor = anchor;
+  position = parent;
+  anchor = null;
+  try {
+    append(parent, value);
+  } finally {
+    position = savedPosition;
+    anchor = savedAnchor;
+  }
+}
+
+export function cloneInsertFn(parent, text, read) {
+  const savedPosition = position, savedAnchor = anchor;
+  position = parent;
+  anchor = null;
+  try {
+    if (text) appendText(parent, read);
+    else appendRange(parent, read);
+  } finally {
+    position = savedPosition;
+    anchor = savedAnchor;
+  }
+}
+
+// A hole among other children fills in place of its marker.
+export function cloneHole(marker, value) {
+  if (isText(value)) {
+    marker.replaceWith(String(value));
+    return;
+  }
+  fillHole(marker, value);
+}
+
+export function cloneHoleFn(marker, text, read) {
+  const parent = marker.parentNode;
+  const savedPosition = position, savedAnchor = anchor;
+  position = parent;
+  anchor = marker;
+  try {
+    if (text) appendText(parent, read);
+    else appendRange(parent, read);
+  } finally {
+    position = savedPosition;
+    anchor = savedAnchor;
+  }
+  marker.remove();
 }
 
 function finishSites(sites, nodes, values, from, to) {
@@ -1371,19 +1475,23 @@ function attachAttribute(node, name, value, claimed) {
       }, node);
       return;
     }
-    let previous;
-    const owner = scopeHere();
-    const transaction = claimed ? activation : null;
-    subscribe(() => {
-      const next = value.read();
-      const write = () => {
-        writeAttribute(node, name, next, previous);
-        previous = name === "style" && next && typeof next === "object" ? { ...next } : next;
-      };
-      stageWrite(transaction, owner, write);
-    }, node);
+    bindAttribute(node, name, value.read, claimed ? activation : null);
   } else if (claimed) afterSetup("writes", () => writeAttribute(node, name, value));
   else writeAttribute(node, name, value);
+}
+
+function bindAttribute(node, name, read, transaction) {
+  let previous;
+  const owner = scopeHere();
+  subscribe(() => {
+    const next = read();
+    const write = () => {
+      writeAttribute(node, name, next, previous);
+      previous = name === "style" && next && typeof next === "object" ? { ...next } : next;
+    };
+    if (!transaction || transaction.committed) write();
+    else stageWrite(transaction, owner, write);
+  }, node);
 }
 
 // JSX event props use onClick/onPointerDown; DOM listeners use click/pointerdown.
@@ -1505,28 +1613,7 @@ function elementAttributes(node, props, claimed) {
     // HTML attribute names are case-insensitive, so ONCLICK="…" set as an
     // attribute would install an inline handler. Every spelling is an event.
     if (name.length > 2 && /^on/i.test(name)) {
-      const listener = props[name];
-      if (listener == null) continue;
-      if (typeof listener !== "function") {
-        throw new TypeError(`${name} must be an event handler function.`);
-      }
-      const event = domEventName(name);
-      const owner = scopeHere();
-      // A handler that writes several signals updates the page once, after
-      // it returns. It still reads its own writes: values change at once.
-      // Once its scope is disposed the handler does nothing, so it needs no
-      // removal of its own; a node built outside any scope removes it.
-      const handler = owner
-        ? function (event) {
-          if (owner.disposed) return;
-          return batch(() => listener.call(this, event));
-        }
-        : function (event) {
-          return batch(() => listener.call(this, event));
-        };
-      if (claimed) {
-        afterSetup("listeners", () => listen(node, event, handler, owner));
-      } else listen(node, event, handler, owner);
+      attachListener(node, name, props[name], claimed);
       continue;
     }
     const descriptor = Object.getOwnPropertyDescriptor(props, name);
@@ -1535,6 +1622,30 @@ function elementAttributes(node, props, claimed) {
     else attachAttribute(node, name, value, claimed);
   }
   return inputs;
+}
+
+function attachListener(node, name, listener, claimed) {
+  if (listener == null) return;
+  if (typeof listener !== "function") {
+    throw new TypeError(`${name} must be an event handler function.`);
+  }
+  const event = domEventName(name);
+  const owner = scopeHere();
+  // A handler that writes several signals updates the page once, after
+  // it returns. It still reads its own writes: values change at once.
+  // Once its scope is disposed the handler does nothing, so it needs no
+  // removal of its own; a node built outside any scope removes it.
+  const handler = owner
+    ? function (event) {
+      if (owner.disposed) return;
+      return batch(() => listener.call(this, event));
+    }
+    : function (event) {
+      return batch(() => listener.call(this, event));
+    };
+  if (claimed) {
+    afterSetup("listeners", () => listen(node, event, handler, owner));
+  } else listen(node, event, handler, owner);
 }
 
 function listen(node, event, handler, owner) {

@@ -349,26 +349,35 @@ direct_static_attrs :: proc(p: ^Emitter, el: ^k.JSXElement, out: ^[dynamic]Close
 		if !plain {
 			return false
 		}
-		key, identifier := attr.name.(k.JSXIdentifier)
-		value, initialized := attr.value.?
-		if !identifier || !initialized {
+		static, ok := direct_static_attr(p, attr)
+		if !ok {
 			return false
 		}
-		name, allowed := direct_attr_name(key.name)
-		if !allowed {
-			return false
-		}
-		lit, is_lit := value^.(^k.StringLiteral)
-		if !is_lit || !closed_static_ok(p, lit) {
-			return false
-		}
-		raw := p.source[lit.loc.start + 1:lit.loc.end - 1]
-		if !direct_url_ok(name, raw) {
-			return false
-		}
-		append(out, Closed_Static{name, raw})
+		append(out, static)
 	}
 	return true
+}
+
+// One quoted attribute that can be written into markup as it is.
+direct_static_attr :: proc(p: ^Emitter, attr: k.JSXAttribute) -> (Closed_Static, bool) {
+	key, identifier := attr.name.(k.JSXIdentifier)
+	value, initialized := attr.value.?
+	if !identifier || !initialized {
+		return {}, false
+	}
+	name, allowed := direct_attr_name(key.name)
+	if !allowed {
+		return {}, false
+	}
+	lit, is_lit := value^.(^k.StringLiteral)
+	if !is_lit || !closed_static_ok(p, lit) {
+		return {}, false
+	}
+	raw := p.source[lit.loc.start + 1:lit.loc.end - 1]
+	if !direct_url_ok(name, raw) {
+		return {}, false
+	}
+	return Closed_Static{name, raw}, true
 }
 
 void_tag :: proc(name: string) -> bool {

@@ -32,6 +32,17 @@ Helper :: enum {
 	Template,
 	Clone,
 	Clone_Child,
+	Built,
+	Attr,
+	Attr_Fn,
+	On,
+	Props,
+	After,
+	Ref,
+	Insert,
+	Insert_Fn,
+	Hole,
+	Hole_Fn,
 }
 helper_exports := [Helper]string {
 	.Factory           = "jsx",
@@ -49,6 +60,17 @@ helper_exports := [Helper]string {
 	.Template          = "cloneTemplate",
 	.Clone             = "clone",
 	.Clone_Child       = "cloneChild",
+	.Built             = "cloneBuilt",
+	.Attr              = "cloneAttr",
+	.Attr_Fn           = "cloneAttrFn",
+	.On                = "cloneOn",
+	.Props             = "cloneProps",
+	.After             = "cloneAfter",
+	.Ref               = "cloneRef",
+	.Insert            = "cloneInsert",
+	.Insert_Fn         = "cloneInsertFn",
+	.Hole              = "cloneHole",
+	.Hole_Fn           = "cloneHoleFn",
 }
 
 Emitter :: struct {

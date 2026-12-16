@@ -178,8 +178,11 @@ jsx_string_child_optimization_requires_a_sole_emitted_child :: proc(t: ^testing.
 	for c in cases {
 		output, err := transform_jsx(c.source, "siblings.jsx", context.temp_allocator)
 		testing.expect_value(t, err.message, "")
-		testing.expectf(t, strings.contains(output, "__saba_textBinding(() => ('a' + first()))") == c.compact, "%s: %s", c.source, output)
-		testing.expectf(t, strings.contains(output, "__saba_binding(() => ('a' + first()))") == !c.compact, "%s: %s", c.source, output)
+		// A cloned subtree passes the same choice to its hole as a flag.
+		text := strings.contains(output, "__saba_textBinding(() => ('a' + first()))") || strings.contains(output, "true, () => ('a' + first()))")
+		other := strings.contains(output, "__saba_binding(() => ('a' + first()))") || strings.contains(output, "false, () => ('a' + first()))")
+		testing.expectf(t, text == c.compact, "%s: %s", c.source, output)
+		testing.expectf(t, other == !c.compact, "%s: %s", c.source, output)
 	}
 }
 
@@ -192,8 +195,9 @@ export default function Page() {
 	page, err := compile_page_template(source, "page.jsx", context.temp_allocator)
 	testing.expect_value(t, err.message, "")
 	testing.expect(t, page.supported)
-	testing.expect(t, strings.contains(page.javascript, "textBinding as __saba_textBinding_1"))
-	testing.expect(t, strings.contains(page.javascript, `__saba_textBinding_1(() => ('row ' + id()))`))
+	// The client build fills the div as text; the application's own name is left alone.
+	testing.expect(t, strings.contains(page.javascript, "const __saba_textBinding = 1;"))
+	testing.expect(t, strings.contains(page.javascript, `__saba_cloneInsertFn(__saba_n1, true, () => ('row ' + id()))`))
 	testing.expect(t, strings.contains(page.javascript, `__saba_binding(() => ('heading ' + title()))`))
 	testing.expect(t, strings.contains(page.javascript, `__saba_binding(() => ('prop ' + id()))`))
 	testing.expect(t, strings.contains(page.html, "<!--saba:"))
@@ -1671,15 +1675,37 @@ static_subtrees_are_cloned :: proc(t: ^testing.T) {
 function Row(row) { return <tr class={row().on ? "on" : ""}><td class="id">{row().id}</td><td><a href="/items" onClick={open}>{row().label}</a><Badge/></td></tr> }`
 	output, err := transform_jsx(source, "row.jsx", context.temp_allocator)
 	testing.expect_value(t, err.message, "")
-	declaration := `const __saba_t0 = __saba_cloneTemplate(["tr", null, ["td", ["class", "id"], 0], ["td", [], ["a", null, 0], 0]]);`
+	// Quoted attributes stay in the prototype. A hole that is its element's
+	// only child fills the element; another hole has a marker.
+	declaration := `const __saba_t0 = __saba_cloneTemplate(["tr", [], ["td", ["class", "id"]], ["td", [], ["a", ["href", "/items"]], 0]]);`
 	testing.expectf(t, strings.contains(output, declaration), "%s", output)
 	testing.expect(t, strings.index(output, declaration) < strings.index(output, "const first"))
-	testing.expectf(t, strings.contains(output, `__saba_clone(__saba_t0, [{"class": __saba_binding(() => (row().on ? "on" : "")),}, __saba_binding(() => (row().id)), {"href": "/items","onClick": (open),}, __saba_binding(() => (row().label)), __saba_child(Badge, {})])`), "%s", output)
+	// Every node with work is reached first, by a fixed path, then its work
+	// runs in source order.
+	testing.expectf(
+		t,
+		strings.contains(
+			output,
+			`__saba_cloneBuilt(__saba_t0, (__saba_n0) => {const __saba_n1 = __saba_n0.firstChild; const __saba_n2 = __saba_n1.nextSibling; const __saba_n3 = __saba_n2.firstChild; const __saba_n4 = __saba_n3.nextSibling; ` +
+			`__saba_cloneAttrFn(__saba_n0, "class", () => (row().on ? "on" : "")); __saba_cloneInsertFn(__saba_n1, false, () => (row().id)); ` +
+			`__saba_cloneOn(__saba_n3, "onClick", (open)); __saba_cloneInsertFn(__saba_n3, false, () => (row().label)); __saba_cloneHole(__saba_n4, __saba_child(Badge, {})); })`,
+		),
+		"%s",
+		output,
+	)
 	// A value the runtime checks stays on its checked path.
 	unsafe, failure := transform_jsx(`const a = <p><a href="javascript:go()">x</a></p>;`, "unsafe.jsx", context.temp_allocator)
 	testing.expect_value(t, failure.message, "")
-	testing.expectf(t, strings.contains(unsafe, `__saba_cloneTemplate(["p", [], ["a", null, "x"]])`), "%s", unsafe)
-	testing.expectf(t, strings.contains(unsafe, `{"href": "javascript:go()",}`), "%s", unsafe)
+	testing.expectf(t, strings.contains(unsafe, `__saba_cloneTemplate(["p", [], ["a", [], "x"]])`), "%s", unsafe)
+	testing.expectf(t, strings.contains(unsafe, `__saba_cloneAttr(__saba_n1, "href", "javascript:go()")`), "%s", unsafe)
+	// A spread, or a name given twice, takes jsx()'s props object.
+	spread, spread_err := transform_jsx(`const a = <ul><li {...rest} id="x" ref={item}>{label()}</li></ul>;`, "spread.jsx", context.temp_allocator)
+	testing.expect_value(t, spread_err.message, "")
+	testing.expectf(t, strings.contains(spread, `__saba_cloneProps(__saba_n1, __saba_np1)`) && strings.contains(spread, `__saba_cloneAfter(__saba_n1, __saba_np1i, __saba_np1)`), "%s", spread)
+	// A name the source already uses is not taken for a node.
+	named, named_err := transform_jsx(`const __saba_n1 = 2; const a = <ul><li title={__saba_n1}/></ul>;`, "named.jsx", context.temp_allocator)
+	testing.expect_value(t, named_err.message, "")
+	testing.expectf(t, strings.contains(named, `"title", (__saba_n1));`) && !strings.contains(named, "const __saba_n1 = __saba_n0"), "%s", named)
 	// Below a component the subtree is built when the component asks for it.
 	deferred, deferred_err := transform_jsx(`const a = <Panel><ul><li>One</li></ul></Panel>;`, "deferred.jsx", context.temp_allocator)
 	testing.expect_value(t, deferred_err.message, "")

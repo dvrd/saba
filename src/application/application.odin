@@ -1,7 +1,6 @@
 // Database-free composition of the lean server and selected reusable adapters.
 package saba_application
 
-import async "shared:async"
 import core "../core"
 import assets_api "../assets"
 import modules_api "../modules"
@@ -30,17 +29,22 @@ Config :: struct {
 	// does not compress it again. Each file is checked against its body before
 	// use. Empty keeps nothing between starts.
 	encoding_cache:       string,
-	// Paths owned by the application handler ahead of asset, module and page
-	// mounts. An entry ending in "/" also owns descendants of that directory.
+	// Paths owned by the application handler ahead of asset mounts and pages. An entry ending in "/" also owns descendants of that directory.
 	handler_routes:       []string,
-	// Added to every response Saba answers itself: framework modules and other
-	// files under /__saba/, asset and module mounts, and pages, including their
-	// 304s and 404s. Security policy belongs here (Content-Security-Policy,
+	// Added to every response Saba answers itself: build files and other paths
+	// under /__saba/, asset mounts and pages, including their 304s and 404s. Security policy belongs here (Content-Security-Policy,
 	// X-Frame-Options, Referrer-Policy). A field the response already carries
 	// keeps its own value. Responses from the application handler get none of
 	// these: the handler sets its own. Names and values are borrowed until serve
 	// returns.
 	response_headers:     []core.Header,
+	// A POST, PUT, PATCH or DELETE that a browser sends from another site is
+	// refused with 403 before any handler runs: see core.cross_origin_refused.
+	// List here the exact origins allowed to write anyway, such as
+	// "https://admin.example.com".
+	trusted_origins:      []string,
+	// Turns that check off, for an application that does its own.
+	cross_origin_writes:  bool,
 	development:          bool,
 	hot_reload_directory: string,
 	// Optional handler adapter; mutually exclusive with server.handler.
@@ -57,8 +61,6 @@ Dispatch_Context :: struct {
 
 State :: struct {
 	config:      Config,
-	modules:     []modules_api.Module_Cache,
-	module_pool: async.Offload_Pool,
 	assets:      []assets_api.Asset_Cache,
 	pages:       pages_api.Page_Cache,
 	page_lock:   sync.RW_Mutex,
@@ -82,32 +84,10 @@ serve :: proc(config: Config) -> (ok: bool) {
 		config = config,
 	}
 	defer { release_page_arena(state.page_arena) }
-	// Runs before the arena release above: late generations live outside it.
-	defer pages_api.release_build(&state.pages.build)
 
 	defer assets_api.destroy_assets(&state.assets, allocator)
 	if !prepare(&state, allocator) {
 		return false
-	}
-	// Only on-demand module reads and JSX transformations use this lane.
-	// Capacity includes queued, running and completed jobs awaiting delivery.
-	needs_module_pool := config.development && len(state.modules) > 0
-	if needs_module_pool {
-		if error := async.offload_init(&state.module_pool, {workers = 2, capacity = 16}); error != .None {
-			log.error("Could not start development module workers:", error)
-			return false
-		}
-	}
-	defer {
-		if needs_module_pool {
-			async.offload_shutdown(&state.module_pool)
-			joined := async.offload_join(&state.module_pool)
-			destroyed := async.offload_destroy(&state.module_pool)
-			if joined != .None || destroyed != .None {
-				log.errorf("Development module pool teardown failed (join %v, destroy %v)", joined, destroyed)
-				ok = false
-			}
-		}
 	}
 	watcher: ^thread.Thread
 	defer {
@@ -130,6 +110,18 @@ serve :: proc(config: Config) -> (ok: bool) {
 	server.handler, server.handler_data = handle_request, &state
 
 	return core.serve(server)
+}
+
+// The handler's own routes are never prefetched as pages.
+page_mount :: proc(config: Config, allocator: mem.Allocator) -> pages_api.Page_Mount {
+	mount := config.pages
+	if len(config.handler_routes) > 0 {
+		excluded := make([]string, len(config.handler_routes) + len(mount.templates.prefetch_exclude), allocator)
+		copy(excluded, config.handler_routes)
+		copy(excluded[len(config.handler_routes):], mount.templates.prefetch_exclude)
+		mount.templates.prefetch_exclude = excluded
+	}
+	return mount
 }
 
 prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
@@ -162,21 +154,11 @@ prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 	if !assets_api.set_encoding_cache(config.encoding_cache) {
 		return false
 	}
-	// Hash and compress the framework modules now rather than on a request.
-	modules_api.prepare_builtin_modules()
-	valid: bool
-	state.modules, valid = modules_api.prepare_module_mounts(config.modules, config.development, allocator, config.module_limits)
+	// Module mounts are read and compiled only as input to the page build.
+	build_modules, valid := modules_api.prepare_module_mounts(config.modules, allocator, config.module_limits)
 	if !valid {
 		log.error("Could not prepare module mounts")
 		return false
-	}
-	build_modules := state.modules
-	if config.development && len(config.pages.templates.pages) != 0 {
-		build_modules, valid = modules_api.prepare_module_mounts(config.modules, false, allocator, config.module_limits)
-		if !valid {
-			log.error("Could not compile module mounts for the page build")
-			return false
-		}
 	}
 	error: assets_api.Asset_Error
 	state.assets, error = assets_api.prepare_assets_bounded(config.assets, config.asset_limits, allocator)
@@ -192,7 +174,7 @@ prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 		return false
 	}
 
-	state.pages, valid = pages_api.prepare_pages(config.pages, config.development, allocator, build_modules)
+	state.pages, valid = pages_api.prepare_pages(page_mount(config^, allocator), config.development, allocator, build_modules)
 	if !valid {
 		log.error("Could not prepare pages")
 	}
@@ -269,7 +251,7 @@ start_watcher :: proc(state: ^State) -> ^thread.Thread {
 	if directory == "" {
 		directory = "web"
 	}
-	compiled := len(state.config.pages.templates.pages) > 0
+	compiled := has_pages(state.config)
 	signature, ready := development.web_signature(directory, nil, compiled)
 	if !ready {
 		log.errorf("Could not scan the hot reload directory %s", directory)
@@ -290,6 +272,14 @@ start_watcher :: proc(state: ^State) -> ^thread.Thread {
 
 handle_request :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request) -> core.Response {
 	state := cast(^State)data
+	if !state.config.cross_origin_writes && core.cross_origin_refused(request, state.config.trusted_origins) {
+		response := core.cross_origin_response(request)
+		if !add_response_headers(request, &response, state.config.response_headers) {
+			response.status = .Internal_Server_Error
+			response.headers, response.body = nil, nil
+		}
+		return response
+	}
 	response, matched := builtin_response(state, request)
 
 	if matched && !add_response_headers(request, &response, state.config.response_headers) {
@@ -338,16 +328,20 @@ builtin_response :: proc(state: ^State, request: ^core.Request) -> (core.Respons
 		}
 	}
 
-	// Saba owns GET and HEAD under /__saba/. Every other method there belongs to
-	// the application handler, for framework modules and build assets alike.
+	// Compiled pages report their errors here; see Template_Build.client_errors.
+	if request.method == "POST" && request.path == pages_api.ERROR_REPORT_PATH &&
+	   has_pages(state.config) && !state.config.pages.templates.client_errors.disabled {
+		_ = core.match_route(request, request.method, request.path)
+		reloadable := state.config.development
+		if reloadable { sync.rw_mutex_shared_lock(&state.page_lock) }
+		defer if reloadable { sync.rw_mutex_shared_unlock(&state.page_lock) }
+		return pages_api.serve_error_report(request, state.pages), true
+	}
+	// Saba owns GET and HEAD under /__saba/, and the error reports above. Every
+	// other method there belongs to the application handler.
 	if request.path == "/__saba" || strings.has_prefix(request.path, "/__saba/") {
 		if request.method != "GET" && request.method != "HEAD" {
 			return {}, false
-		}
-		if prepared, builtin := modules_api.builtin_module(request.path); builtin {
-			// Record the route for observation exactly as a matched pattern would.
-			_ = core.match_route(request, request.method, request.path)
-			return assets_api.prepared_representation_response(request, prepared), true
 		}
 		if strings.has_prefix(request.path, pages_api.BUILD_PATH) { return page_response(state, request, true) }
 		return core.not_found(request), true
@@ -359,22 +353,13 @@ builtin_response :: proc(state: ^State, request: ^core.Request) -> (core.Respons
 	if matched {
 		return response, true
 	}
-	if state.config.development {
-		response, matched = modules_api.serve_development_modules(request, state.modules, &state.module_pool)
-	} else {
-		response, matched = modules_api.serve_prepared_modules(request, state.modules, false)
-	}
-	if matched {
-		return response, true
-	}
-
 	return page_response(state, request, false)
 }
 
 // Production builds live for the server's lifetime. A development rebuild runs
 // on the watcher thread and can release the old build after readers finish.
 page_response :: proc(state: ^State, request: ^core.Request, asset: bool) -> (core.Response, bool) {
-	reloadable := state.config.development && len(state.config.pages.templates.pages) > 0
+	reloadable := state.config.development && has_pages(state.config)
 	if reloadable { sync.rw_mutex_shared_lock(&state.page_lock) }
 	defer if reloadable { sync.rw_mutex_shared_unlock(&state.page_lock) }
 	response: core.Response
@@ -400,6 +385,11 @@ page_response :: proc(state: ^State, request: ^core.Request, asset: bool) -> (co
 	return response, matched
 }
 
+// Pages of either kind make a build, which development rebuilds on change.
+has_pages :: proc(config: Config) -> bool {
+	return len(config.pages.templates.pages) > 0 || pages_api.legacy_pages(config.pages)
+}
+
 release_page_arena :: proc(arena: ^mem.Dynamic_Arena) {
 	if arena != nil {
 		mem.dynamic_arena_destroy(arena)
@@ -413,21 +403,22 @@ rebuild_pages :: proc(data: rawptr) -> (published: bool) {
 	mem.dynamic_arena_init(arena, rt.heap_allocator(), rt.heap_allocator())
 	defer if !published { release_page_arena(arena) }
 	allocator := mem.dynamic_arena_allocator(arena)
-	mounts, ok := modules_api.prepare_module_mounts(state.config.modules, false, allocator, state.config.module_limits, encode = false)
+	mounts, ok := modules_api.prepare_module_mounts(state.config.modules, allocator, state.config.module_limits)
 	if !ok {
 		log.error("Page rebuild failed while compiling module mounts; the previous build stays active")
 		return false
 	}
-	next, ready := pages_api.prepare_pages(state.config.pages, true, allocator, mounts)
+	next, ready := pages_api.prepare_pages(page_mount(state.config, allocator), true, allocator, mounts)
 	if !ready {
 		log.error("Page rebuild failed; the previous build stays active")
 		return false
 	}
-	// There is one watcher/writer. Retain the immediately preceding build even
-	// without a disk archive. Copy outside the publication lock.
+	// There is one watcher/writer. Keep the immediately preceding build, so a
+	// page opened before the change still loads its files until it reloads.
+	// Copy outside the publication lock.
 	previous := state.pages.build
 	// A rebuild of unchanged content names the same generation and already holds it.
-	if state.config.pages.templates.archive_directory == "" && previous.id != next.build.id {
+	if previous.id != next.build.id {
 		prefix := fmt.tprintf("%s%s/", pages_api.BUILD_PATH, previous.id)
 		for path, rep in previous.files {
 			if !strings.has_prefix(path, prefix) { continue }
@@ -455,7 +446,6 @@ rebuild_pages :: proc(data: rawptr) -> (published: bool) {
 	state.pages = next
 	sync.rw_mutex_unlock(&state.page_lock)
 	// Readers of the old build copied what they borrowed under the lock.
-	pages_api.release_build(&previous)
 	release_page_arena(old)
 	return true
 }

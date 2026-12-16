@@ -1,5 +1,5 @@
 import {__sabaAttach} from "./page.js";
-import {createReadPartition} from "/__saba/reads.js";
+import {createDataCache} from "/__saba/data.js";
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -12,7 +12,7 @@ export async function verifyTemplates() {
   const host = document.body.appendChild(document.createElement("section"));
   const counters = () => {
     const state = {setups:0, cleanups:0, starts:0, loads:0};
-    state.partition = createReadPartition(async () => ++state.loads);
+    state.cache = createDataCache({load: async () => ++state.loads});
     return state;
   };
   try {
@@ -21,6 +21,8 @@ export async function verifyTemplates() {
     const badges = [...host.querySelectorAll("output")];
     const score = host.querySelector(".score");
     check(heading.textContent === "Inbox & activity" && badges.length === 2 && badges.every(item => !item.textContent), "First response omitted static UI or contained private counts");
+    check(host.querySelector("a.docs")?.getAttribute("href") === "/docs/inbox", "First response omitted a link's href");
+    check(host.querySelector(".wait")?.textContent === "Loading badges…", "First response omitted the Loading branch");
     const chart = host.querySelector("aside");
     check(!chart.querySelector("svg"), "A foreign subtree must start in a client-owned range");
     input.focus();
@@ -30,6 +32,9 @@ export async function verifyTemplates() {
     const foreign = chart.querySelector("foreignObject"), inner = foreign.firstElementChild;
     check(foreign.namespaceURI === "http://www.w3.org/2000/svg" && inner.namespaceURI === "http://www.w3.org/1999/xhtml" && inner.firstElementChild.namespaceURI === foreign.namespaceURI && chart.querySelector("mi").namespaceURI === "http://www.w3.org/1998/Math/MathML", "Foreign insertion namespaces changed in a compiled template");
     check(run.loads === 1, "Two active instances should share one initial request");
+    check(host.querySelectorAll(".wait").length === 1, "The served Loading branch was not replaced on attach");
+    for (let turn = 0; turn < 50 && !host.querySelector(".ready"); turn++) await new Promise(resolve => setTimeout(resolve, 10));
+    check(host.querySelector(".ready")?.textContent === "Loaded 1" && !host.querySelector(".wait"), "Ready did not replace Loading");
     const second = [...badges[1].childNodes].find(node => node.nodeType === Node.TEXT_NODE);
     const scoreText = [...score.childNodes].find(node => node.nodeType === Node.TEXT_NODE);
     check(scoreText?.data === "Score 9", "Template string child did not attach");

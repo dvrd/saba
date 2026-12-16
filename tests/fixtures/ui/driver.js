@@ -1,7 +1,9 @@
 // Firefox and WebKit leave the message out of Error.prototype.stack.
 const describe = error => error?.stack?.includes(error.message) ? error.stack : String(error) + (error?.stack ? "\n" + error.stack : "");
+// The harness page starts the run once the page is mounted.
+export async function runFixture() {
 const result = document.getElementById("result");
-const host = document.getElementById("app");
+const host = document.getElementById("fixture");
 let phase = "forwarded JSX";
 try {
   const {observeForwarding} = await import("./forwarded.js");
@@ -14,8 +16,10 @@ try {
   const dom = observeDOM(host);
   phase = "expression evaluation";
   const expressions = await observeExpressions();
-  phase = "shared reads";
-  const reads = await (await import("./reads.js")).observeReads();
+  phase = "data cache";
+  const data = await (await import("./data.js")).observeData();
+  phase = "template components";
+  const control = await (await import("./control.js")).observeControl(host);
   phase = "keyed rows";
   const keyed = await (await import("./keyed.js")).observeKeyed(host);
   phase = "buffered row window";
@@ -32,7 +36,8 @@ try {
   const lowered = await (await import("./lowered.js")).observeLowered(host);
   phase = "runtime regressions";
   const regressions = await (await import("./regressions.js")).verifyRegressions(host);
-  result.textContent = encodeURIComponent(JSON.stringify({forwarded, scheduler, dom, expressions, reads, keyed, windowed, slots, mutations, templates, detached, regressions, lowered}));
+  result.textContent = encodeURIComponent(JSON.stringify({forwarded, scheduler, dom, expressions, data, control, keyed, windowed, slots, mutations, templates, detached, regressions, lowered}));
 } catch (error) {
   result.textContent = encodeURIComponent(JSON.stringify({error: phase + ": " + describe(error)}));
+}
 }

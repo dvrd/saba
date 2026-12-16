@@ -18,6 +18,8 @@ Delivery_Probe :: struct {
 	requests: map[string]int,
 	control:  server.Server_Control,
 	ok:       bool,
+	// Error reports the pages sent, symbolized by the server.
+	reports:  [dynamic]string,
 }
 
 delivery_handler :: proc(
@@ -49,6 +51,11 @@ delivery_handler :: proc(
 		}
 		s.index += 1
 		return {status = .No_Content}
+	case pages.ERROR_REPORT_PATH:
+		if r.method != "POST" {
+			return server.not_found(r)
+		}
+		return pages.serve_error_report(r, s.caches[s.index])
 	case "/requests":
 		encoded, err := json.marshal(s.requests, allocator = r.allocator)
 		if err != nil {
@@ -117,7 +124,8 @@ export default function Product(props) {
       if (document.querySelector("[data-saba-recover]").hidden) throw error;
     } finally { document.dispatchEvent(new Event("details-settled")); }
   }
-  return <main><h1>Product RELEASE</h1><p id="version">{version}</p><p id="data">{props.data.release}</p><output>{details()}</output><button onClick={loadDetails}>More</button></main>;
+  function explode() { throw new Error("delivery-boom"); }
+  return <main><h1>Product RELEASE</h1><p id="version">{version}</p><p id="data">{props.data.release}</p><output>{details()}</output><button onClick={loadDetails}>More</button><button id="boom" onClick={explode}>Break</button></main>;
 }`
 	root := fmt.aprintf("%s/modules", work)
 	page := fmt.aprintf("%s/product.jsx", root)
@@ -139,13 +147,11 @@ export default function Product(props) {
 	}
 	mods, ok := modules.prepare_module_mounts(
 		{{directory = root, prefix = "/ui/"}},
-		false,
 		allocator,
 	)
 	if !ok {
 		return {}, false
 	}
-	archive := fmt.aprintf("%s/builds", work) if index < 2 else ""
 	variants := make([]pages.Template_Variant, 1, allocator)
 	variants[0] = {
 		language       = "en",
@@ -163,7 +169,7 @@ export default function Product(props) {
 		host     = .Body if index >= 2 else .Element,
 	}
 	return pages.prepare_pages(
-		{templates = {archive_directory = archive, pages = routes}},
+		{templates = {pages = routes}},
 		false,
 		allocator,
 		mods,
@@ -171,13 +177,13 @@ export default function Product(props) {
 }
 
 @(test)
-retained_and_expired_modules_in_chromium :: proc(t: ^testing.T) {delivery_fixture(t, .Chromium)}
+retired_builds_lead_to_recovery_in_chromium :: proc(t: ^testing.T) {delivery_fixture(t, .Chromium)}
 
 @(test)
-retained_and_expired_modules_in_firefox :: proc(t: ^testing.T) {delivery_fixture(t, .Firefox)}
+retired_builds_lead_to_recovery_in_firefox :: proc(t: ^testing.T) {delivery_fixture(t, .Firefox)}
 
 @(test)
-retained_and_expired_modules_in_webkit :: proc(t: ^testing.T) {delivery_fixture(t, .WebKit)}
+retired_builds_lead_to_recovery_in_webkit :: proc(t: ^testing.T) {delivery_fixture(t, .WebKit)}
 
 delivery_fixture :: proc(t: ^testing.T, engine: Engine) {
 	testing.set_fail_timeout(t, engine_timeout(engine, 60 * time.Second))
@@ -199,6 +205,7 @@ delivery_fixture :: proc(t: ^testing.T, engine: Engine) {
 	allocator := mem.dynamic_arena_allocator(&arena)
 	s := Delivery_Probe {
 		requests = make(map[string]int, allocator),
+		reports  = make([dynamic]string, allocator),
 	}
 	for &cache, i in s.caches {
 		ok: bool
@@ -207,6 +214,11 @@ delivery_fixture :: proc(t: ^testing.T, engine: Engine) {
 			return
 		}
 		for path in cache.build.files {s.requests[path] = 0}
+		cache.build.client_errors.on_report = proc(data: rawptr, report: ^pages.Client_Error) {
+			probe := (^Delivery_Probe)(data)
+			append(&probe.reports, fmt.aprintf("%s|%v|%s", report.message, report.symbolized, report.stack, allocator = probe.reports.allocator))
+		}
+		cache.build.client_errors.data = &s
 	}
 	worker := thread.create_and_start_with_poly_data(&s, proc(state: ^Delivery_Probe) {
 		state.ok = server.serve(
@@ -282,4 +294,10 @@ delivery_fixture :: proc(t: ^testing.T, engine: Engine) {
 		"Browser delivery result: %s",
 		string(html),
 	)
+	// The click on Break in release C reached the server, read back to the JSX.
+	symbolized := false
+	for report in s.reports {
+		symbolized ||= strings.has_prefix(report, "delivery-boom|true|") && strings.contains(report, "ui/product.jsx:")
+	}
+	testing.expectf(t, symbolized, "no symbolized report of the page's error: %v", s.reports)
 }

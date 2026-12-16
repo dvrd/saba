@@ -48,7 +48,10 @@ handler_reservations_cover_encoded_paths :: proc(t: ^testing.T) {
 		config = {
 			handler_routes = {"/admin", "/files/private/", "/js/internal/"},
 			assets = {{directory = fmt.tprintf("%s/files", dir), prefix = "/files/"}},
-			modules = {{directory = fmt.tprintf("%s/js", dir), prefix = "/js/"}},
+			modules = {
+				{directory = fmt.tprintf("%s/js", dir), prefix = "/js/"},
+				{directory = fmt.tprintf("%s/pages", dir), prefix = "/p/"},
+			},
 			pages = {
 				directory = fmt.tprintf("%s/pages", dir),
 				shell = fmt.tprintf("%s/shell.html", dir),
@@ -91,10 +94,8 @@ handler_reservations_cover_encoded_paths :: proc(t: ^testing.T) {
 		} {
 			{"/files/public.txt", "everyone"},
 			{"/files/%70ublic.txt", "everyone"},
-			{"/js/app.js", "export const app = 1"},
-			{"/js/%61pp.js", "export const app = 1"},
-			{"/open", "data-page"},
-			{"/%6Fpen", "data-page"},
+			{"/open", "data-saba-page"},
+			{"/%6Fpen", "data-saba-page"},
 		}) {
 		request.path = item.path
 		response, claimed := builtin_response(&state, &request)
@@ -102,6 +103,10 @@ handler_reservations_cover_encoded_paths :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(string(response.body), item.body))
 		testing.expect_value(t, delivery_test_field(response, "X-Content-Type-Options"), "nosniff")
 	}
+	// A module mount is build input: none of its files has a URL.
+	request.path = "/js/app.js"
+	_, module_claimed := builtin_response(&state, &request)
+	testing.expect(t, !module_claimed, "a module mount served a file")
 	// A path that only decodes twice was never the reserved one.
 	request.path = "/%2561dmin"
 	_, twice := builtin_response(&state, &request)
@@ -109,9 +114,9 @@ handler_reservations_cover_encoded_paths :: proc(t: ^testing.T) {
 	testing.expect(t, handler_route_reserved({"/admin"}, &request) == false)
 }
 
-// Framework modules are hashed and compressed once, not on every request.
+// The framework's own modules reach the browser only inside a page's bundle.
 @(test)
-framework_modules_are_prepared_once :: proc(t: ^testing.T) {
+framework_modules_have_no_url_of_their_own :: proc(t: ^testing.T) {
 	arena: mem.Dynamic_Arena
 	mem.dynamic_arena_init(&arena)
 	defer mem.dynamic_arena_destroy(&arena)
@@ -122,30 +127,9 @@ framework_modules_are_prepared_once :: proc(t: ^testing.T) {
 	}
 	for module in modules_api.BUILTIN_MODULES {
 		request.path = module.url
-		request.headers = {{"Accept-Encoding", "br"}}
-		first, matched := builtin_response(&state, &request)
-		if !testing.expectf(t, matched && first.status == .OK, "%s was not served", module.url) {
-			return
-		}
-		second, _ := builtin_response(&state, &request)
-		// The very same stored bytes, already final for the transport.
-		testing.expect_value(t, raw_data(second.body), raw_data(first.body))
-		testing.expect(t, first.uncoded, "the transport would encode this response again")
-		testing.expect_value(t, delivery_test_field(first, "X-Content-Type-Options"), "nosniff")
-		testing.expect_value(t, delivery_test_field(first, "Cache-Control"), "no-cache")
-		if len(module.source) >= core.GZIP_MIN_BYTES {
-			testing.expect_value(t, delivery_test_field(first, "Content-Encoding"), "br")
-			testing.expect(t, len(first.body) < len(module.source))
-			testing.expect_value(t, delivery_test_field(first, "Vary"), "Accept-Encoding")
-		}
-		request.headers = nil
-		identity, _ := builtin_response(&state, &request)
-		testing.expect_value(t, raw_data(identity.body), raw_data(module.source))
-		prepared, found := modules_api.builtin_module(module.url)
-		testing.expect(t, found && delivery_test_field(identity, "ETag") == string(prepared.tag[:]))
+		response, owned := builtin_response(&state, &request)
+		testing.expectf(t, owned && response.status == .Not_Found, "%s answered %v", module.url, response.status)
 	}
-	_, unknown := modules_api.builtin_module("/__saba/template-entry.js")
-	testing.expect(t, !unknown)
 }
 
 // Saba answers GET and HEAD under /__saba/; every other method is the application's.
@@ -163,6 +147,8 @@ reserved_namespace_treats_methods_alike :: proc(t: ^testing.T) {
 		"/__saba/unknown",
 		"/__saba",
 		fmt.tprintf("%s0123456789abcdef/ui/page.js", pages.BUILD_PATH),
+		// Without compiled pages, the error report path is like any other.
+		pages.ERROR_REPORT_PATH,
 	}
 	for path in paths {
 		request.path = path
@@ -191,36 +177,6 @@ a_root_reservation_leaves_other_paths_to_saba :: proc(t: ^testing.T) {
 	request.path = "/js/app.js"
 	testing.expect(t, !handler_route_reserved([]string{"/"}, &request))
 	testing.expect(t, handler_route_reserved([]string{"/js/"}, &request))
-}
-
-// A compile diagnostic names the module, not where the project lives on disk.
-@(test)
-development_diagnostics_keep_filesystem_paths_private :: proc(t: ^testing.T) {
-	dir, err := os.make_directory_temp("", "saba-diagnostic-*", context.allocator)
-	assert(err == nil)
-	defer delete(dir)
-	defer os.remove_all(dir)
-	assert(os.make_directory(fmt.tprintf("%s/parts", dir)) == nil)
-	source := fmt.tprintf("%s/parts/view.jsx", dir)
-	assert(os.write_entire_file(source, "const x = <b></p>;") == nil)
-	arena: mem.Dynamic_Arena
-	mem.dynamic_arena_init(&arena)
-	defer mem.dynamic_arena_destroy(&arena)
-	request := core.Request {
-		method    = "GET",
-		path      = "/js/parts/view.js",
-		allocator = mem.dynamic_arena_allocator(&arena),
-	}
-	context.logger = log.nil_logger() // The full path belongs in the log.
-	response, matched := modules_api.serve_modules(&request, dir, "/js/", true)
-	testing.expect(t, matched)
-	testing.expect_value(t, response.status, core.HTTP_Status.Internal_Server_Error)
-	body := string(response.body)
-	testing.expect(t, strings.has_prefix(body, "parts/view.jsx:1:"), body)
-	testing.expectf(t, !strings.contains(body, dir), "the diagnostic exposes %s", dir)
-	direct := modules_api.serve_jsx(&request, source)
-	testing.expect(t, strings.has_prefix(string(direct.body), "view.jsx:1:"), string(direct.body))
-	testing.expect(t, !strings.contains(string(direct.body), dir))
 }
 
 delivery_test_handler :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request) -> core.Response {
@@ -254,6 +210,7 @@ response_headers_reach_every_builtin_response :: proc(t: ^testing.T) {
 				{"cache-control", "no-store"},
 			},
 			assets = {{directory = fmt.tprintf("%s/files", dir), prefix = "/files/"}},
+			modules = {{directory = fmt.tprintf("%s/pages", dir), prefix = "/p/"}},
 			pages = {
 				directory = fmt.tprintf("%s/pages", dir),
 				shell = fmt.tprintf("%s/shell.html", dir),
@@ -269,7 +226,11 @@ response_headers_reach_every_builtin_response :: proc(t: ^testing.T) {
 		method    = "GET",
 		allocator = allocator,
 	}
-	module_url := modules_api.PAGE_ENTRY_URL
+	// A file of the page's bundle.
+	module_url: string
+	for path in state.pages.build.files {
+		if strings.has_suffix(path, ".mjs") { module_url = path }
+	}
 	for item in ([]struct {
 			path:   string,
 			status: core.HTTP_Status,
@@ -299,7 +260,7 @@ response_headers_reach_every_builtin_response :: proc(t: ^testing.T) {
 	testing.expect_value(t, delivery_test_field(revalidated, "Content-Security-Policy"), policy)
 	// The prepared module's shared header storage was not written through.
 	request.headers = nil
-	direct, _ := builtin_response(&State{}, &request)
+	direct, _ := builtin_response(&state, &request)
 	testing.expect_value(t, delivery_test_field(direct, "Content-Security-Policy"), "")
 	// The application handler's response is left as it made it.
 	request.path = "/elsewhere"
@@ -327,9 +288,14 @@ response_headers_are_checked_before_serving :: proc(t: ^testing.T) {
 		}
 		testing.expectf(t, !prepare(&state, mem.dynamic_arena_allocator(&arena)), "case %d was accepted", index)
 	}
-	// A policy near the budget is still accepted.
+	// A policy near the budget is still accepted. The asset is large enough to
+	// carry every representation field: type, encoding, ETag, cache and Vary.
+	script := strings.repeat("export const answer = 42;\n", 200, context.temp_allocator)
 	state := State {
-		config = {response_headers = {{"Content-Security-Policy", strings.repeat("a", RESPONSE_HEADERS_MAX_BYTES - 64, context.temp_allocator)}}},
+		config = {
+			response_headers = {{"Content-Security-Policy", strings.repeat("a", RESPONSE_HEADERS_MAX_BYTES - 64, context.temp_allocator)}},
+			assets = {{files = {{"app.js", transmute([]u8)script}}, prefix = "/a/"}},
+		},
 	}
 	if !testing.expect(t, prepare(&state, mem.dynamic_arena_allocator(&arena))) {
 		return
@@ -337,7 +303,7 @@ response_headers_are_checked_before_serving :: proc(t: ^testing.T) {
 	// ...and the largest head Saba then sends still encodes within the limit.
 	request := core.Request {
 		method    = "GET",
-		path      = modules_api.PAGE_ENTRY_URL,
+		path      = "/a/app.js",
 		headers   = {{"Accept-Encoding", "br"}},
 		allocator = mem.dynamic_arena_allocator(&arena),
 	}
@@ -391,4 +357,54 @@ encoding_cache_keeps_prepared_encodings_between_starts :: proc(t: ^testing.T) {
 		}
 		testing.expectf(t, brotli >= 1 && gzip >= 1, "start %d left %d Brotli and %d gzip entries", start, brotli, gzip)
 	}
+}
+
+// A write a browser sends from another site never reaches the handler.
+@(test)
+cross_site_writes_stop_before_the_handler :: proc(t: ^testing.T) {
+	context.logger = log.nil_logger()
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	calls := 0
+	state := State {
+		config = {
+			server = {
+				handler_data = &calls,
+				handler = proc(data: rawptr, _: ^core.Connection, request: ^core.Request) -> core.Response {
+					(^int)(data)^ += 1
+					return core.make_response(request, .OK, nil, nil)
+				},
+			},
+			response_headers = {{"X-Policy", "kept"}},
+			trusted_origins = {"https://admin.example.com"},
+		},
+	}
+	if !testing.expect(t, prepare(&state, mem.dynamic_arena_allocator(&arena))) {
+		return
+	}
+	send :: proc(state: ^State, method, site, origin: string, allocator: mem.Allocator) -> core.Response {
+		request := core.Request {
+			method    = method,
+			path      = "/items/1",
+			headers   = {{"Host", "app.example.com"}, {"Sec-Fetch-Site", site}, {"Origin", origin}},
+			allocator = allocator,
+		}
+		return handle_request(state, nil, &request)
+	}
+	allocator := mem.dynamic_arena_allocator(&arena)
+	forged := send(&state, "POST", "cross-site", "https://evil.example", allocator)
+	testing.expect_value(t, forged.status, core.HTTP_Status.Forbidden)
+	testing.expect_value(t, calls, 0)
+	policy := ""
+	for header in forged.headers {if header.name == "X-Policy" {policy = header.value}}
+	testing.expect_value(t, policy, "kept")
+	testing.expect_value(t, send(&state, "POST", "same-origin", "https://app.example.com", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, send(&state, "PATCH", "same-site", "https://admin.example.com", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, send(&state, "GET", "cross-site", "https://evil.example", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, calls, 3)
+	// An application that checks for itself turns the default off.
+	state.config.cross_origin_writes = true
+	testing.expect_value(t, send(&state, "DELETE", "cross-site", "https://evil.example", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, calls, 4)
 }

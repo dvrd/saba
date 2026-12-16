@@ -7,7 +7,8 @@ Saba is a web server and UI framework written in Odin.
   coding, streamed and deferred responses, request and connection budgets,
   keep-alive, graceful drain and request observability.
 - **Facade** (`src/saba.odin`, imported as `shared:saba`): a `Server` that adds
-  static assets, JSX module mounts, file-based pages, development hot reload
+  static assets, file-based pages bundled with their JSX modules, development
+  hot reload
   and an optional SQLite database handle (kakunou) on top of the core server.
 - **UI**: JSX components compiled at build time. Markup the compiler can prove
   is emitted as HTML; the rest becomes plain JavaScript that attaches in the
@@ -213,15 +214,11 @@ below.
 
 ### Pages and modules
 
-- **Shared build archives.** With `Page_Mount.templates.archive_directory`
-  set, a request for a generation the process does not hold looks for its
-  archive there, so processes that share the directory serve each other's
-  builds, including ones written after they started.
-  `archive_retention.rescan_interval` bounds how often each generation is
-  looked for: zero selects two seconds and a negative value turns the lookup
-  off. Generations loaded this way live until `release_build`, which the
-  facade calls; an application that prepares pages itself calls it once no
-  request can reach the build.
+- **One generation.** A server holds the generation it built, and in
+  development also the one before it, so a page opened before a change still
+  loads its files until the reload client refreshes it. Nothing is kept
+  across restarts. A page from a generation the server no longer holds gets
+  404 for a file it has not loaded yet, and shows its recovery link.
 - **Page routes.** `Compiled_Page.path` is literal segments and captures:
   `/items/[id]` takes one segment, a last `[...rest]` takes the rest of the
   path (one or more segments) and `[[...rest]]` also matches the path without
@@ -261,11 +258,73 @@ below.
   an inline script: add `import_map_source(build)`, its `'sha256-...'`
   source, to the application's `script-src`. A head may not hold another
   import map.
-- **Preloads.** Saba preloads each page's static build imports.
+- **Bundled pages.** A build generation is one bundle of every page,
+  compiled or legacy: each page's entry, a file for the code several pages
+  share, and a file for each module a page imports dynamically, which loads
+  only when it is used. A release bundle is minified, with local, top-level,
+  function and class names shortened; a development bundle is not. Files are
+  served under the generation's URL as `entry-N-M.mjs` (compiled pages),
+  `legacy-N.mjs` (legacy pages) and `chunk-<name>.mjs`, with
+  `chunk-runtime.mjs` for the helpers files share when there is more than
+  one; no per-module URL exists. A single page with no dynamic import is one
+  file.
+- **Module mounts.** A `Module_Mount` is build input only. Its modules are
+  named by the mount's prefix and their path, with `.jsx` named `.js`, and
+  pages import them by that name; none has a URL, and neither have Saba's own
+  modules. A script in HTML the application handler writes itself is an
+  ordinary file, served by an asset mount or the handler, and the build does
+  not touch it.
+- **Legacy pages.** Each `.jsx` under `Page_Mount.directory` (or
+  `Page_Mount.files`) names a route, and its module must be in a module mount
+  under `Page_Mount.module_prefix`. The page's document is the shell: the
+  preloads of every file its entry imports statically close the shell's
+  head, and the entry's script stands where the shell has
+  `<!--saba:page-->`, so the browser asks for all of them at once. The
+  entry mounts the page's default export into `#app` and sets the title from
+  its `title` export. A page whose module is missing or fails to link fails
+  the build, or answers 503 under `isolate_page_failures`. Legacy documents
+  revalidate by ETag.
+- **Imports.** A page imports Saba's modules by name: `saba` (the runtime in
+  `/__saba/dom.js`), `saba/http`, `saba/data`, `saba/mutations`,
+  `saba/editor`, `saba/attach`, `saba/sliding-window`, `saba/slot-window` and
+  `saba/scalar-records`. An application alias or import map entry of the same
+  name wins. A build import may leave off `.js`, or name a directory for its
+  `index.js`. An import that resolves to nothing fails the build with the
+  module, line and column.
+- **Preloads.** A page preloads the files its entry imports statically.
   `Compiled_Page.preload` names more, such as a module the page imports
   dynamically: each is resolved as an import from the variant's `module_url`,
-  and a build module brings its static imports along. One that does not
-  resolve fails the build.
+  and the file that holds it is preloaded with the files that file imports.
+  One that does not resolve fails the build.
+- **Document caching.** A compiled document revalidates by ETag
+  (`private, no-cache` under `authorize`, which still runs on every
+  request), so a return visit or a prefetch is a 304. `Compiled_Page.no_store`
+  answers in full each time, and so does a page with `language` and no
+  `vary`, since a cache could not know what selects it.
+- **Prefetch.** Each generation serves `speculation-rules.json`, and every
+  document names it in a `Speculation-Rules` header, so no inline script is
+  needed. Chromium prefetches a link to one of the build's pages once the
+  pointer rests on it or as it is pressed (eagerness `moderate`). Only page
+  routes match, never `/__saba/` or the application's `handler_routes`, and
+  only as a prefetch, so no page's script runs before the reader opens it.
+  `Template_Build.prefetch_exclude` adds paths (a prefix ends in `/`), a
+  link with `data-saba-no-prefetch` is skipped, and `prefetch = .Off` sends
+  no rules. Other browsers ignore the header.
+- **Page transitions.** The build stylesheet turns on cross-document View
+  Transitions, so moving between the build's pages cross-fades where the
+  browser supports it, and switches at once under
+  `prefers-reduced-motion: reduce`. `view_transitions = .Off` leaves them to
+  the application's CSS.
+- **Data starts.** `Compiled_Page.starts(data, request)` returns the
+  same-origin paths the page's script will `get()` as it starts, such as
+  `/api/users/42`. It runs after `authorize`. A browser that sends `Sec-CH-UA`
+  (Chromium and its kin) gets them as a `Link` preload on the document, so the
+  data is on its way before the script has loaded, and the page's `get()`
+  takes that answer. Firefox and WebKit fetch a preloaded `get()` a second
+  time, so they get no preload and ask from the page as before. The document
+  varies on `Sec-CH-UA`. A start that is not a root-absolute path outside
+  `/__saba/`, or that holds a space, `<`, `>`, `"`, `,`, `;`, `#` or `\`, is
+  logged and left out; at most 16 are sent.
 - **Failure isolation.** With `Template_Build.isolate_page_failures` and
   `Module_Mount.isolate_failures`, a page or JSX module that fails to read,
   compile or link is logged, and the page's route answers 503 with
@@ -282,7 +341,7 @@ below.
   `script-src 'self'`.
 - **Response headers.** `Server.response_headers` (or
   `application.Config.response_headers`) is added to every response Saba
-  answers itself: pages, their build files, asset and module mounts, and
+  answers itself: pages, their build files, asset mounts, and
   everything under `/__saba/`, including 304s and 404s. Use it for the
   security policy (`Content-Security-Policy`, `X-Frame-Options`,
   `Referrer-Policy`). A field the response already carries keeps its own
@@ -290,34 +349,101 @@ below.
   Responses from the application handler get none of these; the handler sets
   its own. A field the server would refuse, or a `Content-Length`, fails
   startup.
+- **Cross-site writes.** A POST, PUT, PATCH or DELETE that a browser sends
+  from another site is refused with 403 before any handler runs, the check
+  browsers make possible with `Sec-Fetch-Site` and, in older browsers,
+  `Origin` against `Host`. GET, HEAD and OPTIONS pass, and so does a request
+  with neither header, which no browser page sent (curl, server-to-server
+  calls). `Server.trusted_origins` lists exact origins, such as
+  `https://admin.example.com`, that may write anyway;
+  `Server.cross_origin_writes` turns the check off for an application that
+  does its own. `core.cross_origin_refused` is the same check for a server
+  built on the core alone.
+- **Cloned subtrees.** Two or more nested HTML elements in JSX compile to one
+  prototype, built once with `createElement` and cloned for each use; only
+  their props, events and holes run per element, in source order. An element
+  keeps its attributes in the prototype only when every one is quoted and
+  written as is, so URLs, events and live properties still pass the runtime's
+  checks. SVG, MathML, custom elements and a lone element are built by
+  `jsx()` as before.
 - **Text holes.** A value the compiler can't prove is text is drawn between two
   comment markers, so the element's `firstChild` is a comment. Write
   `` {`${x}`} `` when the hole must be a single text node.
-- **Development source maps.** In development a module compiled from JSX ends
-  with `//# sourceMappingURL=<module>.js.map`, and that URL serves a map
-  whose file and source names are relative to it and which embeds the JSX
-  source. Module mounts never serve a map in production.
-- **Release source maps.** With `Template_Build.source_maps`, each module of a
-  build generation compiled from JSX, the page included, ends with
-  `//# sourceMappingURL=<module>.js.map`, and the generation serves that map
-  with the JSX source embedded. Turn it on only where the source may be
-  public. Lines map exactly; on a line whose import the build rewrote,
-  columns after the import are off by the length the URL grew.
-- **Followed and paged reads.** `partition.follow(key, owner, options)` in
-  `/__saba/reads.js` is a read whose key moves with `select(key)`. With
-  `keepPrevious: true` it keeps showing the value it had, as
-  `{status: "pending", value, previous: true}`, until the new key answers.
-  A denied read, an unverified restoration or a changed identity drops that
-  value, as does a denial of any key it came from. With
-  `nextCursor(page)`, `more()` reads the next page under `[...key, cursor]`
-  and appends it; `join(pages)` turns the pages into one value, and
-  `state().more.status` is `available`, `pending`, `error` or `end`. A page
-  already on its way is not asked for twice, `refresh()` and `select()`
-  start over, and a page for an older query or an older first page is
-  dropped. `settled()`, on a followed read or on a plain `read()` handle,
-  resolves with the first state that is not pending or refreshing,
-  including `closed` and `suspended`, so it never waits on a released read.
-  `select`, `refresh` and `more` return the same promise. It never rejects.
+- **Development.** The development server builds pages as a release does,
+  without minifying, and builds them again when a file under
+  `hot_reload_directory` changes; open pages reload once the new build
+  serves. A build that fails is logged, and the previous one keeps serving.
+- **Bundle source maps.** Every bundle file has a map that leads through the
+  bundler and the JSX compiler back to the JSX and JavaScript the application
+  wrote. A release keeps the maps on the server, in `Build_Cache.source_maps`
+  by file URL, and serves none. A development build serves each beside its
+  file, named by `//# sourceMappingURL=<file>.mjs.map`, with the sources
+  embedded. `Template_Build.source_maps` serves them from a release too; turn
+  it on only where the source may be public.
+- **Error reports.** A page sends each uncaught error and unhandled
+  rejection to `POST /__saba/errors`, at most eight different ones per page
+  load, including errors thrown while the application's modules load. The
+  server reads every stack frame in the current generation's files back to
+  the source the application wrote, through the kept maps, and logs the
+  report as an error, or hands it to `Template_Build.client_errors.on_report`.
+  A report from another generation is logged as the browser wrote it. Reports
+  past 16 KiB are refused, and past 20 a second across the process are
+  dropped, with a warning. `client_errors.disabled` turns reporting off; the
+  path then belongs to the application handler, like every method other than
+  GET and HEAD under `/__saba/`. A report's text comes from the browser:
+  treat it as untrusted.
+- **HTTP results.** `/__saba/http.js` has `get(url, {signal, timeoutMs})` and
+  `send(method, url, body, options)`. They never throw for an expected
+  failure: the result is `{status: "ok", data}`, `"rejected"` (with
+  `httpStatus`, `code` and `data`), `"offline"`, `"timeout"`, `"cancelled"`
+  (with the signal's `reason`) or `"unreadable"`. The default timeout is
+  `DEFAULT_TIMEOUT_MS` (20 s); `Infinity` waits without one.
+  `messageFor(result, messages)` gives a sentence for the user, using
+  `messages[code]` when the server sent that error code.
+- **Server data.** `createDataCache({load, groupOf, ...})` in `/__saba/data.js`
+  is one cache per signed-in session. `load(key, signal)` returns an http
+  result, the value, or throws; a 401 closes the cache and a 403 or 404 denies
+  the key (its whole group when `groupOf` is given). `cache.watch(key)`
+  returns a handle whose `state()` is `loading`, `ready`, `reloading`,
+  `failed`, `denied`, `paused` (the page came back from the back/forward cache
+  and the session is checked again) or `stopped`, with readers `value()`,
+  `error()`, `busy()` and `hasMore()`. `setKey(key)` watches another key; with
+  `whileLoading: "keep-old-value"` the old value stays, marked `stale: true`,
+  until the new key answers, unless that key or the identity is denied or
+  doubted. With `nextCursor(page)`, `loadMore()` loads the next page under
+  `[...key, cursor]` and appends it; `join(pages)` turns the pages into one
+  value and `state().next` is `available`, `loading`, `failed` or `end`.
+  `reload()`, `setKey()` and `loadMore()` return `untilSettled()`, which
+  resolves with the first state that is not waiting for an answer and never
+  rejects. `cache.reloadGroup(name)` reloads a group and
+  `cache.publishSaved(key, value)` shows what a save returned.
+- **Kept and refreshed data.** An answer stays in the cache for
+  `keepUnwatchedFor` (30 s) after its last watch ends, so a view that comes
+  back soon shows it at once, as `reloading`, while it loads again; a key
+  still loading when nobody watches it is cancelled. When the page becomes
+  visible again or the browser comes back online, every watch whose answer
+  is `refreshAfter` (30 s) old, or failed, loads again with its value kept on
+  screen. `keepUnwatchedFor: 0` and `refreshAfter: Infinity` turn them off.
+  A group reload drops the group's unwatched answers instead of loading them.
+- **Template components.** `<Status of={watch}>` shows its `<Loading>`,
+  `<Ready>`, `<Failed>` or `<Denied>` branch (`paused` shows `<Loading>`,
+  `reloading` keeps `<Ready>` mounted, `stopped` shows nothing). A state
+  without a branch shows nothing and, under the development server, logs a
+  warning. `<Each of={items} key="id">{row => …}</Each>` keeps each row's
+  DOM while its key stays and passes the item as an accessor.
+  `<Show when={…}>` shows its children or its `<Else>` branch. None of them
+  renders an element of its own.
+- **First paint.** A page's HTML carries what works before its script runs:
+  links (`href` only when it is plainly not `javascript:`), images with
+  `src`, `alt`, `width` and `height`, form `action` and `method`, and the
+  `<Loading>` branch of a `<Status>` imported from the runtime when that
+  branch is plain markup. Attaching replaces the served branch with the one
+  the runtime builds.
+- **Signal writes.** An event handler's writes update the page once, after it
+  returns; the handler still reads its own writes. A `computed` that writes a
+  signal throws. `linkedSignal(fn)` is a signal that resets to `fn()` when
+  that value changes, and `selector(source)` returns `is(key)`, which wakes
+  only the old and new key's readers.
 - **Files held in memory.** An application that carries its web files in its
   binary hands them to Saba instead of a directory, so nothing has to ship
   beside the executable. `Asset_Mount.files` and `Module_Mount.files` take a
@@ -339,15 +465,14 @@ below.
   concatenation of several lists with their names prefixed (`img/logo.svg`).
   In-memory files go through what a directory's files go through: the same
   limits, content types, JSX compile, exclusions, encodings and validators,
-  so a request gets the same bytes and ETag. Hidden names (a `.DS_Store`
+  so a request or a build gets the same bytes. Hidden names (a `.DS_Store`
   that `#load_directory` picked up) and `.jsx` sources in an asset mount are
   skipped, as in a directory. A name no directory could hold (empty,
   absolute, a trailing slash, an empty, `.` or `..` segment, a backslash, a
   colon or a control character) or a name given twice refuses the mount.
   Saba borrows the bytes, so they must outlive the server, as
-  `#load_directory` data does. Development serves in-memory files from the
-  build made at startup: modules are compiled once and have no source maps,
-  and an edit to them needs a new binary. Development still watches
+  `#load_directory` data does. Nothing on disk changes in-memory files, so an
+  edit to them needs a new binary. Development still watches
   `hot_reload_directory` (`web` when empty), which must exist; to edit while
   the server runs, point the mounts at directories in development.
   In development the reload client is added before `</head>` of each identity

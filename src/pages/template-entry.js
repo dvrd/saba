@@ -1,3 +1,5 @@
+import "/__saba/report.js";
+
 // A literal import may outlive the deployment's asset retention period.
 export function unavailable(error) {
   reveal(document.querySelector("[data-saba-recover]"));

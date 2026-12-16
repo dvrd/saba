@@ -1,5 +1,5 @@
 import {keyed, mount, signal} from "/__saba/dom.js";
-import {createReadPartition} from "/__saba/reads.js";
+import {createDataCache} from "/__saba/data.js";
 import {observeRowWindow} from "/__saba/sliding-window.js";
 
 function check(ok, message) {
@@ -76,14 +76,14 @@ export async function observeWindow(host) {
   );
   const viewport = host.firstElementChild;
   const owner = new AbortController(), requests = [];
-  const partition = createReadPartition((key, abort) => {
+  const partition = createDataCache({load: (key, abort) => {
     const deferred = Promise.withResolvers();
     requests.push({key, abort, ...deferred});
     return deferred.promise;
-  });
+  }});
   let query = "ad", nextPage;
   function requestNext() {
-    if (!nextPage) nextPage = partition.read(["search", query, "cursor-1"], owner.signal);
+    if (!nextPage) nextPage = partition.watch(["search", query, "cursor-1"], {owner: owner.signal});
     return nextPage;
   }
   const watch = observeRowWindow(viewport, {rowCount: total, rowHeight: height, overscanRows: 4, thresholdRows: 2},
@@ -115,7 +115,7 @@ export async function observeWindow(host) {
     scrollToRow(0);
     check(viewport.querySelector('[data-row="0"]') === input, "returning to the edited row rebuilt its input");
 
-    retired.release();
+    retired.stop();
     query = "ada"; nextPage = undefined;
     const current = requestNext();
     await Promise.resolve();
@@ -124,12 +124,12 @@ export async function observeWindow(host) {
     await Promise.resolve();
     requests[0].resolve(["retired result"]);
     await Promise.resolve();
-    check(current.state().value?.[0] === "Ada Lovelace" && retired.state().status === "closed",
+    check(current.state().value?.[0] === "Ada Lovelace" && retired.state().status === "stopped",
       "a delayed cursor page published into a different query");
   } finally {
     watch.dispose();
     owner.abort();
-    partition.dispose();
+    partition.close();
     dispose();
   }
   return true;

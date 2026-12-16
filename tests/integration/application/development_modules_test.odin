@@ -2,14 +2,13 @@ package saba_application
 
 import core "../core"
 import modules "../modules"
+import pages "../pages"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:thread"
 import "core:time"
-import async "shared:async"
-import http "shared:async/http"
 import surf "shared:surf"
 
 Module_Fixture :: struct {
@@ -18,58 +17,20 @@ Module_Fixture :: struct {
 	ok:      bool,
 }
 
+// Development builds a legacy page into a bundle, as a release does, and the
+// watcher builds it again when its source changes. A module has no URL of its
+// own, and a source that no longer compiles leaves the previous build serving.
 @(test)
-development_module_route_defers_and_rejects_when_the_lane_is_full :: proc(t: ^testing.T) {
-	state := State {
-		config = {development = true},
-		modules = []modules.Module_Cache{{mount = {directory = ".", prefix = "/js/"}}},
-	}
-	assert(async.offload_init(&state.module_pool, {workers = 1, capacity = 1}) == .None)
-	defer {
-		async.offload_shutdown(&state.module_pool)
-		assert(async.offload_join(&state.module_pool) == .None)
-		assert(async.offload_destroy(&state.module_pool) == .None)
-	}
-	// The held handle occupies the only slot even if its worker finishes first.
-	work := async.Offload_Work {
-		run = proc(_: rawptr, _: async.Offload_Work_Context) -> bool {return true},
-	}
-	held, submitted := async.offload_submit(&state.module_pool, &work)
-	assert(submitted == .None)
-	defer async.offload_release(&held)
-	request := core.Request {
-		method    = "GET",
-		path      = "/js/view.js",
-		allocator = context.temp_allocator,
-	}
-	response, matched := builtin_response(&state, &request)
-	defer core.discard_response(&response)
-	if !testing.expect(t, matched && response.deferred.poll != nil) {
-		return
-	}
-	runtime: async.Runtime
-	task: async.Task
-	wake, ok := async.signal_create(&runtime, &task)
-	assert(ok)
-	defer {
-		async.signal_detach(wake)
-		async.signal_release(&wake)
-	}
-	result, step := response.deferred.poll(
-		response.deferred.data,
-		&core.Deferred_IO{allocator = request.allocator, wake = wake},
-	)
-	testing.expect_value(t, step, .Ready)
-	testing.expect_value(t, result.status, .Service_Unavailable)
-}
-
-@(test)
-development_module_route_serves_fresh_jsx_and_diagnostics :: proc(t: ^testing.T) {
+development_rebuilds_legacy_page_bundles_on_change :: proc(t: ^testing.T) {
 	root, error := os.make_directory_temp("", "saba-module-*", context.temp_allocator)
 	assert(error == nil)
 	defer os.remove_all(root)
-	source := fmt.tprintf("%s/view.jsx", root)
-	assert(os.write_entire_file(source, "export default <h1>Hello</h1>;") == nil)
+	directory := fmt.tprintf("%s/pages", root)
+	assert(os.make_directory(directory) == nil)
+	source := fmt.tprintf("%s/view.jsx", directory)
+	assert(os.write_entire_file(source, "export const title = 'View'; export default () => <h1>first-text</h1>;") == nil)
+	shell := fmt.tprintf("%s/shell.html", root)
+	assert(os.write_entire_file(shell, "<html><head></head><body><main id=\"app\"><!--saba:page--></main></body></html>") == nil)
 
 	fixture: Module_Fixture
 	fixture.config = {
@@ -81,7 +42,8 @@ development_module_route_serves_fresh_jsx_and_diagnostics :: proc(t: ^testing.T)
 				return {status = .Accepted}
 			},
 		},
-		modules = []modules.Module_Mount{{directory = root, prefix = "/js/"}},
+		modules = []modules.Module_Mount{{directory = directory, prefix = "/js/"}},
+		pages = pages.Page_Mount{directory = directory, shell = shell, module_prefix = "/js/"},
 		development = true,
 		hot_reload_directory = root,
 	}
@@ -106,39 +68,51 @@ development_module_route_serves_fresh_jsx_and_diagnostics :: proc(t: ^testing.T)
 	if !testing.expect(t, ready) {
 		return
 	}
-	get := proc(port: int, path: string, method: surf.Method = .GET) -> surf.Response {
+	get :: proc(port: int, path: string) -> (status: int, body: string) {
 		url := fmt.tprintf("http://127.0.0.1:%d%s", port, path)
-		response, err := surf.execute(
-			{method = method, url = url},
-			{allow_http = true, timeout = 5 * time.Second},
-		)
+		response, err := surf.execute({method = .GET, url = url}, {allow_http = true, timeout = 5 * time.Second})
 		assert(err.kind == .None)
-		return response
+		defer surf.response_destroy(&response)
+		return response.status, strings.clone(string(response.body), context.temp_allocator)
+	}
+	// The page's code: the bundle its data-saba-page script starts.
+	page_code :: proc(port: int) -> string {
+		status, html := get(port, "/view")
+		if status != 200 {
+			return ""
+		}
+		marker := `<script type="module" src="/__saba/build/`
+		at := strings.index(html, marker)
+		if at < 0 || !strings.contains(html, "data-saba-page") {
+			return ""
+		}
+		rest := html[at + len(`<script type="module" src="`):]
+		_, code := get(port, rest[:strings.index_byte(rest, '"')])
+		return code
 	}
 	port := int(endpoint.port)
-	first := get(port, "/js/view.js")
-	defer surf.response_destroy(&first)
-	testing.expect_value(t, first.status, 200)
-	testing.expect(t, strings.contains(string(first.body), "__saba_jsx("))
-	cache, _ := surf.response_header(&first, "Cache-Control")
-	testing.expect_value(t, cache, "no-store")
+	testing.expect(t, strings.contains(page_code(port), "first-text"), "the page's bundle lacks its text")
+	module_status, _ := get(port, "/js/view.js")
+	testing.expect_value(t, module_status, 202) // The application's, not a module.
 
-	head := get(port, "/js/view.js", .HEAD)
-	defer surf.response_destroy(&head)
-	length, _ := surf.response_header(&head, "Content-Length")
-	testing.expect_value(t, head.status, 200)
-	testing.expect_value(t, len(head.body), 0)
-	testing.expect_value(t, length, fmt.tprintf("%d", len(first.body)))
+	// Each wait is a bound for the watcher's rebuild, not a measurement.
+	rebuilt_to :: proc(port: int, text: string) -> bool {
+		deadline := time.tick_add(time.tick_now(), 30 * time.Second)
+		for time.tick_diff(time.tick_now(), deadline) > 0 {
+			if strings.contains(page_code(port), text) {
+				return true
+			}
+			time.sleep(50 * time.Millisecond)
+		}
+		return false
+	}
+	assert(os.write_entire_file(source, "export const title = 'View'; export default () => <h1>second-text</h1>;") == nil)
+	testing.expect(t, rebuilt_to(port, "second-text"), "the change was not rebuilt")
 
-	assert(os.write_entire_file(source, "const x = <b></p>;") == nil)
-	broken := get(port, "/js/view.js")
-	defer surf.response_destroy(&broken)
-	testing.expect_value(t, broken.status, 500)
-	testing.expect(t, strings.contains(string(broken.body), "view.jsx:1:"))
-	missing := get(port, "/js/missing.js")
-	defer surf.response_destroy(&missing)
-	testing.expect_value(t, missing.status, 404)
-	fallback := get(port, "/other")
-	defer surf.response_destroy(&fallback)
-	testing.expect_value(t, fallback.status, 202)
+	// A broken source fails the rebuild; the last good build keeps serving.
+	assert(os.write_entire_file(source, "export default () => <b></p>;") == nil)
+	time.sleep(time.Second)
+	testing.expect(t, strings.contains(page_code(port), "second-text"), "a failed rebuild replaced the last good build")
+	missing, _ := get(port, "/missing")
+	testing.expect_value(t, missing, 202)
 }

@@ -1,7 +1,7 @@
 #+build darwin,linux
 package saba_modules
 
-import core "../core"
+import "core:log"
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
@@ -12,39 +12,11 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
-Fifo_Module_Request :: struct {
-	root, relative: string,
-	development:    bool,
-	status:         core.HTTP_Status,
-	done:           sync.Sema,
-}
-
-// Each case runs on another thread so an open of the FIFO blocks there. A
-// writer opened afterwards releases a blocked reader.
-module_fifo_served_promptly :: proc(t: ^testing.T, fifo: string, r: ^Fifo_Module_Request) -> bool {
-	worker := thread.create_and_start_with_poly_data(r, proc(r: ^Fifo_Module_Request) {
-		request := Request {
-			allocator = context.temp_allocator,
-			method    = "GET",
-			path      = fmt.tprintf("/%s", r.relative),
-		}
-		response := read_module(&request, r.root, r.relative, r.development)
-		r.status = response.status
-		core.discard_response(&response)
-		sync.sema_post(&r.done)
-	})
-	prompt := sync.sema_wait_with_timeout(&r.done, 2 * time.Second)
-	if !prompt {
-		writer := posix.open(strings.clone_to_cstring(fifo, context.temp_allocator), {.WRONLY, .NONBLOCK})
-		if writer >= 0 {
-			posix.close(writer)
-		}
-		sync.sema_wait(&r.done)
-	}
-	thread.join(worker)
-	thread.destroy(worker)
-	testing.expectf(t, prompt, "the request for %s waited on the FIFO", r.relative)
-	return prompt
+Fifo_Mount :: struct {
+	directory: string,
+	prepared:  bool,
+	files:     map[string]string,
+	done:      sync.Sema,
 }
 
 @(test)
@@ -80,17 +52,37 @@ fifo_module_is_refused_without_opening_it :: proc(t: ^testing.T) {
 	source := fmt.tprintf("%s/source.jsx", directory)
 	assert(posix.mkfifo(strings.clone_to_cstring(source, context.temp_allocator), {.IRUSR, .IWUSR}) == .OK)
 	assert(os.symlink(fifo, fmt.tprintf("%s/link.js", directory)) == nil)
+	assert(os.write_entire_file(fmt.tprintf("%s/plain.js", directory), "export const plain = 1;") == nil)
 
-	for relative in ([]string{"pipe.js", "link.js", "source.js"}) {
-		for development in ([]bool{false, true}) {
-			request := Fifo_Module_Request {
-				root        = directory,
-				relative    = relative,
-				development = development,
+	// Preparing the mount never opens a FIFO, so it finishes without a writer.
+	// It runs on another thread; a writer opened afterwards releases a stuck read.
+	mount := Fifo_Mount{directory = directory}
+	worker := thread.create_and_start_with_poly_data(&mount, proc(m: ^Fifo_Mount) {
+		context.logger = log.nil_logger()
+		mounts, prepared := prepare_module_mounts({{directory = m.directory, prefix = "/"}}, context.temp_allocator)
+		m.prepared = prepared
+		if prepared {
+			m.files = mounts[0].files
+		}
+		sync.sema_post(&m.done)
+	})
+	prompt := sync.sema_wait_with_timeout(&mount.done, 2 * time.Second)
+	if !prompt {
+		for path in ([]string{fifo, source}) {
+			writer := posix.open(strings.clone_to_cstring(path, context.temp_allocator), {.WRONLY, .NONBLOCK})
+			if writer >= 0 {
+				posix.close(writer)
 			}
-			if module_fifo_served_promptly(t, source if relative == "source.js" else fifo, &request) {
-				testing.expect_value(t, request.status, core.HTTP_Status.Not_Found)
-			}
+		}
+		sync.sema_wait(&mount.done)
+	}
+	thread.join(worker)
+	thread.destroy(worker)
+	testing.expect(t, prompt, "preparing the mount waited on a FIFO")
+	if testing.expect(t, mount.prepared, "a FIFO stopped the mount") {
+		testing.expect(t, "plain.js" in mount.files)
+		for name in ([]string{"pipe.js", "link.js", "source.js"}) {
+			testing.expectf(t, name not_in mount.files, "%s reached the build", name)
 		}
 	}
 

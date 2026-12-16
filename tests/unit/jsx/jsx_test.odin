@@ -178,8 +178,11 @@ jsx_string_child_optimization_requires_a_sole_emitted_child :: proc(t: ^testing.
 	for c in cases {
 		output, err := transform_jsx(c.source, "siblings.jsx", context.temp_allocator)
 		testing.expect_value(t, err.message, "")
-		testing.expectf(t, strings.contains(output, "__saba_textBinding(() => ('a' + first()))") == c.compact, "%s: %s", c.source, output)
-		testing.expectf(t, strings.contains(output, "__saba_binding(() => ('a' + first()))") == !c.compact, "%s: %s", c.source, output)
+		// A cloned subtree passes the same choice to its hole as a flag.
+		text := strings.contains(output, "__saba_textBinding(() => ('a' + first()))") || strings.contains(output, "true, () => ('a' + first()))")
+		other := strings.contains(output, "__saba_binding(() => ('a' + first()))") || strings.contains(output, "false, () => ('a' + first()))")
+		testing.expectf(t, text == c.compact, "%s: %s", c.source, output)
+		testing.expectf(t, other == !c.compact, "%s: %s", c.source, output)
 	}
 }
 
@@ -192,8 +195,9 @@ export default function Page() {
 	page, err := compile_page_template(source, "page.jsx", context.temp_allocator)
 	testing.expect_value(t, err.message, "")
 	testing.expect(t, page.supported)
-	testing.expect(t, strings.contains(page.javascript, "textBinding as __saba_textBinding_1"))
-	testing.expect(t, strings.contains(page.javascript, `__saba_textBinding_1(() => ('row ' + id()))`))
+	// The client build fills the div as text; the application's own name is left alone.
+	testing.expect(t, strings.contains(page.javascript, "const __saba_textBinding = 1;"))
+	testing.expect(t, strings.contains(page.javascript, `__saba_cloneInsertFn(__saba_n1, true, () => ('row ' + id()))`))
 	testing.expect(t, strings.contains(page.javascript, `__saba_binding(() => ('heading ' + title()))`))
 	testing.expect(t, strings.contains(page.javascript, `__saba_binding(() => ('prop ' + id()))`))
 	testing.expect(t, strings.contains(page.html, "<!--saba:"))
@@ -1279,6 +1283,30 @@ jsx_maps_every_copied_line_after_collapsed_jsx :: proc(t: ^testing.T) {
 		mapped_after ||= entry.generated_line == after_line && entry.original_line == 6
 	}
 	testing.expect(t, mapped_after)
+
+	// Code inside a staged component maps to its own line, so a stack frame in
+	// a page's handler leads back to the page.
+	inside: Source_Map
+	staged, staged_failure := compile_module(
+		"export default function Page() {\n  function explode() {\n    throw new Error('staged');\n  }\n  return <main><button onClick={explode}>x</button></main>;\n}\n",
+		"page.jsx",
+		true,
+		context.temp_allocator,
+		nil,
+		&inside,
+	)
+	testing.expect_value(t, staged_failure.message, "")
+	throw_line := -1
+	for line, index in strings.split_lines(staged.javascript, context.temp_allocator) {
+		if strings.contains(line, "throw new Error('staged')") {
+			throw_line = index
+		}
+	}
+	mapped_throw := false
+	for entry in inside.entries {
+		mapped_throw ||= entry.generated_line == throw_line && entry.original_line == 2
+	}
+	testing.expectf(t, throw_line >= 0 && mapped_throw, "the staged throw is unmapped: %v in %s", inside.entries, staged.javascript)
 }
 
 @(test)
@@ -1471,7 +1499,8 @@ jsx_reports_deep_element_nesting_at_the_element :: proc(t: ^testing.T) {
 	// before emission stop at the same depth, and their working memory is
 	// not the parser's fixed arena.
 	fine := jsx_compiled(t, strings.concatenate({"const a = ", nest("<div>", 128, "x", "</div>"), ";"}, context.temp_allocator), "nest-128.jsx")
-	testing.expect_value(t, strings.count(fine, `("div", {}`), 128)
+	// The static chain is one cloned prototype holding every level.
+	testing.expect_value(t, strings.count(fine, `["div", []`), 128)
 	for count in ([]int{129, 300, 600, 1000}) {
 		for shape in ([][3]string {
 				{"const a = ", "x", ";"},
@@ -1636,4 +1665,111 @@ export default function Page() { return <table><tbody><tr>stray<td>cell</td></tr
 jsx_text_turns_a_tab_into_a_space :: proc(t: ^testing.T) {
 	output := jsx_compiled(t, "const a = <p>one\ttwo</p>;", "tab.jsx")
 	testing.expectf(t, strings.contains(output, `"one two"`), "%s", output)
+}
+
+// A static subtree is one prototype, cloned per use. Only the parts jsx()
+// would run per element are emitted at the call, in source order.
+@(test)
+static_subtrees_are_cloned :: proc(t: ^testing.T) {
+	source := `const first = 1;
+function Row(row) { return <tr class={row().on ? "on" : ""}><td class="id">{row().id}</td><td><a href="/items" onClick={open}>{row().label}</a><Badge/></td></tr> }`
+	output, err := transform_jsx(source, "row.jsx", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	// Quoted attributes stay in the prototype. A hole that is its element's
+	// only child fills the empty Text the prototype carries there; another
+	// hole has a marker.
+	declaration := `const __saba_t0 = __saba_cloneTemplate(["tr", [], ["td", ["class", "id"], ""], ["td", [], ["a", ["href", "/items"], ""], 0]]);`
+	testing.expectf(t, strings.contains(output, declaration), "%s", output)
+	testing.expect(t, strings.index(output, declaration) < strings.index(output, "const first"))
+	// Every node with work is reached first, by a fixed path, then its work
+	// runs in source order.
+	testing.expectf(
+		t,
+		strings.contains(
+			output,
+			`__saba_cloneBuilt(__saba_t0, (__saba_n0) => {const __saba_n1 = __saba_n0.firstChild; const __saba_n2 = __saba_n1.nextSibling; const __saba_n3 = __saba_n2.firstChild; const __saba_n4 = __saba_n3.nextSibling; ` +
+			`__saba_cloneAttrFn(__saba_n0, "class", () => (row().on ? "on" : "")); __saba_cloneInsertFn(__saba_n1, false, () => (row().id)); ` +
+			`__saba_cloneOn(__saba_n3, "onClick", (open)); __saba_cloneInsertFn(__saba_n3, false, () => (row().label)); __saba_cloneHole(__saba_n4, __saba_child(Badge, {})); })`,
+		),
+		"%s",
+		output,
+	)
+	// A value the runtime checks stays on its checked path.
+	unsafe, failure := transform_jsx(`const a = <p><a href="javascript:go()">x</a></p>;`, "unsafe.jsx", context.temp_allocator)
+	testing.expect_value(t, failure.message, "")
+	testing.expectf(t, strings.contains(unsafe, `__saba_cloneTemplate(["p", [], ["a", [], "x"]])`), "%s", unsafe)
+	testing.expectf(t, strings.contains(unsafe, `__saba_cloneAttr(__saba_n1, "href", "javascript:go()")`), "%s", unsafe)
+	// A spread, or a name given twice, takes jsx()'s props object.
+	spread, spread_err := transform_jsx(`const a = <ul><li {...rest} id="x" ref={item}>{label()}</li></ul>;`, "spread.jsx", context.temp_allocator)
+	testing.expect_value(t, spread_err.message, "")
+	testing.expectf(t, strings.contains(spread, `__saba_cloneProps(__saba_n1, __saba_np1)`) && strings.contains(spread, `__saba_cloneAfter(__saba_n1, __saba_np1i, __saba_np1)`), "%s", spread)
+	// A name the source already uses is not taken for a node.
+	named, named_err := transform_jsx(`const __saba_n1 = 2; const a = <ul><li title={__saba_n1}/></ul>;`, "named.jsx", context.temp_allocator)
+	testing.expect_value(t, named_err.message, "")
+	testing.expectf(t, strings.contains(named, `"title", (__saba_n1));`) && !strings.contains(named, "const __saba_n1 = __saba_n0"), "%s", named)
+	// Below a component the subtree is built when the component asks for it.
+	deferred, deferred_err := transform_jsx(`const a = <Panel><ul><li>One</li></ul></Panel>;`, "deferred.jsx", context.temp_allocator)
+	testing.expect_value(t, deferred_err.message, "")
+	testing.expectf(t, strings.contains(deferred, `__saba_jsx(Panel, {}, __saba_cloneChild(__saba_t0, []))`), "%s", deferred)
+	// SVG, custom elements and a lone element keep jsx().
+	for kept in ([]string{`const a = <svg><g/></svg>;`, `const a = <my-list><li/></my-list>;`, `const a = <p>alone</p>;`}) {
+		plain, plain_err := transform_jsx(kept, "kept.jsx", context.temp_allocator)
+		testing.expect_value(t, plain_err.message, "")
+		testing.expectf(t, !strings.contains(plain, "cloneTemplate"), "%s: %s", kept, plain)
+	}
+}
+
+// Links and images work before the script runs: the served HTML carries what
+// the runtime would write, and never a URL the runtime refuses.
+@(test)
+page_html_carries_links_and_images :: proc(t: ^testing.T) {
+	source := `export default function Page() {
+  return <main>
+    <p>Read <a href="/docs" class="more">the docs</a> or <a href="https://example.com/x">this</a>.</p>
+    <img src="/logo.png" alt="Logo" width="120" height="40" loading="lazy"/>
+    <a href="javascript:alert(1)">unsafe</a>
+    <a href="mailto:me@example.com">mail</a>
+    <form action="/search" method="get"><button type="submit">Go</button></form>
+    <a href="/outer"><span><a href="/inner">nested</a></span></a>
+  </main>
+}`
+	page, err := compile_page_template(source, "page.jsx", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	testing.expect(t, page.supported)
+	html := page.html
+	testing.expectf(t, strings.contains(html, `<a data-saba-node="2" href="/docs" class="more">the docs</a>`), "%s", html)
+	testing.expectf(t, strings.contains(html, `href="https://example.com/x"`), "%s", html)
+	testing.expectf(t, strings.contains(html, `<img data-saba-node="4" src="/logo.png" alt="Logo" width="120" height="40" loading="lazy">`), "%s", html)
+	testing.expectf(t, !strings.contains(html, "</img>"), "%s", html)
+	testing.expectf(t, !strings.contains(html, "javascript:") && !strings.contains(html, "mailto:"), "%s", html)
+	testing.expectf(t, strings.contains(html, `action="/search" method="get"`), "%s", html)
+	// A link inside a link would be closed by the parser: it stays a range.
+	testing.expectf(t, strings.contains(html, `href="/outer"`) && !strings.contains(html, `href="/inner"`), "%s", html)
+}
+
+// The served page shows a <Status> element's <Loading> branch until the
+// script runs and the data arrives.
+@(test)
+page_html_carries_the_loading_branch :: proc(t: ^testing.T) {
+	source := `import { Status, Loading, Ready } from "/__saba/dom.js";
+export default function Page() {
+  return <main><Status of={user}><Loading><p class="wait">Loading <b>profile</b>…</p></Loading><Ready><h1>{user.value().name}</h1></Ready></Status></main>
+}`
+	page, err := compile_page_template(source, "page.jsx", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	testing.expect(t, page.supported)
+	testing.expectf(t, strings.contains(page.html, `<!--saba:1:start--><p class="wait">Loading <b>profile</b>…</p><!--saba:1:end-->`), "%s", page.html)
+	// A look-alike, or a branch with code in it, leaves the range empty.
+	for other in ([]string{
+		`import { Loading, Ready } from "./mine.js"; import { Status } from "/__saba/dom.js";`,
+		`import { Status, Loading as Wait, Ready } from "/__saba/dom.js"; const Loading = Wait;`,
+	}) {
+		page, err = compile_page_template(strings.concatenate({other, source[strings.index(source, "\n"):]}, context.temp_allocator), "page.jsx", context.temp_allocator)
+		testing.expect_value(t, err.message, "")
+		testing.expectf(t, strings.contains(page.html, `<!--saba:1:start--><!--saba:1:end-->`), "%s", page.html)
+	}
+	coded, _ := strings.replace_all(source, `Loading <b>profile</b>…`, `{label()}`, context.temp_allocator)
+	page, err = compile_page_template(coded, "page.jsx", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	testing.expectf(t, strings.contains(page.html, `<!--saba:1:start--><!--saba:1:end-->`), "%s", page.html)
 }

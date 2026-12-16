@@ -47,7 +47,11 @@ async function verify() {
   const preloads = [...doc.querySelectorAll('link[rel="modulepreload"]')].map(link => new URL(link.href).pathname);
   const entry = new URL(doc.querySelector('script[src]').src).pathname;
   check(waiting(host) && heading.textContent === 'Product A' && !doc.querySelector('[data-saba-recover]').hidden, 'Release A must be readable before its entry runs');
-  check(preloads.length > 2 && !preloads.some(url => /details|nested/.test(url)), 'Optional modules must stay outside the startup preloads');
+  // The release is one bundle: its entry, the files the entry imports, and a
+  // file for each lazily imported module, which startup leaves alone.
+  const generation = '/__saba/build/' + host.dataset.generation + '/';
+  check(entry.startsWith(generation) && preloads.every(url => url.startsWith(generation)), 'Startup must load only its own generation');
+  check(!preloads.some(url => /details|nested/.test(url)), 'Optional modules must stay outside the startup preloads');
   // WebKit can fire the document's load event before its module preloads
   // finish; wait for each to be fetched before counting the transfers.
   let transfers;
@@ -57,8 +61,8 @@ async function verify() {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   check(transfers[entry] === 0 && preloads.every(url => transfers[url] === 1), 'Held A must preload each startup dependency once without fetching its entry: ' + JSON.stringify({entry, preloads, transfers}));
-  await publish();
-  check(await release(doc), 'Retained A entry failed to load after B published');
+  // A starts and loads its optional modules while it is still the live build.
+  check(await release(doc), 'The A entry failed to load');
   check(doc.querySelector('#data').textContent === 'A', 'A did not receive its embedded data');
   check(doc.querySelector('h1') === heading && active(host) && doc.querySelector('[data-saba-recover]').hidden && doc.querySelector('#version').textContent === 'A', 'A document attached with a different release or replaced its heading');
   await nextClick(doc);
@@ -66,8 +70,11 @@ async function verify() {
   transfers = await (await fetch('/requests')).json();
   check(preloads.every(url => transfers[url] === 1) && transfers[entry] === 1, 'Activation fetched a startup dependency twice');
   const prefix = '/__saba/build/' + host.dataset.generation;
-  check(transfers[prefix + '/ui/details.js'] === 1 && transfers[prefix + '/ui/nested.js'] === 1, 'Expected both delayed requests against retained A');
+  check(transfers[prefix + '/chunk-details.mjs'] === 1 && transfers[prefix + '/chunk-nested.mjs'] === 1, 'Expected both delayed requests against A: ' + JSON.stringify(transfers));
 
+  // The server holds only the live build: a page from a retired one reaches
+  // its recovery link instead of its files.
+  await publish();
   await loaded(frame, () => { frame.src = '/product'; });
   doc = frame.contentDocument;
   check(doc.querySelector('h1').textContent === 'Product B' && waiting(doc.querySelector('[data-saba-host]')), 'Expected delayed B document');
@@ -81,6 +88,9 @@ async function verify() {
   check(active(c) && doc.querySelector('#version').textContent === 'C', 'Native recovery navigation failed to activate C');
   check(c === doc.body && c.firstElementChild.localName === 'main' && !doc.getElementById('app'), 'C did not attach to body');
   check(doc.querySelector('#data').textContent === 'C', 'C did not receive its embedded data');
+  // An uncaught error goes to the server, which the test reads back after the run.
+  doc.querySelector('#boom').click();
+  await new Promise(resolve => setTimeout(resolve, 200));
   const output = doc.querySelector('output');
   const message = output.textContent;
   await publish();

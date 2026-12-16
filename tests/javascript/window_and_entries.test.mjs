@@ -96,7 +96,7 @@ function documentOf({ recover = false, route, page, data } = {}) {
   };
   const recovery = recover ? { hidden: recover === 'hidden', style: {} } : null;
   const embedded = data === undefined ? null : { textContent: data };
-  const entry = page === null ? null : { dataset: { page, route } };
+  const entry = page === null ? null : { dataset: { route } };
   globalThis.document = {
     app, recovery, title: '', documentElement: { lang: 'en' },
     querySelector: selector => selector.includes('data-saba-recover') ? recovery
@@ -109,22 +109,28 @@ function documentOf({ recover = false, route, page, data } = {}) {
   return globalThis.document;
 }
 
-test('the append-style entry leaves a reload link when its page cannot start', async () => {
-  const missing = documentOf({ page: 'data:text/javascript,throw new Error("expired module")' });
-  await assert.rejects(loadFresh('page-entry.js'), /expired module/);
-  assert.equal(missing.app.childNodes.length, 1);
-  assert.equal(missing.app.childNodes[0].href, '');
-  assert.equal(missing.app.childNodes[0].textContent, 'Reload');
-  assert.ok('data-saba-recover' in missing.app.childNodes[0].attributes);
+// The page's bundle evaluates the entry, then hands it the page module.
+async function startLegacy(page) {
+  const { startLegacyPage } = await loadFresh('page-entry.js');
+  startLegacyPage(page);
+}
 
-  const served = documentOf({ recover: 'hidden', page: 'data:text/javascript,export default 1; export const title = "x"' });
-  await assert.rejects(loadFresh('page-entry.js'), /default component/);
+test('the append-style entry leaves a reload link when its page cannot start', async () => {
+  const untitled = documentOf({});
+  await assert.rejects(startLegacy({ default: () => null }), /default component/);
+  assert.equal(untitled.app.childNodes.length, 1);
+  assert.equal(untitled.app.childNodes[0].href, '');
+  assert.equal(untitled.app.childNodes[0].textContent, 'Reload');
+  assert.ok('data-saba-recover' in untitled.app.childNodes[0].attributes);
+
+  const served = documentOf({ recover: 'hidden' });
+  await assert.rejects(startLegacy({ default: 1, title: 'x' }), /default component/);
   assert.equal(served.recovery.hidden, false, 'a recovery link the document already has is revealed');
   assert.equal(served.app.childNodes.length, 0);
 
-  const malformed = documentOf({ route: '/items/:id', page: 'data:text/javascript,export default 1' });
+  const malformed = documentOf({ route: '/items/:id' });
   globalThis.location = { pathname: '/items/%E0%A4%A' };
-  await assert.rejects(loadFresh('page-entry.js'), URIError);
+  await assert.rejects(startLegacy({ default: () => null, title: 'x' }), URIError);
   assert.equal(malformed.app.childNodes.length, 1);
 });
 
@@ -157,10 +163,12 @@ test('the template entry clears every pending marker and reveals recovery on fai
   assert.equal(failed.app.attributes.has('aria-busy'), false, 'a failed page is not announced as busy forever');
 });
 
-test('the append-style entry checks the static segments of its route before loading the page', async () => {
-  documentOf({ route: '/items/:id', page: 'data:text/javascript,throw new Error("page loaded")' });
+test('the append-style entry checks the static segments of its route before mounting the page', async () => {
+  documentOf({ route: '/items/:id' });
   globalThis.location = { pathname: '/other/42' };
-  await assert.rejects(loadFresh('page-entry.js'), /Unexpected page path/);
+  let mounted = false;
+  await assert.rejects(startLegacy({ default: () => { mounted = true; }, title: 'x' }), /Unexpected page path/);
+  assert.equal(mounted, false);
 });
 
 test('the template entry keeps a page that the browser only puts in its back-forward cache', async () => {
@@ -177,7 +185,7 @@ test('the template entry keeps a page that the browser only puts in its back-for
 
 test('the append-style entry keeps a page that the browser only puts in its back-forward cache', async () => {
   const events = pageEvents();
-  const page = documentOf({ page: 'data:text/javascript,export default () => globalThis.pageNode; export const title = "Kept"' });
+  const page = documentOf({});
   // The least DOM mount needs: a fragment to build in and one node to remove.
   const saved = { Node: globalThis.Node, Element: globalThis.Element, DocumentFragment: globalThis.DocumentFragment };
   globalThis.Node = class Node {};
@@ -193,7 +201,7 @@ test('the append-style entry keeps a page that the browser only puts in its back
     return fragment;
   };
   try {
-    await loadFresh('page-entry.js');
+    await startLegacy({ default: () => globalThis.pageNode, title: 'Kept' });
     assert.equal(page.title, 'Kept');
     events.dispatch('pagehide', { persisted: true });
     assert.equal(removed, 0, 'a page kept for back-forward navigation was disposed');

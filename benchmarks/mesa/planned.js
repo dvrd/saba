@@ -1,7 +1,6 @@
 // Hand-authored output for the measured reactive design slice. The production
 // compiler, generalized scheduler and operation recovery are outside this fixture.
-import { api } from "/__saba/dom.js";
-import { runEditor, views } from "./app.js";
+import { api, runEditor, views } from "./app.js";
 
 let tracking = null;
 

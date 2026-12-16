@@ -1,7 +1,7 @@
 // Behaviour that needs a real DOM: attachment to a document other software has
 // touched, physical row moves, attribute sinks and staged template writes.
-import {binding, effect, jsx, keyed, mount, onCleanup, run, signal, trusted} from "/__saba/dom.js";
-import * as template from "/template-test/attach.js";
+import {binding, effect, jsx, keyed, mount, onCleanup, ref, run, signal, trusted, update} from "/__saba/dom.js";
+import * as template from "saba/attach";
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -189,6 +189,141 @@ function minimalMoves(host) {
   } finally { release(); }
 }
 
+// Random reorders, removals and insertions, against a plain model: the order
+// is the one asked for, every kept row is the same element, and every row and
+// marker the list made is gone once it is released.
+function randomUpdates(host) {
+  let seed = 20261215;
+  const random = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % n;
+  };
+  let nextId = 1;
+  let model = Array.from({length: 12}, () => nextId++);
+  const rows = signal(model.map(id => ({id})));
+  const release = mount(host, () => jsx("ul", null, keyed(rows, row => row.id, row =>
+    jsx("li", {"data-id": binding(() => row().id)}, binding(() => "row " + row().id)))));
+  try {
+    const list = host.querySelector("ul");
+    let elements = new Map([...list.children].map(node => [Number(node.dataset.id), node]));
+    const operations = [
+      ids => { const a = random(ids.length), b = random(ids.length); [ids[a], ids[b]] = [ids[b], ids[a]]; },
+      ids => { if (ids.length > 1) { const last = ids.length - 1; [ids[0], ids[last]] = [ids[last], ids[0]]; } },
+      ids => { if (ids.length) ids.splice(random(ids.length), 1); },
+      ids => { ids.splice(random(ids.length + 1), 0, nextId++); },
+      ids => { ids.splice(random(ids.length + 1), 0, nextId++, nextId++, nextId++); },
+      ids => ids.reverse(),
+      ids => { for (let i = ids.length - 1; i > 0; i--) { const j = random(i + 1); [ids[i], ids[j]] = [ids[j], ids[i]]; } },
+      ids => { const n = ids.length; ids.splice(0, n, ...Array.from({length: random(6)}, () => nextId++)); },
+      ids => { if (ids.length > 3) { const from = random(ids.length), [id] = ids.splice(from, 1); ids.splice(random(ids.length + 1), 0, id); } },
+      ids => { if (ids.length > 2) ids.splice(1, ids.length - 2); },
+    ];
+    for (let step = 0; step < 400; step++) {
+      const ids = model.slice();
+      const operation = random(operations.length);
+      operations[operation](ids);
+      if (ids.length === 0 && random(2)) ids.push(nextId++);
+      rows.set(ids.map(id => ({id})));
+      const shown = [...list.children].map(node => Number(node.dataset.id));
+      check(shown.join() === ids.join(), "random update " + step + " (operation " + operation + "): " + shown.join() + " for " + ids.join());
+      for (const node of list.children) {
+        const id = Number(node.dataset.id);
+        check(node.textContent === "row " + id, "random update " + step + ": row " + id + " shows " + node.textContent);
+        if (elements.has(id)) check(elements.get(id) === node, "random update " + step + ": row " + id + " was rebuilt");
+      }
+      elements = new Map([...list.children].map(node => [Number(node.dataset.id), node]));
+      model = ids;
+    }
+    // A key asked for twice is refused before anything changes, whether the
+    // second copy is in the changed middle or matches a row kept at an end.
+    rows.set([1, 2, 3, 4].map(id => ({id})));
+    for (const ids of [[1, 2, 2, 4], [1, 9, 1, 4], [4, 2, 3, 4], [1, 9, 9, 4]]) {
+      const error = caught(() => rows.set(ids.map(id => ({id}))));
+      check(error && /Duplicate row key/.test(error.message), "duplicate keys " + ids.join() + " were accepted");
+      const shown = [...list.children].map(node => Number(node.dataset.id)).join();
+      check(shown === "1,2,3,4", "refused keys " + ids.join() + " changed the list to " + shown);
+    }
+  } finally { release(); }
+  check(host.childNodes.length === 0, "a released list left nodes behind");
+}
+
+// Removing a row stops what other components attached to its nodes, though
+// a row's own work stops with its scope and its nodes are not walked.
+function foreignRowWork(host) {
+  const count = signal(0);
+  const rows = signal([1, 2, 3].map(id => ({id})));
+  let handedRuns = 0, updatedRuns = 0, cellRef = null;
+  const release = mount(host, () => {
+    cellRef = ref("cell");
+    // Made by the list's owner and handed to row 1.
+    const badge = jsx("b", null, binding(() => { handedRuns++; return "badge " + count(); }));
+    return jsx("ul", null, keyed(rows, row => row.id, row => {
+      const {id} = row();
+      return jsx("li", {"data-id": id, ref: id === 2 ? cellRef : undefined}, id === 1 ? badge : "row " + id);
+    }));
+  });
+  try {
+    const list = host.querySelector("ul");
+    const third = list.querySelector('[data-id="3"]');
+    // Content put into row 3 from outside it.
+    update(third, jsx("i", null, binding(() => { updatedRuns++; return "updated " + count(); })));
+    check(cellRef.current === list.querySelector('[data-id="2"]'), "the outside ref was not bound to row 2");
+    count.set(1);
+    check(handedRuns === 2 && updatedRuns === 2, "outside work did not follow its signal");
+    rows.set([]);
+    check(list.children.length === 0, "the rows were not removed");
+    check(cellRef.current === null, "a removed row kept an outside ref bound");
+    count.set(2);
+    check(handedRuns === 2, "work in a node handed to a removed row kept running");
+    check(updatedRuns === 2, "work put into a removed row by update() kept running");
+  } finally { release(); }
+}
+
+// A row's handlers are added when their first event passes the document,
+// so they run in their native place: before an ancestor's listener, able to
+// stop it, with this and currentTarget set, for events that do not bubble too.
+function rowHandlers(host) {
+  const seen = [];
+  const rows = signal([{id: 1}, {id: 2}]);
+  const release = mount(host, () => jsx("ul", null, keyed(rows, row => row.id, row => {
+    const {id} = row();
+    return jsx("li", {"data-id": id}, jsx("button", {
+      onClick(event) {
+        seen.push(["click", id, this === event.currentTarget && this.tagName]);
+        if (id === 2) event.stopPropagation();
+      },
+      onFocus() { seen.push(["focus", id]); },
+    }, "row " + id));
+  })));
+  try {
+    const list = host.querySelector("ul");
+    list.addEventListener("click", () => seen.push(["list"]));
+    const button = id => list.querySelector('[data-id="' + id + '"] button');
+    button(1).click();
+    check(JSON.stringify(seen) === '[["click",1,"BUTTON"],["list"]]', "a row handler ran out of place: " + JSON.stringify(seen));
+    seen.length = 0;
+    button(2).click();
+    check(JSON.stringify(seen) === '[["click",2,"BUTTON"]]', "a row handler did not stop its event: " + JSON.stringify(seen));
+    seen.length = 0;
+    button(1).focus();
+    check(JSON.stringify(seen) === '[["focus",1]]', "a row focus handler did not run: " + JSON.stringify(seen));
+    seen.length = 0;
+    button(1).dispatchEvent(new MouseEvent("click", {bubbles: false}));
+    check(JSON.stringify(seen) === '[["click",1,"BUTTON"]]', "a dispatched event missed its row handler: " + JSON.stringify(seen));
+    // A row added later works the same way.
+    rows.set([{id: 1}, {id: 2}, {id: 3}]);
+    seen.length = 0;
+    button(3).click();
+    check(JSON.stringify(seen) === '[["click",3,"BUTTON"],["list"]]', "a later row's handler did not run: " + JSON.stringify(seen));
+    // A removed row's handler does nothing, even when its node is clicked.
+    const removed = button(3);
+    rows.set([{id: 1}, {id: 2}]);
+    seen.length = 0;
+    removed.click();
+    check(seen.length === 0, "a removed row's handler ran: " + JSON.stringify(seen));
+  } finally { release(); }
+}
+
 function attributeSinks(host) {
   const handled = [];
   const variants = jsx("button", {ONCLICK: () => handled.push("upper"), OnKeyDown: () => handled.push("mixed")});
@@ -330,10 +465,32 @@ function staticTrees(host) {
   } finally { second(); }
 }
 
+// A handler that writes two signals paints once, after it returns, and still
+// reads what it wrote.
+function batchedHandlers(host) {
+  const first = signal("a"), last = signal("b");
+  const painted = [];
+  let readBack = null;
+  const dispose = mount(host, () => jsx("button", {onClick() {
+    first.set("x");
+    readBack = first();
+    last.set("y");
+  }}, binding(() => { const text = first() + last(); painted.push(text); return text; })));
+  try {
+    host.querySelector("button").click();
+    check(painted.join(",") === "ab,xy", "a handler painted a half-updated state: " + painted.join(","));
+    check(readBack === "x", "a handler did not read its own write");
+  } finally { dispose(); }
+}
+
 export async function verifyRegressions(host) {
+  batchedHandlers(host);
   foreignNodes();
   stagedWrites();
   minimalMoves(host);
+  randomUpdates(host);
+  foreignRowWork(host);
+  rowHandlers(host);
   attributeSinks(host);
   effectOwnership(host);
   staticTrees(host);

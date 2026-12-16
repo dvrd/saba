@@ -13,16 +13,14 @@ import "core:fmt"
 import "core:log"
 import "core:mem"
 import "core:net"
-import "core:os"
 import "core:path/slashpath"
 import "core:slice"
 import "core:strings"
-import "core:sync"
-import "core:time"
-import rt "base:runtime"
 
 BUILD_PATH :: "/__saba/build/"
 BUILD_START :: #load("template-entry.js", string)
+REPORT_URL :: "/__saba/report.js"
+REPORT :: #load("report.js", string)
 
 Template_Variant :: struct {
 	language:                string,
@@ -56,7 +54,11 @@ Compiled_Page :: struct {
 	language:   proc(data: rawptr, request: ^Request) -> string,
 	authorize:  proc(data: rawptr, request: ^Request) -> (denial: Response, allowed: bool),
 	data:       rawptr,
-	revalidate: bool, // false means no-store, even with a matching validator
+	// The document revalidates by ETag (private when authorize is set), so a
+	// return visit or a prefetch costs a 304. no_store answers in full each
+	// time. A page with language and no vary is no-store either way: a cache
+	// could not know what selects its representation.
+	no_store:   bool,
 	vary:       string, // headers the application uses to select the representation
 	host:       Page_Host,
 	// HTML added to this page's head, after the build's head.
@@ -66,7 +68,18 @@ Compiled_Page :: struct {
 	// an import written in the variant's module_url; a build module brings its
 	// own static imports with it. One that does not resolve fails the build.
 	preload:    []string,
+	// The data the page asks for as it starts, by same-origin path, such as
+	// "/api/users/" + id. Called for each request the page answers, after
+	// authorize. A browser that takes a fetch preload for the page's own
+	// get() (one that sends Sec-CH-UA) is told by a Link header to fetch
+	// each with the document, so the answer is on its way before the page's
+	// script has loaded. Others fetch it from the page as before: a preload
+	// they cannot match would be asked for twice.
+	starts:     proc(data: rawptr, request: ^Request) -> []string,
 }
+
+// At most this many starts become preloads, so the Link header stays small.
+STARTS_MAX :: 16
 
 // The recovery link is in the document before any script runs, so it still
 // works when the entry never loads. It stays invisible for four seconds
@@ -77,6 +90,23 @@ Compiled_Page :: struct {
 // before the link is first painted.
 RECOVERY_STYLESHEET_PATH :: "/__saba/recover.css"
 RECOVERY_STYLESHEET :: `@keyframes saba-recover{from{visibility:hidden}to{visibility:visible}}[data-saba-recover]{animation:saba-recover 0s 4s both}`
+// A navigation between two of the build's pages cross-fades; a reader who
+// asks for reduced motion sees the new page at once.
+VIEW_TRANSITION_RULES :: `@view-transition{navigation:auto}@media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}`
+
+// The build's prefetch rules, served as a build file and named by each
+// document's Speculation-Rules header, so no inline script is needed.
+SPECULATION_RULES_PATH :: "/__saba/speculation-rules.json"
+
+Prefetch :: enum {
+	Hover, // a link to a page is prefetched once the pointer rests on it
+	Off,
+}
+
+View_Transitions :: enum {
+	Cross_Fade,
+	Off, // the application's own CSS decides
+}
 
 // Saba writes these itself; an application head may not.
 HEAD_REFUSED :: [?]string{"<title", "<base", "<meta charset", "<html", "</head", "<body"}
@@ -89,10 +119,6 @@ Template_Build :: struct {
 	// It is trusted markup and is not escaped. Each page and variant may add
 	// more; the order is build, page, variant, then Saba's module preloads.
 	head:                string,
-	// Add this directory to retained deployment storage to serve old builds
-	// across process restarts. Removing a retired archive takes effect on reload.
-	archive_directory:   string,
-	archive_retention:   Archive_Retention,
 	// A specifier matching a key is replaced by its value. A key ending in /
 	// replaces that prefix, so "@app/" -> "/web/" maps "@app/x.js" to
 	// "/web/x.js". An exact key wins over a prefix; the longest prefix wins.
@@ -120,30 +146,28 @@ Template_Build :: struct {
 	// fails. A configuration error (path, language, label, module URL,
 	// limits) fails the build either way.
 	isolate_page_failures: bool,
-	// Each module compiled from JSX, including the page itself, ends with a
-	// sourceMappingURL naming <module>.js.map in the same generation. The map
-	// embeds the JSX source, so turn this on only where the source may be
-	// public. Lines map exactly; on a line whose import specifier the build
-	// rewrote, columns after the specifier are off by the URL's growth.
+	// Serve each bundle file's source map beside it, named by a
+	// sourceMappingURL. Development builds always do. The map leads back to the
+	// JSX and embeds it, so turn this on in a release only where the source may
+	// be public. Without it a release keeps its maps on the server
+	// (Build_Cache.source_maps) and serves none.
 	source_maps:         bool,
-}
-
-// How long superseded generations stay in archive_directory. Each build applies
-// this when it prepares: it drops what has expired, then loads what is left.
-Archive_Retention :: struct {
-	// Counted from the first build that found the generation superseded, not
-	// from when it was built. Zero selects 7 days; negative sets no age limit.
-	max_age:           time.Duration,
-	// Superseded generations kept besides the active one, newest first.
-	// Zero selects 8; negative sets no count limit.
-	max_count:         int,
-	// Largest archive file a build will read. Zero selects the 64 MiB maximum.
-	max_archive_bytes: int,
-	// A request for a generation this process does not hold looks for it in
-	// archive_directory, so processes that share the directory serve each
-	// other's builds. Each generation is looked for at most once per interval.
-	// Zero selects 2 seconds; negative never looks after preparation.
-	rescan_interval:   time.Duration,
+	// Compiled pages send uncaught errors and unhandled rejections to
+	// POST /__saba/errors, where the server reads each stack back to the
+	// sources through the kept maps and logs it, or hands it to on_report.
+	client_errors:       Client_Error_Reports,
+	// Chromium prefetches a link to one of the build's pages once the pointer
+	// rests on it, or as it is pressed (Speculation Rules, moderate). Only
+	// page routes are named, and only as a prefetch: no page's script runs
+	// before the reader opens it. Other browsers ignore the rules.
+	prefetch:            Prefetch,
+	// Paths never prefetched, beside /__saba/: an exact path, or a prefix
+	// ending in /. The application adds its handler_routes, which a catch-all
+	// page would otherwise cover. A link can opt out with data-saba-no-prefetch.
+	prefetch_exclude:    []string,
+	// Navigations between the build's pages cross-fade (cross-document View
+	// Transitions), except under prefers-reduced-motion.
+	view_transitions:    View_Transitions,
 }
 
 Compiled_Document :: struct {
@@ -151,58 +175,19 @@ Compiled_Document :: struct {
 	// The page's source could not be read, compiled or linked; it answers 503.
 	failed:   bool,
 	variants: map[string]assets.Prepared_Representation,
+	// The URL of the build's prefetch rules; empty without them.
+	speculation_rules: string,
 }
 
 Build_Cache :: struct {
 	id:        string,
 	documents: map[string]Compiled_Document,
 	files:     map[string]assets.Prepared_Representation,
-	// Nil without an archive directory. Release with release_build.
-	late:      ^Late_Generations,
-}
-
-DEFAULT_ARCHIVE_RESCAN_INTERVAL :: 2 * time.Second
-// Distinct generations looked for within one interval, whatever their names.
-LATE_ATTEMPTS :: 32
-// Generations loaded after preparation, when retention sets no count limit.
-LATE_GENERATIONS_MAX :: 64
-
-// Generations that other processes wrote to the shared archive after this one
-// prepared. Lookups, loads and storage are serialized by mu; loaded files live in
-// arena until release_build, so a response may borrow them like prepared files.
-Late_Generations :: struct {
-	mu:        sync.Mutex,
-	directory: string,
-	interval:  time.Duration,
-	max_age:   time.Duration,
-	max_bytes: int,
-	max_count: int,
-	// Generations this process holds: prepared, retained or loaded late.
-	held:      map[string]bool,
-	loaded:    int,
-	arena:     mem.Dynamic_Arena,
-	files:     map[string]assets.Prepared_Representation,
-	identity_pending: map[string]bool,
-	attempts:  [LATE_ATTEMPTS]Late_Attempt,
-}
-
-@(private)
-Late_Attempt :: struct {
-	id:     [64]u8,
-	length: int,
-	at:     time.Tick,
-}
-
-// Frees what was loaded after preparation. Call once no request can reach the
-// build; the rest of the cache belongs to the allocator that prepared it.
-release_build :: proc(build: ^Build_Cache) {
-	if build == nil || build.late == nil {
-		return
-	}
-	mem.dynamic_arena_destroy(&build.late.arena)
-	build.late.files = nil
-	build.late.held = nil
-	build.late = nil
+	// Each bundle file's source map, composed back to the JSX, by the file's
+	// URL. Kept whether or not the maps are served.
+	source_maps: map[string]string,
+	// From Template_Build.client_errors.
+	client_errors: Client_Error_Reports,
 }
 
 // Generations are named by content: the digest covers every linked module and
@@ -212,7 +197,15 @@ BUILD_ID_BYTES :: 16
 
 @(private)
 Pending_Document :: struct {
-	pattern, language, html: string,
+	pattern, language: string,
+	// The document is finished once the bundle names the files to preload:
+	// head, the preload links, body, the entry's script, then tail.
+	head, body, tail, html: string,
+	// Written into the entry's script element after its src.
+	script_attributes:      string,
+	start:                  string, // the page's entry module
+	extra:                  []string, // build modules from Compiled_Page.preload
+	urls:                   []string, // preloads outside the build
 }
 
 @(private)
@@ -264,7 +257,7 @@ prepare_templates :: proc(
 	limits := assets.Asset_Limits{},
 	development := false,
 ) -> bool {
-	if len(config.pages) == 0 {
+	if len(config.pages) == 0 && len(cache.modules) == 0 {
 		return true
 	}
 	l, limits_valid := assets.normalize_limits(limits)
@@ -294,7 +287,6 @@ prepare_templates :: proc(
 	placeholder := fmt.aprintf("pending-%s", hex_string(nonce[:], allocator))
 	prefix := fmt.aprintf("%s%s", BUILD_PATH, placeholder)
 	linker := Module_Linker {
-		prefix    = prefix,
 		input     = make(map[string]string),
 		output    = make(map[string]string),
 		allocator = allocator,
@@ -302,29 +294,22 @@ prepare_templates :: proc(
 		externals = config.immutable_externals,
 		same_origin = config.externals,
 		import_map = config.import_map,
-		startup   = make(map[string][]string),
 		mapped    = make(map[string][]string),
 	}
 	import_map_tag := ""
 	if len(config.import_map) > 0 {
 		import_map_tag = fmt.aprintf(`<script type="importmap">%s</script>`, import_map_json(config.import_map, allocator))
 	}
-	source_maps := make(map[string]string)
-	for mount in mounts {
-		sources: map[string][]u8
-		if config.source_maps && len(mount.mount.files) > 0 {
-			sources = make(map[string][]u8, context.temp_allocator)
-			for file in mount.mount.files {
-				sources[file.name] = file.data
-			}
-		}
-		for key, rep in mount.files {
+	// Maps of each module's compilation from JSX, by key. A mount module's is
+	// made only if the module reaches the bundle.
+	input_maps := make(map[string]Decoded_Map)
+	origins := make(map[string]Mount_Origin)
+	for mount, index in mounts {
+		for key, code in mount.files {
 			url := fmt.aprintf("%s%s", mount.mount.prefix, key)
 			if url not_in linker.input {
-				linker.input[url] = string(rep.body)
-				if config.source_maps {
-					mount_source_map(&source_maps, mount, sources, key, url, l.max_file_bytes, allocator)
-				}
+				linker.input[url] = code
+				origins[url] = {index, key}
 			}
 		}
 	}
@@ -332,12 +317,14 @@ prepare_templates :: proc(
 	linker.input[modules.SLIDING_WINDOW_URL] = modules.SLIDING_WINDOW
 	linker.input[modules.SLOT_WINDOW_URL] = modules.SLOT_WINDOW
 	linker.input[modules.SCALAR_RECORDS_URL] = modules.SCALAR_RECORDS
-	linker.input[modules.READS_URL] = modules.READS
+	linker.input[modules.HTTP_URL] = modules.HTTP
+	linker.input[modules.DATA_URL] = modules.DATA
 	linker.input[modules.MUTATIONS_URL] = modules.MUTATIONS
 	linker.input[modules.EDITOR_URL] = modules.EDITOR
 	linker.input[modules.ATTACH_URL] = modules.ATTACH
+	linker.input[modules.PAGE_ENTRY_URL] = modules.PAGE_ENTRY
 	linker.input["/__saba/template-entry.js"] = BUILD_START
-	linker.output[RECOVERY_STYLESHEET_PATH] = RECOVERY_STYLESHEET
+	linker.input[REPORT_URL] = REPORT
 	recovery_stylesheet := fmt.aprintf(
 		`<link rel="stylesheet" href="%s">`,
 		page_attribute(build_asset_url(prefix, RECOVERY_STYLESHEET_PATH, allocator), allocator),
@@ -392,10 +379,6 @@ prepare_templates :: proc(
 				append(&patterns, pattern)
 			}
 			seen[shape] = pattern
-		}
-		if page.revalidate && page.language != nil && page.vary == "" {
-			log.errorf("Compiled page %s: negotiated document revalidation requires Vary", page.path)
-			return false
 		}
 		languages := make(map[string]bool)
 		failed := false
@@ -483,12 +466,7 @@ prepare_templates :: proc(
 				return false
 			}
 			view_map: jsx.Source_Map
-			template, diagnostic := jsx.compile_page_template(
-				source,
-				name,
-				allocator,
-				&view_map if config.source_maps else nil,
-			)
+			template, diagnostic := jsx.compile_page_template(source, name, allocator, &view_map)
 			if diagnostic.message != "" || !template.supported {
 				log.errorf(
 					"Cannot compile template %s: %s%s",
@@ -509,9 +487,9 @@ prepare_templates :: proc(
 				return false
 			}
 			linker.input[view] = template.javascript
-			if config.source_maps {
-				if document, ok := modules.source_map_document(view_map, source, view, name, allocator); ok {
-					source_maps[view] = document
+			if document, ok := modules.source_map_document(view_map, source, view, name, allocator); ok {
+				if decoded, decoded_ok := decode_source_map(document, allocator); decoded_ok {
+					input_maps[view] = decoded
 				}
 			}
 			linker.input[start] = fmt.aprintf(
@@ -562,25 +540,37 @@ prepare_templates :: proc(
 				// The recovery link is inside body, so body is never announced as busy.
 				host_open, host_close = `<body data-saba-host `, ``
 			}
-			document := fmt.aprintf(
-				`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s%s%s</head>%sdata-saba-pending%s data-generation="%s" data-route="%s">%s%s<a data-saba-recover href="">%s</a>%s<script type="module" src="%s"></script></body></html>`,
-				page_attribute(variant.language, allocator),
-				page_attribute(template.title, allocator),
-				import_map_tag,
-				head,
-				recovery_stylesheet,
-				preload_tags(&linker, start, extra[:], urls[:]),
-				host_open,
-				"" if page.host == .Body else ` aria-busy="true"`,
-				placeholder,
-				page_attribute(pattern, allocator),
-				template.html,
-				host_close,
-				page_attribute(variant.recovery_label, allocator),
-				data_script,
-				page_attribute(build_asset_url(prefix, start, allocator), allocator),
+			append(
+				&pending,
+				Pending_Document {
+					pattern = pattern,
+					language = variant.language,
+					head = fmt.aprintf(
+						`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>%s%s%s`,
+						page_attribute(variant.language, allocator),
+						page_attribute(template.title, allocator),
+						import_map_tag,
+						head,
+						recovery_stylesheet,
+					),
+					body = fmt.aprintf(
+						`</head>%sdata-saba-pending%s data-generation="%s" data-route="%s"%s>%s%s<a data-saba-recover href="">%s</a>%s`,
+						host_open,
+						"" if page.host == .Body else ` aria-busy="true"`,
+						placeholder,
+						page_attribute(pattern, allocator),
+						"" if config.client_errors.disabled else " data-saba-report",
+						template.html,
+						host_close,
+						page_attribute(variant.recovery_label, allocator),
+						data_script,
+					),
+					tail = "</body></html>",
+					start = start,
+					extra = extra[:],
+					urls = urls[:],
+				},
 			)
-			append(&pending, Pending_Document{pattern, variant.language, document})
 		}
 		if failed {
 			resize(&pending, pending_before)
@@ -589,25 +579,91 @@ prepare_templates :: proc(
 		}
 		configs[pattern] = page
 	}
+	if !add_legacy_pages(cache, &linker, &pending, &configs, &failed_pages, placeholder, config, allocator) {
+		return false
+	}
 
-	// A failed page's view never reached the output, so its map is skipped too.
-	for key, document in source_maps {
-		output, linked := linker.output[key]
-		map_key := fmt.aprintf("%s%s", key, modules.SOURCE_MAP_SUFFIX)
-		if !linked || map_key in linker.output {
-			continue
+	// Every page that linked is bundled at once. A failed page's modules have
+	// already left the linker, so nothing of it reaches the bundle.
+	served := make(map[string]string)
+	served[RECOVERY_STYLESHEET_PATH] = RECOVERY_STYLESHEET
+	if config.view_transitions == .Cross_Fade {
+		served[RECOVERY_STYLESHEET_PATH] = RECOVERY_STYLESHEET + VIEW_TRANSITION_RULES
+	}
+	prefetched := config.prefetch == .Hover && len(configs) > len(failed_pages)
+	if prefetched {
+		served[SPECULATION_RULES_PATH] = speculation_rules(configs, failed_pages, config.prefetch_exclude, allocator)
+	}
+	kept_maps := make(map[string]string)
+	if len(pending) > 0 {
+		entries := make([dynamic]string)
+		for document in pending {
+			append(&entries, document.start)
 		}
-		linker.output[key] = fmt.aprintf(
-			"%s\n//# sourceMappingURL=%s\n",
-			output,
-			net.percent_encode(slashpath.base(map_key), allocator),
-		)
-		linker.output[map_key] = document
+		bundle, bundled := bundle_pages(linker.output, entries[:], minify = !development, allocator = allocator)
+		if !bundled {
+			return false
+		}
+		serve_maps := config.source_maps || development
+		by_key := make(map[string]^Bundled_File)
+		entry_file := make(map[string]string)
+		module_file := make(map[string]string)
+		for &file in bundle {
+			by_key[file.key] = &file
+			if file.entry != "" {
+				entry_file[file.entry] = file.key
+			}
+			for module in file.modules {
+				module_file[module] = file.key
+				if module in input_maps {
+					continue
+				}
+				if origin, found := origins[module]; found {
+					if decoded, made := mount_input_map(mounts[origin.mount], origin.key, module, l.max_file_bytes, allocator); made {
+						input_maps[module] = decoded
+					}
+				}
+			}
+		}
+		for file in bundle {
+			served[file.key] = file.code
+			if file.map_json == "" {
+				continue
+			}
+			name := slashpath.base(file.key)
+			composed, composed_ok := compose_source_maps(file.map_json, name, input_maps, allocator)
+			if !composed_ok {
+				log.errorf("Cannot compose the source map of %s", file.key)
+				return false
+			}
+			kept_maps[file.key] = composed
+			if serve_maps {
+				map_key := fmt.aprintf("%s%s", file.key, modules.SOURCE_MAP_SUFFIX)
+				served[file.key] = fmt.aprintf(
+					"%s\n//# sourceMappingURL=%s\n",
+					file.code,
+					net.percent_encode(slashpath.base(map_key), allocator),
+				)
+				served[map_key] = composed
+			}
+		}
+		for &document in pending {
+			entry := entry_file[document.start]
+			document.html = fmt.aprintf(
+				`%s%s%s<script type="module" src="%s"%s></script>%s`,
+				document.head,
+				page_preloads(by_key, module_file, linker.mapped, prefix, entry, document.extra, document.urls),
+				document.body,
+				page_attribute(build_asset_url(prefix, entry, allocator), allocator),
+				document.script_attributes,
+				document.tail,
+			)
+		}
 	}
 
 	// Name the generation after everything it will serve, in a stable order.
 	keys := make([dynamic]string)
-	for key in linker.output {
+	for key in served {
 		append(&keys, key)
 	}
 	slice.sort(keys[:])
@@ -620,8 +676,8 @@ prepare_templates :: proc(
 	hash_length(&hasher, len(keys))
 	for key in keys {
 		hash_text(&hasher, key)
-		hash_generation_text(&hasher, linker.output[key], placeholder)
-		total += len(linker.output[key])
+		hash_generation_text(&hasher, served[key], placeholder)
+		total += len(served[key])
 	}
 	failed_patterns := make([dynamic]string)
 	for pattern in failed_pages {
@@ -648,15 +704,22 @@ prepare_templates :: proc(
 	id := hex_string(digest[:BUILD_ID_BYTES], allocator)
 
 	build := Build_Cache {
-		id        = id,
-		documents = make(map[string]Compiled_Document),
-		files     = make(map[string]assets.Prepared_Representation),
+		id          = id,
+		documents   = make(map[string]Compiled_Document),
+		files       = make(map[string]assets.Prepared_Representation),
+		source_maps = make(map[string]string),
+		client_errors = config.client_errors,
 	}
+	for key, document in kept_maps {
+		build.source_maps[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)] = document
+	}
+	rules := fmt.aprintf("%s%s%s", BUILD_PATH, id, SPECULATION_RULES_PATH) if prefetched else ""
 	for pattern, page in configs {
 		build.documents[pattern] = {
-			config   = page,
-			failed   = failed_pages[pattern],
-			variants = make(map[string]assets.Prepared_Representation),
+			config            = page,
+			failed            = failed_pages[pattern],
+			variants          = make(map[string]assets.Prepared_Representation),
+			speculation_rules = rules,
 		}
 	}
 	// Identity first; the encodings of the whole generation then share threads.
@@ -668,10 +731,8 @@ prepare_templates :: proc(
 			"text/html; charset=utf-8",
 		)
 	}
-	linked := make(map[string]string)
 	for key in keys {
-		source, _ := strings.replace_all(linker.output[key], placeholder, id)
-		linked[key] = source
+		source, _ := strings.replace_all(served[key], placeholder, id)
 		build.files[fmt.aprintf("%s%s%s", BUILD_PATH, id, key)] = assets.prepare_representation(
 			transmute([]u8)source,
 			build_content_type(key),
@@ -697,17 +758,84 @@ prepare_templates :: proc(
 			level = core.BROTLI_DYNAMIC_LEVEL if development else core.BROTLI_PREPARED_LEVEL,
 		)
 	}
-	if config.archive_directory != "" {
-		if !archive_build(&build, linked, config.archive_directory, config.archive_retention, allocator) {
-			return false
-		}
-		if config.archive_retention.rescan_interval >= 0 {
-			build.late = late_generations(build, config.archive_directory, config.archive_retention, allocator)
-		}
-	}
 	cache.patterns = patterns[:]
 	slice.sort_by(cache.patterns, literal_first)
 	cache.build = build
+	return true
+}
+
+LEGACY_LANGUAGE :: ""
+
+// Each legacy route's module becomes an entry of the build, started by the
+// framework's page entry, and its document is the shell: preloads close the
+// head, and the entry's script stands where the shell has <!--saba:page-->.
+// A page that cannot link fails the build, or with isolate_page_failures
+// answers 503.
+@(private)
+add_legacy_pages :: proc(
+	cache: ^Page_Cache,
+	linker: ^Module_Linker,
+	pending: ^[dynamic]Pending_Document,
+	configs: ^map[string]Compiled_Page,
+	failed_pages: ^map[string]bool,
+	placeholder: string,
+	config: Template_Build,
+	allocator: mem.Allocator,
+) -> bool {
+	routes := make([dynamic]string, 0, len(cache.modules), allocator)
+	for route in cache.modules {
+		append(&routes, route)
+	}
+	slice.sort(routes[:])
+	marker := "<!--saba:page-->"
+	at := strings.index(cache.shell, marker)
+	head_end := strings.index(strings.to_lower(cache.shell, context.temp_allocator), "</head>")
+	if head_end < 0 || head_end > at {
+		head_end = at
+	}
+	for route, n in routes {
+		if route in configs {
+			log.errorf("Page %s is both a legacy page and a compiled page", route)
+			return false
+		}
+		module := cache.modules[route]
+		start := fmt.aprintf("/__saba/legacy-%d.js", n)
+		before := linker_keys(linker) if config.isolate_page_failures else {}
+		linker.input[start] = fmt.aprintf(
+			"import {{startLegacyPage}} from %s;\nimport * as page from %s;\nstartLegacyPage(page);",
+			js_literal(modules.PAGE_ENTRY_URL, allocator),
+			js_literal(module, allocator),
+		)
+		variants := make([]Template_Variant, 1, allocator)
+		variants[0] = {language = LEGACY_LANGUAGE}
+		configs[route] = {path = route, variants = variants}
+		if !link_module(linker, start) {
+			log.errorf("Could not link page %s (%s)%s", route, module, ISOLATED_SUFFIX if config.isolate_page_failures else "")
+			if !config.isolate_page_failures {
+				return false
+			}
+			drop_new_linker_keys(linker, before)
+			failed_pages[route] = true
+			continue
+		}
+		append(
+			pending,
+			Pending_Document {
+				pattern = route,
+				language = LEGACY_LANGUAGE,
+				head = cache.shell[:head_end],
+				body = cache.shell[head_end:at],
+				tail = cache.shell[at + len(marker):],
+				script_attributes = fmt.aprintf(
+					` data-saba-page data-generation="%s" data-route="%s"%s`,
+					placeholder,
+					page_attribute(route, allocator),
+					"" if config.client_errors.disabled else " data-saba-report",
+				),
+				start = start,
+			},
+		)
+	}
 	return true
 }
 
@@ -715,42 +843,114 @@ prepare_templates :: proc(
 ISOLATED_SUFFIX :: "; the route answers 503"
 GENERATED_VIEW_PREFIX :: ".saba-view-"
 
-// A mount module compiled from JSX gets the map of that compilation. The JSX
-// is read again from the mount; a module written as JavaScript gets none.
-mount_source_map :: proc(
-	maps: ^map[string]string,
+@(private)
+Mount_Origin :: struct {
+	mount: int,
+	key:   string,
+}
+
+// The map of a mount module's compilation from JSX. The JSX is read again
+// from the mount; a module written as JavaScript has none.
+mount_input_map :: proc(
 	mount: modules.Module_Cache,
-	sources: map[string][]u8, // an in-memory mount's files by name
 	key, url: string,
 	max_bytes: int,
 	allocator: mem.Allocator,
+) -> (
+	Decoded_Map,
+	bool,
 ) {
 	if !strings.has_suffix(key, ".js") {
-		return
+		return {}, false
 	}
 	relative := fmt.tprintf("%s.jsx", key[:len(key) - len(".js")])
 	path := relative
 	source: []u8
 	if len(mount.mount.files) > 0 {
-		found: bool
-		if source, found = sources[relative]; !found {
-			return
+		found := false
+		for file in mount.mount.files {
+			if file.name == relative {
+				source, found = file.data, true
+				break
+			}
+		}
+		if !found {
+			return {}, false
 		}
 	} else {
 		path = fmt.tprintf("%s/%s", mount.mount.directory, relative)
 		read: assets.Read_Error
 		source, read = assets.read_limited(path, max_bytes, allocator)
 		if read.kind != .None {
-			return
+			return {}, false
 		}
 	}
 	compiled: jsx.Source_Map
 	if _, error := jsx.transform_jsx(string(source), path, allocator, &compiled); error.message != "" {
-		return
+		return {}, false
 	}
-	if document, ok := modules.source_map_document(compiled, string(source), url, relative, allocator); ok {
-		maps[url] = document
+	document, ok := modules.source_map_document(compiled, string(source), url, relative, allocator)
+	if !ok {
+		return {}, false
 	}
+	return decode_source_map(document, allocator)
+}
+
+// Module preloads for a page: the files its entry imports statically, then
+// each preloaded build module's file and its imports, then every URL the
+// page's modules import through the import map, and each URL in `urls`.
+page_preloads :: proc(
+	files: map[string]^Bundled_File,
+	module_file: map[string]string,
+	mapped: map[string][]string,
+	prefix, entry: string,
+	extra, urls: []string,
+) -> string {
+	visited := make(map[string]bool, context.temp_allocator)
+	order := make([dynamic]string, context.temp_allocator)
+	tags := strings.builder_make()
+	linked := make(map[string]bool, context.temp_allocator)
+	link :: proc(tags: ^strings.Builder, linked: ^map[string]bool, url: string) {
+		if url in linked {
+			return
+		}
+		linked[url] = true
+		fmt.sbprintf(tags, `<link rel="modulepreload" href="%s">`, page_attribute(url, context.temp_allocator))
+	}
+	visit :: proc(files: map[string]^Bundled_File, visited: ^map[string]bool, order: ^[dynamic]string, key: string) {
+		if key in visited^ {
+			return
+		}
+		visited[key] = true
+		append(order, key)
+		if file, found := files[key]; found {
+			for imported in file.imports {
+				visit(files, visited, order, imported)
+			}
+		}
+	}
+	visit(files, &visited, &order, entry)
+	for module in extra {
+		if key, found := module_file[module]; found {
+			visit(files, &visited, &order, key)
+		}
+	}
+	for key in order[1:] {
+		link(&tags, &linked, build_asset_url(prefix, key, context.temp_allocator))
+	}
+	for key in order {
+		if file, found := files[key]; found {
+			for module in file.modules {
+				for url in mapped[module] {
+					link(&tags, &linked, url)
+				}
+			}
+		}
+	}
+	for url in urls {
+		link(&tags, &linked, url)
+	}
+	return strings.to_string(tags)
 }
 
 Linker_Keys :: struct {
@@ -782,7 +982,6 @@ drop_new_linker_keys :: proc(linker: ^Module_Linker, before: Linker_Keys) {
 	}
 	for key in drop {
 		delete_key(&linker.output, key)
-		delete_key(&linker.startup, key)
 		delete_key(&linker.mapped, key)
 	}
 	clear(&drop)
@@ -870,451 +1069,13 @@ head_ok :: proc(head: string) -> bool {
 }
 
 build_content_type :: proc(key: string) -> string {
+	if key == SPECULATION_RULES_PATH {
+		return "application/speculationrules+json"
+	}
 	if module_script(key) {
 		return "text/javascript; charset=utf-8"
 	}
 	return assets.asset_content_type(key)
-}
-
-ARCHIVE_SUFFIX :: ".saba-build.json"
-STAGING_SUFFIX :: ".saba-build.json.staging"
-// A staging file this old belongs to a writer that died before its rename.
-STAGING_GRACE :: 15 * time.Minute
-DEFAULT_ARCHIVE_MAX_AGE :: 7 * 24 * time.Hour
-DEFAULT_ARCHIVE_MAX_COUNT :: 8
-
-Retained_Build :: struct {
-	id:         string,
-	files:      map[string]string,
-	// Unix seconds at which a later build first found this generation
-	// superseded. Zero while it has only ever been the active one.
-	retired_at: i64,
-}
-
-@(private)
-Archive_Candidate :: struct {
-	id, path:   string,
-	retired_at: i64,
-	stamp:      bool, // retired_at was assigned by this build and must be stored
-}
-
-@(private)
-archive_id_ok :: proc(id: string) -> bool {
-	if id == "" || len(id) > 64 {
-		return false
-	}
-	for c in transmute([]u8)id {
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
-			return false
-		}
-	}
-	return true
-}
-
-// Reads and checks one archive. Every failure is a reason to ignore the file,
-// never a reason to refuse the build that found it.
-@(private)
-read_archive :: proc(
-	path, id: string,
-	limit: int,
-	allocator: mem.Allocator,
-) -> (
-	archive: Retained_Build,
-	reason: string,
-) {
-	bytes, read := assets.read_limited(path, limit, allocator)
-	#partial switch read.kind {
-	case .None:
-	case .Limit_Exceeded:
-		return {}, fmt.tprintf("it exceeds the limit of %d bytes", limit)
-	case .Open_Failed:
-		return {}, fmt.tprintf("it could not be opened (%v)", read.io)
-	case:
-		return {}, fmt.tprintf("it could not be read (%v %v)", read.kind, read.io)
-	}
-	if json.unmarshal(bytes, &archive, allocator = allocator) != nil {
-		return {}, "it is not a complete build archive"
-	}
-	if archive.id != id {
-		return {}, "its name does not match the generation it holds"
-	}
-	for key in archive.files {
-		if !strings.has_prefix(key, "/") || strings.contains(key, "//") || strings.contains_any(key, "\\?#") {
-			return {}, "it holds a file that is not a module path"
-		}
-	}
-	return archive, ""
-}
-
-// Durable replace: the bytes reach storage before the name does.
-@(private)
-write_archive :: proc(directory: string, archive: Retained_Build, scratch: mem.Allocator) -> bool {
-	data, json_err := json.marshal(archive, allocator = scratch)
-	if json_err != nil {
-		return false
-	}
-	nonce: [8]u8
-	crypto.rand_bytes(nonce[:])
-	final := fmt.aprintf("%s/%s%s", directory, archive.id, ARCHIVE_SUFFIX, allocator = scratch)
-	// Two processes preparing the same generation must not share a staging file.
-	temp := fmt.aprintf(
-		"%s/%s.%s%s",
-		directory,
-		archive.id,
-		hex_string(nonce[:], scratch),
-		STAGING_SUFFIX,
-		allocator = scratch,
-	)
-	file, open_err := os.open(temp, {.Write, .Create, .Excl}, os.Permissions_Default_File)
-	if open_err != nil {
-		return false
-	}
-	written := 0
-	for written < len(data) {
-		n, write_err := os.write(file, data[written:])
-		if write_err != nil || n <= 0 {
-			break
-		}
-		written += n
-	}
-	stored := written == len(data) && os.sync(file) == nil
-	os.close(file)
-	if !stored || os.rename(temp, final) != nil {
-		os.remove(temp)
-		return false
-	}
-	return true
-}
-
-// Publishes this generation's modules for later builds and loads the retained
-// ones. Superseded generations are dropped once `retention` says so, and a file
-// this build cannot use is reported and skipped.
-archive_build :: proc(
-	build: ^Build_Cache,
-	files: map[string]string,
-	directory: string,
-	retention: Archive_Retention,
-	allocator: mem.Allocator,
-) -> bool {
-	max_age, max_count, max_bytes := retention.max_age, retention.max_count, retention.max_archive_bytes
-	if max_age == 0 {
-		max_age = DEFAULT_ARCHIVE_MAX_AGE
-	}
-	if max_count == 0 {
-		max_count = DEFAULT_ARCHIVE_MAX_COUNT
-	}
-	if max_bytes <= 0 || max_bytes > assets.FILE_BYTES_MAX {
-		max_bytes = assets.FILE_BYTES_MAX
-	}
-	if err := os.make_directory_all(directory); err != nil && !os.is_dir(directory) {
-		log.errorf("Could not create build archive directory %s: %v", directory, err)
-		return false
-	}
-	handle, err := os.open(directory)
-	if err != nil {
-		log.errorf("Could not open build archive directory %s: %v", directory, err)
-		return false
-	}
-	defer os.close(handle)
-	// Listings and rejected or expired archives never enter the build's storage.
-	arena: mem.Dynamic_Arena
-	mem.dynamic_arena_init(&arena)
-	defer mem.dynamic_arena_destroy(&arena)
-	scratch := mem.dynamic_arena_allocator(&arena)
-	listing: mem.Dynamic_Arena
-	mem.dynamic_arena_init(&listing)
-	defer mem.dynamic_arena_destroy(&listing)
-	names := mem.dynamic_arena_allocator(&listing)
-	entries, list_err := os.read_directory(handle, -1, names)
-	if list_err != nil {
-		log.errorf("Could not list build archive directory %s: %v", directory, list_err)
-		return false
-	}
-	now := time.now()
-	seconds := time.to_unix_seconds(now)
-	candidates := make([dynamic]Archive_Candidate, names)
-	for file in entries {
-		if file.type != .Regular {
-			continue
-		}
-		if strings.has_suffix(file.name, STAGING_SUFFIX) {
-			if time.diff(file.modification_time, now) > STAGING_GRACE {
-				if os.remove(file.fullpath) == nil {
-					log.infof("Removed abandoned build archive staging file %s", file.fullpath)
-				}
-			}
-			continue
-		}
-		if !strings.has_suffix(file.name, ARCHIVE_SUFFIX) {
-			continue
-		}
-		id := file.name[:len(file.name) - len(ARCHIVE_SUFFIX)]
-		if id == build.id {
-			continue // rewritten below as the active generation
-		}
-		if !archive_id_ok(id) {
-			log.warnf("Ignoring build archive %s: its name is not a generation", file.fullpath)
-			continue
-		}
-		mem.dynamic_arena_free_all(&arena)
-		archive, reason := read_archive(file.fullpath, id, max_bytes, scratch)
-		if reason != "" {
-			log.warnf("Ignoring build archive %s: %s", file.fullpath, reason)
-			continue
-		}
-		candidate := Archive_Candidate{id = id, path = file.fullpath, retired_at = archive.retired_at}
-		if candidate.retired_at <= 0 || candidate.retired_at > seconds {
-			// First seen superseded now; its retention period starts here.
-			candidate.retired_at = seconds
-			candidate.stamp = true
-		}
-		if max_age > 0 && time.Duration(seconds - candidate.retired_at) * time.Second > max_age {
-			if remove_err := os.remove(file.fullpath); remove_err != nil {
-				log.warnf("Could not remove expired build archive %s: %v", file.fullpath, remove_err)
-			} else {
-				log.infof("Removed build archive %s: retired longer than %v", file.fullpath, max_age)
-			}
-			continue
-		}
-		append(&candidates, candidate)
-	}
-	slice.sort_by(candidates[:], proc(a, b: Archive_Candidate) -> bool {
-		return a.retired_at > b.retired_at || (a.retired_at == b.retired_at && a.id < b.id)
-	})
-	for candidate, index in candidates {
-		if max_count > 0 && index >= max_count {
-			if remove_err := os.remove(candidate.path); remove_err != nil {
-				log.warnf("Could not remove surplus build archive %s: %v", candidate.path, remove_err)
-			} else {
-				log.infof("Removed build archive %s: more than %d generations retained", candidate.path, max_count)
-			}
-			continue
-		}
-		mem.dynamic_arena_free_all(&arena)
-		archive, reason := read_archive(candidate.path, candidate.id, max_bytes, scratch)
-		if reason != "" {
-			log.warnf("Ignoring build archive %s: %s", candidate.path, reason)
-			continue
-		}
-		if candidate.stamp {
-			archive.retired_at = candidate.retired_at
-			if !write_archive(directory, archive, scratch) {
-				// Still served by this process; a later build restarts its period.
-				log.warnf("Could not record the retirement of build archive %s", candidate.path)
-			}
-		}
-		for key, previous in archive.files {
-			url := fmt.aprintf("%s%s%s", BUILD_PATH, archive.id, key, allocator = allocator)
-			source, clone_err := strings.clone(previous, allocator)
-			if clone_err != nil {
-				log.error("Could not allocate a retained build module")
-				return false
-			}
-			build.files[url], _ = assets.prepare_encoded_representation(
-				transmute([]u8)source,
-				build_content_type(key),
-				allocator,
-				level = assets.RETAINED_BROTLI_LEVEL,
-			)
-		}
-	}
-	mem.dynamic_arena_free_all(&arena)
-	if !write_archive(directory, Retained_Build{id = build.id, files = files}, scratch) {
-		log.errorf("Could not write build archive %s/%s%s", directory, build.id, ARCHIVE_SUFFIX)
-		return false
-	}
-	// Make the new names durable too. Not every filesystem can sync a directory.
-	_ = os.sync(handle)
-	return true
-}
-
-@(private)
-late_generations :: proc(
-	build: Build_Cache,
-	directory: string,
-	retention: Archive_Retention,
-	allocator: mem.Allocator,
-) -> ^Late_Generations {
-	late := new(Late_Generations, allocator)
-	late.directory = strings.clone(directory, allocator)
-	late.interval = retention.rescan_interval
-	if late.interval == 0 {
-		late.interval = DEFAULT_ARCHIVE_RESCAN_INTERVAL
-	}
-	late.max_age = retention.max_age
-	if late.max_age == 0 {
-		late.max_age = DEFAULT_ARCHIVE_MAX_AGE
-	}
-	late.max_bytes = retention.max_archive_bytes
-	if late.max_bytes <= 0 || late.max_bytes > assets.FILE_BYTES_MAX {
-		late.max_bytes = assets.FILE_BYTES_MAX
-	}
-	late.max_count = retention.max_count
-	if late.max_count == 0 {
-		late.max_count = DEFAULT_ARCHIVE_MAX_COUNT
-	}
-	if late.max_count < 0 || late.max_count > LATE_GENERATIONS_MAX {
-		late.max_count = LATE_GENERATIONS_MAX
-	}
-	// Late storage, the held set among it, is the process heap's: the cache's
-	// own allocator is not for request threads.
-	mem.dynamic_arena_init(&late.arena, rt.heap_allocator(), rt.heap_allocator())
-	storage := mem.dynamic_arena_allocator(&late.arena)
-	late.held = make(map[string]bool, storage)
-	for url in build.files {
-		if id, ok := build_url_generation(url); ok && id not_in late.held {
-			late.held[strings.clone(id, storage)] = true
-		}
-	}
-	late.held[strings.clone(build.id, storage)] = true
-	return late
-}
-
-@(private)
-build_url_generation :: proc(url: string) -> (id: string, ok: bool) {
-	if !strings.has_prefix(url, BUILD_PATH) {
-		return "", false
-	}
-	rest := url[len(BUILD_PATH):]
-	slash := strings.index_byte(rest, '/')
-	if slash <= 0 {
-		return "", false
-	}
-	return rest[:slash], archive_id_ok(rest[:slash])
-}
-
-// Admits a lookup of id unless it, or LATE_ATTEMPTS other generations, were
-// looked for within the interval. The caller holds late.mu.
-@(private)
-late_attempt_admitted :: proc(late: ^Late_Generations, id: string) -> bool {
-	now := time.tick_now()
-	slot := -1
-	for &attempt, index in late.attempts {
-		if attempt.length == len(id) && string(attempt.id[:attempt.length]) == id {
-			if time.tick_diff(attempt.at, now) < late.interval {
-				return false
-			}
-			slot = index
-			break
-		}
-		if slot < 0 && (attempt.length == 0 || time.tick_diff(attempt.at, now) >= late.interval) {
-			slot = index
-		}
-	}
-	if slot < 0 {
-		return false
-	}
-	attempt := &late.attempts[slot]
-	attempt.length = copy(attempt.id[:], id)
-	attempt.at = now
-	return true
-}
-
-// A request for a generation this process does not hold reads that one archive
-// file on the request's thread, with the limits and skip-and-warn rules of
-// preparation. Only real archive files cost more than a stat, and each is loaded
-// once, up to the retention count.
-@(private)
-late_build_file :: proc(late: ^Late_Generations, url: string) -> (assets.Prepared_Representation, bool) {
-	id, valid := build_url_generation(url)
-	if !valid {
-		return {}, false
-	}
-	sync.mutex_lock(&late.mu)
-	defer sync.mutex_unlock(&late.mu)
-	storage := mem.dynamic_arena_allocator(&late.arena)
-	rep, found := late.files[url]
-	encode_body: []u8
-	encode_content_type: string
-	// Empty on a later encode: that entry was inserted under its arena URL.
-	stored_url: string
-	should_encode := false
-	if found {
-		if late.identity_pending[url] {
-			encode_body = rep.body
-			encode_content_type = rep.content_type
-			should_encode = true
-		} else {
-			return rep, true
-		}
-	} else {
-		if late.held[id] || !late_attempt_admitted(late, id) {
-			return {}, false
-		}
-		scratch_arena: mem.Dynamic_Arena
-		mem.dynamic_arena_init(&scratch_arena)
-		defer mem.dynamic_arena_destroy(&scratch_arena)
-		scratch := mem.dynamic_arena_allocator(&scratch_arena)
-		path := fmt.aprintf("%s/%s%s", late.directory, id, ARCHIVE_SUFFIX, allocator = scratch)
-		if entry_type(path) != .Regular {
-			return {}, false
-		}
-		if late.loaded >= late.max_count {
-			log.warnf(
-				"Ignoring build archive %s: %d generations were already loaded after preparation",
-				path,
-				late.loaded,
-			)
-			return {}, false
-		}
-		archive, reason := read_archive(path, id, late.max_bytes, scratch)
-		if reason != "" {
-			log.warnf("Ignoring build archive %s: %s", path, reason)
-			return {}, false
-		}
-		seconds := time.to_unix_seconds(time.now())
-		if late.max_age > 0 &&
-		   archive.retired_at > 0 &&
-		   time.Duration(seconds - archive.retired_at) * time.Second > late.max_age {
-			log.warnf("Ignoring build archive %s: retired longer than %v", path, late.max_age)
-			return {}, false
-		}
-		if late.files == nil {
-			late.files = make(map[string]assets.Prepared_Representation, storage)
-			late.identity_pending = make(map[string]bool, storage)
-		}
-		for key, previous in archive.files {
-			owned_url := fmt.aprintf("%s%s%s", BUILD_PATH, id, key, allocator = storage)
-			source, clone_err := strings.clone(previous, storage)
-			if owned_url == "" || clone_err != nil {
-				log.errorf("Could not allocate build archive %s", path)
-				return {}, false
-			}
-			if owned_url == url {
-				encode_body = transmute([]u8)source
-				encode_content_type = build_content_type(key)
-				// The request path dies with the request; the map key must not.
-				stored_url = owned_url
-				should_encode = true
-				found = true
-			} else {
-				identity := assets.prepare_representation(transmute([]u8)source, build_content_type(key))
-				identity.prepared = true
-				late.files[owned_url] = identity
-				late.identity_pending[owned_url] = true
-			}
-		}
-		owned_id, _ := strings.clone(id, storage)
-		late.held[owned_id] = true
-		late.loaded += 1
-		log.infof("Loaded build archive %s written after this process prepared", path)
-	}
-	if should_encode {
-		rep, _ = assets.prepare_encoded_representation(
-			encode_body,
-			encode_content_type,
-			storage,
-			level = assets.RETAINED_BROTLI_LEVEL,
-		)
-		// Updating an existing entry keeps the key it was inserted with.
-		if stored_url == "" {
-			stored_url = url
-		}
-		late.files[stored_url] = rep
-		delete_key(&late.identity_pending, stored_url)
-		found = true
-	}
-	return rep, found
 }
 
 serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {
@@ -1326,12 +1087,9 @@ serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bo
 	}
 	path, valid := document_path(request.path, request.allocator)
 	rep, found := cache.build.files[path]
-	if valid && !found && cache.build.late != nil {
-		rep, found = late_build_file(cache.build.late, path)
-	}
 	if !valid || !found {
-		// Another process may hold this generation, or it has retired. Neither
-		// answer may be remembered for a URL that is immutable where it exists.
+		// A generation that has retired. The answer may not be remembered for
+		// a URL that is immutable where it exists.
 		return core.make_response(
 				request,
 				.Not_Found,
@@ -1371,7 +1129,7 @@ serve_document :: proc(request: ^Request, doc: Compiled_Document, development :=
 	}
 	rep := doc.variants[lang]
 	policy := assets.Prepared_Cache_Policy.Revalidate
-	if development || !doc.config.revalidate {
+	if development || doc.config.no_store || (doc.config.language != nil && doc.config.vary == "") {
 		policy = .Private_No_Store if doc.config.authorize != nil else .No_Store
 	} else if doc.config.authorize != nil {
 		policy = .Private_Revalidate
@@ -1386,5 +1144,141 @@ serve_document :: proc(request: ^Request, doc: Compiled_Document, development :=
 		// The application inserts its reload client before core content coding.
 		rep = {body = rep.body, content_type = rep.content_type}
 	}
-	return assets.prepared_representation_response(request, &rep, policy, vary)
+	if doc.config.starts == nil {
+		return with_speculation_rules(request, doc, assets.prepared_representation_response(request, &rep, policy, vary))
+	}
+	if vary != "*" {
+		vary = "Sec-CH-UA" if vary == "" else fmt.aprintf("%s, Sec-CH-UA", vary, allocator = request.allocator)
+	}
+	response := with_speculation_rules(request, doc, assets.prepared_representation_response(request, &rep, policy, vary))
+	if response.status != .OK || core.header_value(request, "sec-ch-ua") == "" {
+		return response
+	}
+	link := strings.builder_make(request.allocator)
+	count := 0
+	for url in doc.config.starts(doc.config.data, request) {
+		if !start_url_ok(url) {
+			log.warnf("Page %s: start %q is not a same-origin path; it is not preloaded", doc.config.path, url)
+			continue
+		}
+		if count == STARTS_MAX {
+			break
+		}
+		if count > 0 {
+			strings.write_string(&link, ", ")
+		}
+		fmt.sbprintf(&link, "<%s>; rel=preload; as=fetch; crossorigin", url)
+		count += 1
+	}
+	if count == 0 {
+		return response
+	}
+	headers := make([]core.Header, len(response.headers) + 1, request.allocator)
+	copy(headers, response.headers)
+	headers[len(response.headers)] = {"Link", strings.to_string(link)}
+	response.headers = headers
+	return response
+}
+
+with_speculation_rules :: proc(request: ^Request, doc: Compiled_Document, response: Response) -> Response {
+	if doc.speculation_rules == "" || response.status != .OK {
+		return response
+	}
+	response := response
+	headers := make([]core.Header, len(response.headers) + 1, request.allocator)
+	copy(headers, response.headers)
+	headers[len(response.headers)] = {"Speculation-Rules", fmt.aprintf(`"%s"`, doc.speculation_rules, allocator = request.allocator)}
+	response.headers = headers
+	return response
+}
+
+// One prefetch rule for every page route that built, as URL patterns on the
+// path alone: :name stays a segment, *name is the rest, *name? may be none.
+speculation_rules :: proc(
+	configs: map[string]Compiled_Page,
+	failed: map[string]bool,
+	exclude: []string,
+	allocator: mem.Allocator,
+) -> string {
+	routes := make([dynamic]string, context.temp_allocator)
+	for pattern in configs {
+		if !failed[pattern] {
+			append(&routes, url_pattern(pattern))
+		}
+	}
+	slice.sort(routes[:])
+	excluded := make([dynamic]string, context.temp_allocator)
+	append(&excluded, "/__saba/*")
+	for path in exclude {
+		escaped := url_pattern_literal(path)
+		append(&excluded, strings.concatenate({escaped, "*"}, context.temp_allocator) if strings.has_suffix(path, "/") else escaped)
+	}
+	out := strings.builder_make(allocator)
+	write_any :: proc(out: ^strings.Builder, paths: []string) {
+		strings.write_string(out, `{"or":[`)
+		for path, i in paths {
+			if i > 0 {
+				strings.write_byte(out, ',')
+			}
+			strings.write_string(out, `{"href_matches":{"pathname":`)
+			strings.write_string(out, js_literal(path, context.temp_allocator))
+			strings.write_string(out, "}}")
+		}
+		strings.write_string(out, "]}")
+	}
+	strings.write_string(&out, `{"prefetch":[{"source":"document","where":{"and":[`)
+	write_any(&out, routes[:])
+	strings.write_string(&out, `,{"not":`)
+	write_any(&out, excluded[:])
+	strings.write_string(&out, `},{"not":{"selector_matches":"[data-saba-no-prefetch]"}}]},"eagerness":"moderate"}]}`)
+	return strings.to_string(out)
+}
+
+url_pattern_literal :: proc(path: string) -> string {
+	out := strings.builder_make(context.temp_allocator)
+	for c in path {
+		if strings.contains_rune(`\:*?+(){}`, c) {
+			strings.write_byte(&out, '\\')
+		}
+		strings.write_rune(&out, c)
+	}
+	return strings.to_string(out)
+}
+
+url_pattern :: proc(route: string) -> string {
+	if route == "/" {
+		return "/"
+	}
+	out := strings.builder_make(context.temp_allocator)
+	for segment, i in strings.split(route[1:], "/", context.temp_allocator) {
+		switch {
+		case strings.has_prefix(segment, ":"):
+			// Named by position, so a parameter's name never has to be a valid
+			// pattern name. Chromium refuses regular-expression groups here.
+			fmt.sbprintf(&out, "/:p%d", i)
+		case strings.has_suffix(segment, "?") && strings.has_prefix(segment, "*"):
+			strings.write_string(&out, "{/*}?")
+		case strings.has_prefix(segment, "*"):
+			strings.write_string(&out, "/*")
+		case:
+			strings.write_byte(&out, '/')
+			strings.write_string(&out, url_pattern_literal(segment))
+		}
+	}
+	return strings.to_string(out)
+}
+
+// A root-absolute path the page's own get() could ask for, with nothing that
+// would end or split a Link header value.
+start_url_ok :: proc(url: string) -> bool {
+	if !strings.has_prefix(url, "/") || strings.has_prefix(url, "//") ||
+	   strings.has_prefix(url, "/__saba/") || len(url) > 2048 {
+		return false
+	}
+	for c in transmute([]u8)url {
+		if c <= ' ' || c >= 0x7f || c == '<' || c == '>' || c == '"' || c == '\\' || c == ',' || c == ';' || c == '#' {
+			return false
+		}
+	}
+	return true
 }

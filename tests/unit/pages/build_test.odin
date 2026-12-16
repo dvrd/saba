@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:log"
 import "core:mem"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import core "shared:saba/core"
@@ -48,13 +49,12 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	write(
 		work,
 		"data.js",
-		"export const extra = () => 'ready'; export const later = () => import('./later.js')",
+		"export const extra = () => 'ready'; export const later = () => import('./later.js'); globalThis.later = later",
 	)
 	write(work, "later.js", "export {mountSlotWindow} from '/__saba/slot-window.js'; export default 'release A'")
 	hook_data := "hook data"
 	mount := pages.Page_Mount {
 		templates = {
-			archive_directory = fmt.tprintf("%s/builds", dir),
 			pages = {
 				{
 					path = "/items/[id]",
@@ -73,6 +73,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 						},
 					},
 					vary = "Accept-Language",
+					no_store = true,
 					language = proc(data: rawptr, request: ^core.Request) -> string {
 						assert((^string)(data)^ == "hook data")
 						return core.header_value(request, "Accept-Language")
@@ -98,7 +99,6 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	) {
 		mods, ok := modules.prepare_module_mounts(
 			{{directory = path, prefix = "/ui/"}},
-			false,
 			allocator,
 		)
 		if !ok {
@@ -142,19 +142,22 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 		allocator = allocator,
 	}
 	sheet, sheet_found := pages.serve_build_asset(&recovery_request, old)
-	testing.expect(t, sheet_found && sheet.status == .OK && string(sheet.body) == pages.RECOVERY_STYLESHEET)
+	testing.expect(t, sheet_found && sheet.status == .OK && string(sheet.body) == pages.RECOVERY_STYLESHEET + pages.VIEW_TRANSITION_RULES)
 	testing.expect_value(t, field(sheet, "Content-Type"), "text/css; charset=utf-8")
 	testing.expect_value(t, field(sheet, "Cache-Control"), "public, max-age=31536000, immutable")
 	testing.expect(t, strings.contains(body, old.build.id))
-	testing.expect(
+	// Both languages share files for the code they have in common, which the
+	// page preloads from its own generation.
+	preloads := strings.count(body, `rel="modulepreload"`)
+	testing.expectf(
 		t,
-		strings.count(body, "/__saba/dom.js") == 1 && strings.contains(body, "/ui/data.js"),
+		preloads >= 1 &&
+		preloads == strings.count(body, fmt.tprintf(`<link rel="modulepreload" href="/__saba/build/%s/chunk-`, old.build.id)) &&
+		strings.contains(body, fmt.tprintf(`<script type="module" src="/__saba/build/%s/entry-`, old.build.id)),
+		"unexpected preloads: %s",
+		body,
 	)
-	testing.expect(
-		t,
-		!strings.contains(body, "/ui/later.js"),
-		"optional imports should be fetched only on use",
-	)
+	testing.expect(t, !strings.contains(body, "later"), "optional imports should be fetched only on use")
 	request.path = "/items/99"
 	request.headers = {{"Cookie", "b"}, {"Accept-Language", "en"}}
 	other, _ := pages.serve_prepared_pages(&request, old, false)
@@ -188,31 +191,36 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	if !testing.expect(t, published && current.build.id != old.build.id) {
 		return
 	}
+	// A build serves only its own generation.
+	request.path = fmt.tprintf("/__saba/build/%s/chunk-later.mjs", old.build.id)
+	retired, retired_owned := pages.serve_build_asset(&request, current)
+	testing.expect(t, retired_owned && retired.status == .Not_Found)
 	for version in ([]struct {
 			id, expected: string,
-		}{{old.build.id, "release A"}, {current.build.id, "release B"}}) {
+			cache:        pages.Page_Cache,
+		}{{old.build.id, "release A", old}, {current.build.id, "release B", current}}) {
+		current := version.cache
 		request.headers = nil
-		request.path = fmt.tprintf("/__saba/build/%s/ui/later.js", version.id)
+		// The lazily imported module is a file of its own, with what only it uses.
+		request.path = fmt.tprintf("/__saba/build/%s/chunk-later.mjs", version.id)
 		asset, owned := pages.serve_build_asset(&request, current)
 		testing.expect(t, owned && strings.contains(string(asset.body), version.expected))
-		request.path = fmt.tprintf("/__saba/build/%s/ui/data.js", version.id)
-		linked, _ := pages.serve_build_asset(&request, current)
-		testing.expect(
-			t,
-			strings.contains(
-				string(linked.body),
-				fmt.tprintf("/__saba/build/%s/ui/later.js", version.id),
-			),
-		)
-		request.path = fmt.tprintf("/__saba/build/%s/__saba/slot-window.js", version.id)
-		slot_window, slot_hit := pages.serve_build_asset(&request, current)
-		scalar_url := fmt.tprintf("/__saba/build/%s/__saba/scalar-records.js", version.id)
-		testing.expect(t, slot_hit && strings.contains(string(slot_window.body), scalar_url))
-		request.path = scalar_url
-		scalar, scalar_hit := pages.serve_build_asset(&request, current)
-		testing.expect(t, scalar_hit && scalar.status == .OK && string(scalar.body) == modules.SCALAR_RECORDS)
-		// Test archived and active copies of a large immutable production dependency.
-		request.path = fmt.tprintf("/__saba/build/%s/__saba/dom.js", version.id)
+		testing.expect(t, strings.contains(string(asset.body), "mountSlotWindow"), "the lazy file lacks the slot window")
+		imports_later := false
+		largest := ""
+		prefix := fmt.tprintf("/__saba/build/%s/", version.id)
+		for key, file in current.build.files {
+			if !strings.has_prefix(key, prefix) || !strings.has_suffix(key, ".mjs") {
+				continue
+			}
+			imports_later ||= strings.contains(string(file.body), `"./chunk-later.mjs"`)
+			if largest == "" || len(file.body) > len(current.build.files[largest].body) {
+				largest = key
+			}
+		}
+		testing.expect(t, imports_later, "no file imports the lazy file by its name in the generation")
+		// The largest file of each generation, which holds the runtime.
+		request.path = largest
 		request.headers = {{"Accept-Encoding", "gzip"}}
 		encoded, hit := pages.serve_build_asset(&request, current)
 		testing.expect(t, hit && encoded.uncoded && encoded.status == .OK)
@@ -253,7 +261,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	// A negotiated page selects its language and enforces access before
 	// checking any validator. Use the actual bytes from this generation.
 	doc_cache := current.build.documents["/items/:id"]
-	doc_cache.config.revalidate = true
+	doc_cache.config.no_store = false
 	doc_cache.config.vary = "Accept-Language"
 	req := core.Request {
 		method    = "GET",
@@ -298,6 +306,45 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 		pages.serve_document(&req, doc_cache).status,
 		core.HTTP_Status.Unauthorized,
 	)
+}
+
+// A page's starts reach a browser that takes fetch preloads as a Link header
+// on the document; one that would fetch them twice gets none.
+@(test)
+a_document_preloads_the_data_its_page_starts :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	compiled := []pages.Compiled_Page{fixture.mount.templates.pages[0]}
+	compiled[0].starts = proc(data: rawptr, request: ^core.Request) -> []string {
+		starts := []string{"/api/inbox?page=1", "https://elsewhere.example/x", "/api/a>b", "/__saba/build/x", "/api/me"}
+		return slice.clone(starts, request.allocator)
+	}
+	starting := fixture
+	starting.mount.templates.pages = compiled
+	cache, ok := delivery_prepare(starting, allocator)
+	if !testing.expect(t, ok) {
+		return
+	}
+	document := cache.build.documents["/"]
+	request := core.Request{method = "GET", path = "/", allocator = allocator}
+	request.headers = {{"Sec-CH-UA", `"Chromium";v="159"`}}
+	context.logger = log.nil_logger() // the refused starts are logged
+	answer := pages.serve_document(&request, document)
+	testing.expect_value(t, answer.status, core.HTTP_Status.OK)
+	testing.expect_value(t, field(answer, "Link"), "</api/inbox?page=1>; rel=preload; as=fetch; crossorigin, </api/me>; rel=preload; as=fetch; crossorigin")
+	testing.expect(t, strings.has_prefix(field(answer, "Vary"), "Sec-CH-UA"))
+	request.headers = {{"Sec-CH-UA", `"Chromium";v="159"`}, {"If-None-Match", field(answer, "ETag")}}
+	unchanged := pages.serve_document(&request, document)
+	testing.expect(t, unchanged.status == .Not_Modified && field(unchanged, "Link") == "")
+	testing.expect_value(t, field(unchanged, "Vary"), field(answer, "Vary"))
+	request.headers = {}
+	other := pages.serve_document(&request, document)
+	testing.expect(t, other.status == .OK && field(other, "Link") == "")
+	testing.expect_value(t, field(other, "Vary"), field(answer, "Vary"))
 }
 
 // A negotiated document falls back to its first variant, and its caching
@@ -373,7 +420,6 @@ compiled_documents_fall_back_to_their_default_and_follow_their_policy :: proc(t:
 		escaped,
 	)
 
-	doc.config.revalidate = true
 	doc.config.vary = "Accept-Language"
 	spanish_tag := doc.variants["es"].tag
 	spanish := string(spanish_tag[:])
@@ -383,6 +429,11 @@ compiled_documents_fall_back_to_their_default_and_follow_their_policy :: proc(t:
 	testing.expect(t, strings.has_prefix(field(public, "Vary"), "Accept-Language"))
 	request.headers = {{"Accept-Language", "es"}, {"If-None-Match", spanish}}
 	testing.expect_value(t, pages.serve_document(&request, doc).status, core.HTTP_Status.Not_Modified)
+	// no_store answers in full each time, whatever it declares.
+	doc.config.no_store = true
+	stored := pages.serve_document(&request, doc)
+	testing.expect(t, stored.status == .OK && field(stored, "Cache-Control") == "no-store" && field(stored, "ETag") == "")
+	doc.config.no_store = false
 
 	// Development always sends fresh bytes, whatever the page declares.
 	development := pages.serve_document(&request, doc, true)
@@ -400,10 +451,8 @@ immutable_externals_must_be_https :: proc(t: ^testing.T) {
 	defer mem.dynamic_arena_destroy(&arena)
 	allocator := mem.dynamic_arena_allocator(&arena)
 	linker := pages.Module_Linker {
-		prefix    = "/__saba/build/g1",
 		input     = make(map[string]string, allocator),
 		output    = make(map[string]string, allocator),
-		startup   = make(map[string][]string, allocator),
 		allocator = allocator,
 		externals = {"https://cdn.example.com/lib.js", "http://cdn.example.com/plain.js"},
 	}
@@ -414,4 +463,57 @@ immutable_externals_must_be_https :: proc(t: ^testing.T) {
 	}
 	context.logger = log.nil_logger() // The refusal is reported.
 	testing.expect(t, !pages.link_module(&linker, "/ui/plain.js"), "a plain http:// import was linked as external")
+}
+
+// Every page that built is prefetched on hover, by its route as a path
+// pattern; Saba's own paths and the excluded ones never are. The build
+// stylesheet cross-fades navigations unless they are turned off.
+@(test)
+documents_name_the_builds_prefetch_rules :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	base := fixture.mount.templates.pages[0]
+	compiled := make([]pages.Compiled_Page, 4, allocator)
+	routes := []string{"/", "/items/[id]", "/docs/[...rest]", "/guide/[[...rest]]"}
+	for &page, i in compiled {
+		page = base
+		page.path = routes[i]
+	}
+	prefetching := fixture
+	prefetching.mount.templates.pages = compiled
+	prefetching.mount.templates.prefetch_exclude = {"/docs/api/", "/logout"}
+	cache, ok := delivery_prepare(prefetching, allocator)
+	if !testing.expect(t, ok) {
+		return
+	}
+	request := core.Request{method = "GET", path = "/", allocator = allocator}
+	answer := pages.serve_document(&request, cache.build.documents["/"])
+	header := field(answer, "Speculation-Rules")
+	testing.expect(t, strings.has_prefix(header, `"/__saba/build/`) && strings.has_suffix(header, `/__saba/speculation-rules.json"`))
+	rules, found := cache.build.files[header[1:len(header) - 1]]
+	if !testing.expectf(t, found, "%s", header) {
+		return
+	}
+	testing.expect_value(t, rules.content_type, "application/speculationrules+json")
+	testing.expect_value(
+		t,
+		string(rules.body),
+		`{"prefetch":[{"source":"document","where":{"and":[{"or":[{"href_matches":{"pathname":"/"}},{"href_matches":{"pathname":"/docs/*"}},{"href_matches":{"pathname":"/guide{/*}?"}},{"href_matches":{"pathname":"/items/:p1"}}]},{"not":{"or":[{"href_matches":{"pathname":"/__saba/*"}},{"href_matches":{"pathname":"/docs/api/*"}},{"href_matches":{"pathname":"/logout"}}]}},{"not":{"selector_matches":"[data-saba-no-prefetch]"}}]},"eagerness":"moderate"}]}`,
+	)
+	style := cache.build.files[fmt.tprintf("/__saba/build/%s/__saba/recover.css", cache.build.id)]
+	testing.expect(t, strings.contains(string(style.body), "@view-transition{navigation:auto}"))
+
+	prefetching.mount.templates.prefetch = .Off
+	prefetching.mount.templates.view_transitions = .Off
+	quiet, quiet_ok := delivery_prepare(prefetching, allocator)
+	if !testing.expect(t, quiet_ok) {
+		return
+	}
+	testing.expect_value(t, field(pages.serve_document(&request, quiet.build.documents["/"]), "Speculation-Rules"), "")
+	style = quiet.build.files[fmt.tprintf("/__saba/build/%s/__saba/recover.css", quiet.build.id)]
+	testing.expect(t, !strings.contains(string(style.body), "view-transition"))
 }

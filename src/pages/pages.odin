@@ -22,7 +22,8 @@ Page_Mount :: struct {
 	limits:        assets.Asset_Limits,
 	// Instead of directory, the page sources the application holds in memory,
 	// named as for an asset mount (see assets.Asset_Mount.files). Only their
-	// names matter here: each .jsx names a route, and a module mount serves it.
+	// names matter here: each .jsx names a route, and a module mount holds its
+	// module under module_prefix.
 	files:         []assets.Embedded_File,
 	// Instead of the shell file, its text. Borrowed for the server's lifetime.
 	shell_source:  string,
@@ -33,26 +34,26 @@ legacy_pages :: proc(mount: Page_Mount) -> bool {
 	return mount.directory != "" || len(mount.files) > 0
 }
 
-// Production prepares each route's HTML once into `routes`. Development keeps
-// only the route -> module URL table in `modules` and rebuilds pages per request.
+// Every page, legacy or compiled, is a document of the build. A legacy page's
+// route names its module in `modules`; the build bundles it into the shell.
 Page_Cache :: struct {
-	mount:   Page_Mount,
-	shell:   string,
-	routes:  map[string]assets.Prepared_Representation,
-	modules: map[string]string,
+	mount:    Page_Mount,
+	shell:    string,
+	modules:  map[string]string,
 	patterns: []string,
-	build: Build_Cache,
+	build:    Build_Cache,
 }
 
 // Page routes and HTML borrow the server's arena, just like compiled modules.
 prepare_pages :: proc(config: Page_Mount, development: bool, allocator: mem.Allocator, module_mounts: []modules.Module_Cache = nil) -> (Page_Cache, bool) {
-	cache, prepared := prepare_legacy_pages(config, development, allocator)
+	cache, prepared := prepare_legacy_pages(config, allocator)
 	if !prepared { return {}, false }
 	if !prepare_templates(&cache, config.templates, module_mounts, allocator, config.limits, development = development) { return {}, false }
 	return cache, true
 }
 
-prepare_legacy_pages :: proc(config: Page_Mount, development: bool, allocator: mem.Allocator) -> (Page_Cache, bool) {
+// The routes legacy pages name, and the shell they are served in.
+prepare_legacy_pages :: proc(config: Page_Mount, allocator: mem.Allocator) -> (Page_Cache, bool) {
 	if !legacy_pages(config) {
 		return {}, true
 	}
@@ -192,13 +193,6 @@ prepare_legacy_pages :: proc(config: Page_Mount, development: bool, allocator: m
 	patterns := routes.patterns
 	cache.patterns = patterns[:]
 	slice.sort_by(cache.patterns, literal_first)
-
-	if development {
-		return cache, true
-	}
-
-	cache.routes = make(map[string]assets.Prepared_Representation, allocator)
-
 	if len(cache.modules) * len(cache.shell) > l.max_total_bytes {
 		log.errorf(
 			"Prepared pages exceed the limit of %d bytes: %d pages of a %d byte shell",
@@ -208,77 +202,26 @@ prepare_legacy_pages :: proc(config: Page_Mount, development: bool, allocator: m
 		)
 		return {}, false
 	}
-
-	for route, module_url in cache.modules {
-		html := page_html(cache.shell, module_url, allocator, route)
-		cache.routes[route], _ = assets.prepare_encoded_representation(
-			transmute([]u8)html,
-			"text/html; charset=utf-8",
-			allocator,
-		)
-	}
-
-	// Production serves only the prepared bytes; the table lives in the caller's arena.
-	cache.modules = nil
-
 	return cache, true
 }
 
-page_html :: proc(shell, module_url: string, allocator: mem.Allocator, route := "") -> string {
-	pattern := ""
-	if strings.contains(route, ":") {
-		pattern = fmt.aprintf(` data-route="%s"`, page_attribute(route, allocator), allocator = allocator)
-	}
-	entry := fmt.aprintf(
-		`<script type="module" src="%s" data-page="%s"%s></script>`,
-		modules.PAGE_ENTRY_URL,
-		page_attribute(module_url, allocator),
-		pattern,
-		allocator = allocator,
-	)
-	html, _ := strings.replace_all(shell, "<!--saba:page-->", entry, allocator)
-
-	return html
-}
-
 serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: bool) -> (Response, bool) {
-	if (request.method != "GET" && request.method != "HEAD") || (!legacy_pages(cache.mount) && len(cache.build.documents) == 0) {
+	if (request.method != "GET" && request.method != "HEAD") || len(cache.build.documents) == 0 {
 		return {}, false
 	}
 	path, decoded := document_path(request.path, request.allocator)
 	if !decoded {
 		return {}, false
 	}
-	if !development || len(cache.build.documents) != 0 {
-		if pattern, found := matched_page(cache, request, path); found {
-			if doc, compiled := cache.build.documents[pattern]; compiled {
-				return serve_document(request, doc, development), true
-			}
-			if !development {
-				prepared := cache.routes[pattern]
-				return assets.prepared_representation_response(request, &prepared), true
-			}
-		}
-		if !development || !legacy_pages(cache.mount) {
-			return {}, false
-		}
-	}
-
-	current, ok := prepare_legacy_pages(cache.mount, true, request.allocator)
-
-	if !ok {
-		return Response{status = .Internal_Server_Error}, true
-	}
-
-	pattern, found := matched_page(current, request, path)
-
+	pattern, found := matched_page(cache, request, path)
 	if !found {
 		return {}, false
 	}
-
-	html := page_html(current.shell, current.modules[pattern], request.allocator, pattern)
-
-	return assets.representation_response(request, transmute([]u8)html, "text/html; charset=utf-8", true), true
+	doc, built := cache.build.documents[pattern]
+	if !built {
+		return {}, false
+	}
+	return serve_document(request, doc, development), true
 }
 
 page_attribute :: proc(value: string, allocator: mem.Allocator) -> string {

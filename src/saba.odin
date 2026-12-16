@@ -367,9 +367,13 @@ Server :: struct {
 	// Keeps prepared encodings across restarts. See application.Config.encoding_cache.
 	encoding_cache:                       string,
 	handler_routes:                       []string,
-	// Added to every response Saba answers itself (modules, assets, pages and
+	// Added to every response Saba answers itself (assets, pages and
 	// /__saba/). See application.Config.response_headers.
 	response_headers:                     []Header,
+	// Writes a browser sends from another site are refused with 403. See
+	// application.Config.trusted_origins and cross_origin_writes.
+	trusted_origins:                      []string,
+	cross_origin_writes:                  bool,
 	development:                          bool,
 	hot_reload_directory:                 string,
 	// Zero selects one worker per logical core, at least four. Handlers run on
@@ -443,6 +447,8 @@ serve :: proc(config: Server) -> bool {
 			encoding_cache = config.encoding_cache,
 			handler_routes = config.handler_routes,
 			response_headers = config.response_headers,
+			trusted_origins = config.trusted_origins,
+			cross_origin_writes = config.cross_origin_writes,
 			development = config.development,
 			hot_reload_directory = config.hot_reload_directory,
 			dispatch = legacy_dispatch,
@@ -470,19 +476,17 @@ serve_file :: assets.serve_file
 File_Stream_Config :: assets.File_Stream_Config
 serve_file_stream :: assets.serve_file_stream
 Module_Mount :: modules.Module_Mount
-serve_modules :: modules.serve_modules
 prepare_module_mounts :: modules.prepare_module_mounts
-serve_prepared_modules :: modules.serve_prepared_modules
 JSX_RUNTIME_URL :: modules.JSX_RUNTIME_URL
 JSX_RUNTIME :: modules.JSX_RUNTIME
-PAGE_ENTRY_URL :: modules.PAGE_ENTRY_URL
-PAGE_ENTRY :: modules.PAGE_ENTRY
 SLIDING_WINDOW_URL :: modules.SLIDING_WINDOW_URL
 SLIDING_WINDOW :: modules.SLIDING_WINDOW
 SLOT_WINDOW_URL :: modules.SLOT_WINDOW_URL
 SLOT_WINDOW :: modules.SLOT_WINDOW
-READS_URL :: modules.READS_URL
-READS :: modules.READS
+HTTP_URL :: modules.HTTP_URL
+HTTP :: modules.HTTP
+DATA_URL :: modules.DATA_URL
+DATA :: modules.DATA
 MUTATIONS_URL :: modules.MUTATIONS_URL
 EDITOR_URL :: modules.EDITOR_URL
 Page_Mount :: pages.Page_Mount

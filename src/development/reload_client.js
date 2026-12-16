@@ -1,5 +1,9 @@
+// Template components warn about states a page does not handle, only here.
+globalThis.__sabaDevelopment = true
+
 let connectedBefore = false
 let reloading = false
+let socket = null
 
 function reloadPage() {
   if (reloading) return
@@ -9,7 +13,7 @@ function reloadPage() {
 
 function connectReload() {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:"
-  const socket = new WebSocket(
+  socket = new WebSocket(
     `${protocol}//${location.host}/__reload`
   )
 
@@ -26,13 +30,28 @@ function connectReload() {
     if (event.data === "reload") reloadPage();
   });
 
-  socket.addEventListener("close", () => {
-    if (!reloading) setTimeout(connectReload, 500);
+  const own = socket
+  own.addEventListener("close", () => {
+    if (!reloading && socket === own) setTimeout(connectReload, 500);
   });
 
-  socket.addEventListener("error", () => {
-    socket.close();
+  own.addEventListener("error", () => {
+    own.close();
   });
 }
+
+// An open socket keeps the page out of the back/forward cache. Close it when
+// the page is hidden there, and open a fresh one when it comes back.
+addEventListener("pagehide", (event) => {
+  if (!event.persisted || !socket) return
+  const closing = socket
+  socket = null
+  closing.close()
+})
+addEventListener("pageshow", (event) => {
+  if (!event.persisted || socket) return
+  connectedBefore = false
+  connectReload()
+})
 
 connectReload()

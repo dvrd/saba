@@ -5,6 +5,7 @@ import "core:encoding/base64"
 import "core:fmt"
 import "core:log"
 import "core:mem"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import core "shared:saba/core"
@@ -31,7 +32,7 @@ linked_contains :: proc(cache: pages.Page_Cache, text: string) -> bool {
 }
 
 // The build, page and variant heads land in that order, after the title and
-// before Saba's preloads. Variant data is embedded as inert JSON.
+// before Saba's preloads and the end of the head. Variant data is embedded as inert JSON.
 @(test)
 head_and_data_are_declared_per_page :: proc(t: ^testing.T) {
 	fixture := delivery_fixture()
@@ -54,10 +55,10 @@ head_and_data_are_declared_per_page :: proc(t: ^testing.T) {
 	css := strings.index(body, `<link rel="stylesheet" href="/app.css">`)
 	scheme := strings.index(body, `<meta name="color-scheme"`)
 	script := strings.index(body, `<script>document.documentElement`)
-	preload := strings.index(body, `rel="modulepreload"`)
+	head_end := strings.index(body, "</head>")
 	testing.expectf(
 		t,
-		title >= 0 && title < css && css < scheme && scheme < script && script < preload,
+		title >= 0 && title < css && css < scheme && scheme < script && script < head_end,
 		"head order is wrong: %s",
 		body,
 	)
@@ -117,21 +118,22 @@ same_origin_externals_and_prefix_aliases :: proc(t: ^testing.T) {
 		fmt.tprintf("%s/data.js", fixture.work),
 		"import {shell} from '@app/shell.js'; import {util} from '@ui/util.js'; export const extra = () => shell + util",
 	)
-	delivery_write(fmt.tprintf("%s/util.js", fixture.work), "export const util = 'u'")
+	delivery_write(fmt.tprintf("%s/util.js", fixture.work), "export const util = 'by-prefix'")
+	delivery_write(fmt.tprintf("%s/exact.js", fixture.work), "export const util = 'by-exact-alias'")
 	aliases := make(map[string]string, allocator)
 	aliases["@app/"] = "/__mesa/"
 	aliases["@ui/"] = "/ui/"
-	aliases["@ui/util.js"] = "./util.js"
+	aliases["@ui/util.js"] = "./exact.js"
 	fixture.mount.templates.aliases = aliases
 	fixture.mount.templates.externals = {"/__mesa/"}
 	cache, ok := delivery_prepare(fixture, allocator)
 	if !testing.expect(t, ok, "prepare failed") {
 		return
 	}
-	testing.expect(t, linked_contains(cache, `from "/__mesa/shell.js"`), "the external import was rewritten")
+	testing.expect(t, linked_contains(cache, `"/__mesa/shell.js"`), "the external import was rewritten")
 	body := string(document(cache, "/", allocator).body)
 	testing.expect(t, !strings.contains(body, "/__mesa/"), "a same-origin external was preloaded")
-	testing.expect(t, strings.contains(body, "/ui/util.js"), "an exact alias did not win over its prefix")
+	testing.expect(t, linked_contains(cache, "by-exact-alias") && !linked_contains(cache, "by-prefix"), "an exact alias did not win over its prefix")
 
 	// An external covering the page's own directory never claims the view the
 	// build generates there.
@@ -139,8 +141,8 @@ same_origin_externals_and_prefix_aliases :: proc(t: ^testing.T) {
 	delivery_write(fmt.tprintf("%s/data.js", fixture.work), "import {shell} from '@app/shell.js'; export const extra = () => shell")
 	covered, covered_ok := delivery_prepare(fixture, allocator)
 	if testing.expect(t, covered_ok, "prepare with /ui/ external failed") {
-		testing.expect(t, !linked_contains(covered, `from "/ui/.saba-view-`), "the generated view was left external")
-		testing.expect(t, linked_contains(covered, `from "/ui/data.js"`), "a /ui/ application import was bundled")
+		testing.expect(t, !linked_contains(covered, `"/ui/.saba-view-`), "the generated view was left external")
+		testing.expect(t, linked_contains(covered, `"/ui/data.js"`), "a /ui/ application import was bundled")
 	}
 
 	context.logger = log.nil_logger()
@@ -169,7 +171,7 @@ import_map_keeps_versioned_modules_as_written :: proc(t: ^testing.T) {
 
 	delivery_write(
 		fmt.tprintf("%s/data.js", fixture.work),
-		"import {mesa} from 'mesa'; export const later = () => import('mesa/extra.js'); export const extra = () => mesa",
+		"import {mesa} from 'mesa'; export const extra = () => { import('mesa/extra.js'); return mesa }",
 	)
 	imports := make(map[string]string, allocator)
 	imports["mesa"] = "/vendor/mesa.js?v=3"
@@ -180,8 +182,9 @@ import_map_keeps_versioned_modules_as_written :: proc(t: ^testing.T) {
 	if !testing.expect(t, ok, "prepare failed") {
 		return
 	}
-	testing.expect(t, linked_contains(cache, "from 'mesa'"), "a mapped import was rewritten")
-	testing.expect(t, linked_contains(cache, "import('mesa/extra.js')"), "a mapped dynamic import was rewritten")
+	testing.expect(t, linked_contains(cache, `"mesa"`), "a mapped import was rewritten")
+	testing.expect(t, linked_contains(cache, `'mesa/extra.js'`), "a mapped dynamic import was rewritten")
+	testing.expect(t, !linked_contains(cache, "/vendor/mesa"), "a mapped import was resolved by the build")
 	body := string(document(cache, "/", allocator).body)
 	script := `<script type="importmap">{"imports":{"mesa":"/vendor/mesa.js?v=3","mesa/":"/vendor/mesa/"}}</script>`
 	mapped := strings.index(body, script)
@@ -234,8 +237,9 @@ import_map_keeps_versioned_modules_as_written :: proc(t: ^testing.T) {
 	testing.expect(t, !prepared, "an unmapped bare import linked")
 }
 
-// A page names modules it loads later. A build module is preloaded with its
-// static imports; a mapped or external one at its own URL.
+// A page names modules it loads later. A build module is preloaded as the file
+// that holds it, with that file's static imports; a mapped or external one at
+// its own URL.
 @(test)
 a_page_preloads_what_it_names :: proc(t: ^testing.T) {
 	fixture := delivery_fixture()
@@ -247,9 +251,12 @@ a_page_preloads_what_it_names :: proc(t: ^testing.T) {
 
 	delivery_write(
 		fmt.tprintf("%s/data.js", fixture.work),
-		"export const later = () => import('./lazy.js'); export const extra = () => 'ready'",
+		"export const later = () => import('./lazy.js'); export const other = () => import('./other.js'); globalThis.loaders = [later, other]; export const extra = () => 'ready'",
 	)
+	// util.js is shared by two lazy modules, so it is a file of its own that
+	// the lazy module's file imports.
 	delivery_write(fmt.tprintf("%s/lazy.js", fixture.work), "import {util} from './util.js'; export const lazy = util")
+	delivery_write(fmt.tprintf("%s/other.js", fixture.work), "import {util} from './util.js'; export const other = util + 1")
 	delivery_write(fmt.tprintf("%s/util.js", fixture.work), "export const util = 'u'")
 	imports := make(map[string]string, allocator)
 	imports["mesa/"] = "/vendor/mesa/"
@@ -261,7 +268,7 @@ a_page_preloads_what_it_names :: proc(t: ^testing.T) {
 		return
 	}
 	plain_body := string(document(plain, "/", allocator).body)
-	testing.expect(t, !strings.contains(plain_body, "/ui/lazy.js"), "a dynamic import was preloaded unasked")
+	testing.expect(t, !strings.contains(plain_body, "lazy"), "a dynamic import was preloaded unasked")
 
 	fixture.mount.templates.pages[0].preload = {
 		"./lazy.js",
@@ -275,8 +282,9 @@ a_page_preloads_what_it_names :: proc(t: ^testing.T) {
 		return
 	}
 	body := string(document(cache, "/", allocator).body)
-	testing.expect_value(t, strings.count(body, `/ui/lazy.js">`), 1)
-	testing.expect(t, strings.contains(body, `/ui/util.js">`), "a preloaded module's static import was not preloaded")
+	testing.expect_value(t, strings.count(body, `/chunk-lazy.mjs">`), 1)
+	testing.expect(t, strings.contains(body, `/chunk-util.mjs">`), "a preloaded module's static import was not preloaded")
+	testing.expect(t, !strings.contains(body, "chunk-other"), "a module the page did not name was preloaded")
 	testing.expect(t, strings.contains(body, `<link rel="modulepreload" href="/vendor/mesa/editor.js">`), "a mapped preload is missing")
 	testing.expect(t, strings.contains(body, `<link rel="modulepreload" href="https://cdn.example.com/lib.js?v=2">`), "an immutable external preload is missing")
 	testing.expect(t, strings.contains(body, `<link rel="modulepreload" href="/__mesa/shell.js">`), "a same-origin external preload is missing")
@@ -437,10 +445,10 @@ a_broken_page_answers_503_on_its_own :: proc(t: ^testing.T) {
 	testing.expect(t, !configured, "a configuration error was isolated")
 }
 
-// With source_maps a release names a map for the page and each JSX module, and
-// the map carries the JSX source. Plain JavaScript gets none.
+// A release keeps each bundle file's map on the server, composed back to the
+// JSX, and serves none. With source_maps it serves them beside the files.
 @(test)
-source_maps_ship_with_the_generation :: proc(t: ^testing.T) {
+source_maps_lead_back_to_the_jsx :: proc(t: ^testing.T) {
 	fixture := delivery_fixture()
 	defer delivery_destroy(&fixture)
 	arena: mem.Dynamic_Arena
@@ -450,18 +458,46 @@ source_maps_ship_with_the_generation :: proc(t: ^testing.T) {
 
 	delivery_write(
 		fmt.tprintf("%s/data.js", fixture.work),
-		"import {Badge} from './badge.js'; export const extra = () => 'ready'; export {Badge}",
+		"import {Badge} from './badge.js'; export const extra = () => Badge() && 'ready'",
 	)
-	delivery_write(fmt.tprintf("%s/badge.jsx", fixture.work), "export function Badge() {\n  return <b>badge</b>;\n}")
+	delivery_write(fmt.tprintf("%s/badge.jsx", fixture.work), "export function Badge() {\n  return <b>badge-text</b>;\n}")
 	cache, ok := delivery_prepare(fixture, allocator)
 	if !testing.expect(t, ok, "prepare failed") {
 		return
 	}
+	entry := ""
 	for key, rep in cache.build.files {
 		if !strings.contains(key, cache.build.id) {
 			continue
 		}
-		testing.expectf(t, !strings.has_suffix(key, ".map") && !strings.contains(string(rep.body), "sourceMappingURL"), "%s has a map without source_maps", key)
+		testing.expectf(t, !strings.has_suffix(key, ".map") && !strings.contains(string(rep.body), "sourceMappingURL"), "%s is served with a map", key)
+		if strings.contains(key, "/entry-0-0") {
+			entry = key
+		}
+	}
+	if !testing.expect(t, entry != "", "no entry file") {
+		return
+	}
+	kept, has_map := cache.build.source_maps[entry]
+	if !testing.expect(t, has_map, "a release kept no map") {
+		return
+	}
+	decoded, decoded_ok := pages.decode_source_map(kept, allocator)
+	if !testing.expect(t, decoded_ok, "the kept map does not decode") {
+		return
+	}
+	names := strings.join(decoded.sources, " ", allocator)
+	for source in ([]string{"ui/page.jsx", "ui/badge.jsx", "ui/data.js", "__saba/dom.js"}) {
+		testing.expectf(t, strings.contains(names, source), "%s is not a source: %s", source, names)
+	}
+	// The generated text maps to the line of the JSX that wrote it.
+	code := string(cache.build.files[entry].body)
+	at := strings.index(code, "badge-text")
+	if testing.expect(t, at >= 0, "the entry lacks the badge") {
+		line := strings.count(code[:at], "\n")
+		column := at - (strings.last_index(code[:at], "\n") + 1)
+		original, found := pages.original_position(decoded, line, column)
+		testing.expectf(t, found && strings.has_suffix(decoded.sources[original.source], "badge.jsx") && original.line == 1, "badge-text maps to %v in %v", original, decoded.sources)
 	}
 
 	fixture.mount.templates.source_maps = true
@@ -473,28 +509,56 @@ source_maps_ship_with_the_generation :: proc(t: ^testing.T) {
 	found := map[string]bool{}
 	defer delete(found)
 	for key, rep in mapped.build.files {
-		// The archive also holds the generation prepared above.
 		if !strings.contains(key, mapped.build.id) {
 			continue
 		}
 		body := string(rep.body)
 		switch {
-		case strings.has_suffix(key, ".saba-view-0-0.js"):
-			testing.expect(t, strings.has_suffix(body, "\n//# sourceMappingURL=.saba-view-0-0.js.map\n"))
-			found["view"] = true
-		case strings.has_suffix(key, ".saba-view-0-0.js.map"):
-			testing.expect(t, strings.contains(body, `"sources":["page.jsx"]`) && strings.contains(body, "export default function App"))
-			found["view map"] = true
-		case strings.has_suffix(key, "/badge.js"):
-			testing.expect(t, strings.has_suffix(body, "\n//# sourceMappingURL=badge.js.map\n"))
-			found["badge"] = true
-		case strings.has_suffix(key, "/badge.js.map"):
-			testing.expect(t, strings.contains(body, `"sources":["badge.jsx"]`) && strings.contains(body, "return <b>badge</b>"))
+		case strings.has_suffix(key, "/entry-0-0.mjs"):
+			testing.expect(t, strings.has_suffix(body, "\n//# sourceMappingURL=entry-0-0.mjs.map\n"))
+			found["entry"] = true
+		case strings.has_suffix(key, "/entry-0-0.mjs.map"):
+			testing.expect(t, strings.contains(body, `"ui/badge.jsx"`) && strings.contains(body, "return <b>badge-text</b>"))
 			testing.expect_value(t, rep.content_type, "application/json")
-			found["badge map"] = true
-		case strings.has_suffix(key, "/data.js"):
-			testing.expect(t, !strings.contains(body, "sourceMappingURL"), "plain JavaScript got a map")
+			found["entry map"] = true
 		}
 	}
-	testing.expectf(t, len(found) == 4, "missing maps: %v", found)
+	testing.expectf(t, len(found) == 2, "missing maps: %v", found)
+}
+
+// An application imports Saba's modules by name and its own without an
+// extension, and a directory by its index. The bundle holds all of them.
+@(test)
+imports_name_saba_modules_and_leave_extensions_off :: proc(t: ^testing.T) {
+	fixture := delivery_fixture()
+	defer delivery_destroy(&fixture)
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+
+	delivery_write(
+		fmt.tprintf("%s/data.js", fixture.work),
+		"import {get} from 'saba/http'; import {util} from './util'; import {widget} from './widgets'; globalThis.load = get; export const extra = () => util + widget",
+	)
+	delivery_write(fmt.tprintf("%s/util.js", fixture.work), "export const util = 'from-util'")
+	testing.expect(t, os.make_directory(fmt.tprintf("%s/widgets", fixture.work)) == nil)
+	delivery_write(fmt.tprintf("%s/widgets/index.js", fixture.work), "export const widget = 'from-index'")
+	cache, ok := delivery_prepare(fixture, allocator)
+	if !testing.expect(t, ok, "prepare failed") {
+		return
+	}
+	testing.expect(t, linked_contains(cache, "'from-util'") && linked_contains(cache, "'from-index'"))
+	testing.expect(t, linked_contains(cache, "unreadable"), "saba/http is not in the bundle")
+	testing.expect(t, !linked_contains(cache, "saba/http"), "saba/http was left for the browser to resolve")
+
+	// An application alias of the same name wins over Saba's.
+	delivery_write(fmt.tprintf("%s/mine.js", fixture.work), "export const get = 'my-http'")
+	aliases := make(map[string]string, allocator)
+	aliases["saba/http"] = "./mine.js"
+	fixture.mount.templates.aliases = aliases
+	aliased, aliased_ok := delivery_prepare(fixture, allocator)
+	if testing.expect(t, aliased_ok, "prepare with an alias failed") {
+		testing.expect(t, linked_contains(aliased, "'my-http'"), "Saba's module won over the application's alias")
+	}
 }

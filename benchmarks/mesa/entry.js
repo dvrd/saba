@@ -1,6 +1,6 @@
 // The checkout path builds its screen with Saba's real JSX runtime and mount.
-import { api, jsx, mount, onCleanup, run } from "/__saba/dom.js";
-import { captions, runEditor, views } from "./app.js";
+import { jsx, mount, onCleanup, run } from "/__saba/dom.js";
+import { api, captions, runEditor, views } from "./app.js";
 
 function currentRow(record) {
   const node = jsx("li", { "data-id": record.id }, record.title);

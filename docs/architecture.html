@@ -1150,25 +1150,25 @@ body { background:var(--paper); color:var(--ink); -webkit-font-smoothing:antiali
   </div>
 </dialog>
 <script>
-// Archived outputs from the original scanner and append-style page fixture.
+// Captured from pages.prepare_pages (a release build) for the directory page
+// example: the served shell, the module as its mount holds it, and the page's bundle.
 const checkoutPayloads = {
   source: "export const title = \"Inbox\";\n\nexport default function Page() {\n  return \u003ch1>Inbox\u003c/h1>;\n}\n",
   shell: "\u003c!doctype html>\n\u003chtml lang=\"en\">\n\u003chead>\u003cmeta charset=\"utf-8\">\u003ctitle>Inbox\u003c/title>\u003c/head>\n\u003cbody>\n  \u003cdiv id=\"app\">\u003c/div>\n  \u003c!--saba:page-->\n\u003c/body>\n\u003c/html>\n",
-  html: "\u003c!doctype html>\n\u003chtml lang=\"en\">\n\u003chead>\u003cmeta charset=\"utf-8\">\u003ctitle>Inbox\u003c/title>\u003c/head>\n\u003cbody>\n  \u003cdiv id=\"app\">\u003c/div>\n  \u003cscript type=\"module\" src=\"/__saba/page-entry.js\" data-page=\"/pages/inbox.js\">\u003c/script>\n\u003c/body>\n\u003c/html>\n",
+  html: "\u003c!doctype html>\n\u003chtml lang=\"en\">\n\u003chead>\u003cmeta charset=\"utf-8\">\u003ctitle>Inbox\u003c/title>\u003c/head>\n\u003cbody>\n  \u003cdiv id=\"app\">\u003c/div>\n  \u003cscript type=\"module\" src=\"/__saba/build/803ef172aa8f05da675282233c0632c0/legacy-0.mjs\" data-saba-page data-generation=\"803ef172aa8f05da675282233c0632c0\" data-route=\"/inbox\" data-saba-report>\u003c/script>\n\u003c/body>\n\u003c/html>\n",
   module: "import { jsx as __saba_jsx } from \"/__saba/dom.js\";\nexport const title = \"Inbox\";\n\nexport default function Page() {\n  return __saba_jsx(\"h1\", {}, \"Inbox\");\n}\n",
-  entry: "import { mount } from '/__saba/dom.js';\n\nconst entry = document.querySelector('script[data-page]');\n\n// A page module can fail to load (an expired deployment, a dropped\n// connection) or reject its own URL. Leave the reader a native way out instead\n// of an empty document, then let the error reach the console and reporters.\nfunction unavailable(error) {\n  const recovery = document.querySelector('[data-saba-recover]');\n  const app = document.getElementById('app');\n  if (recovery) recovery.hidden = false;\n  else if (app && !app.childNodes.length) {\n    const link = document.createElement('a');\n    link.href = '';\n    link.setAttribute('data-saba-recover', '');\n    link.textContent = entry?.dataset.recoveryLabel || 'Reload';\n    app.append(link);\n  }\n  throw error;\n}\n\ntry {\n  if (!entry) throw new Error('Missing page module.');\n  const params = Object.create(null);\n  if (entry.dataset.route) {\n    const pattern = entry.dataset.route.slice(1).split('/');\n    const parts = location.pathname.slice(1).split('/').map(decodeURIComponent);\n    if (parts.length !== pattern.length) throw new Error('Unexpected page path.');\n    for (const [index, segment] of pattern.entries()) {\n      const value = parts[index];\n      if (!value || value.includes('/') || value.includes('\\\\')) throw new Error('Invalid page segment.');\n      if (segment.startsWith(':')) params[segment.slice(1)] = value;\n      else if (segment !== value) throw new Error('Unexpected page path.');\n    }\n  }\n  const { default: Page, title } = await import(entry.dataset.page);\n  if (typeof Page !== 'function' || typeof title !== 'string') throw new Error('Pages must export a default component and a title.');\n  document.title = title;\n  const dispose = mount(document.getElementById('app'), Page, {params: Object.freeze(params)});\n  addEventListener('pagehide', (event) => { if (!event.persisted) dispose(); });\n} catch (error) {\n  unavailable(error);\n}\n",
-  runtime: "// JSX constructs real nodes once. Tracked bindings update their owning DOM positions.\nexport const Fragment = Symbol(\"Fragment\");\nlet activeScope = null;\nconst nodeScopes = new WeakMap();\nconst nodeRefs = new WeakMap();\nconst references = new WeakMap();\nconst styles = new Map();\n\nconst nodeCleanups = new WeakMap();\nconst emptyTextChildren = new WeakMap();\nconst rangeEnds = new WeakMap();\nconst bindingType = Symbol(\"binding\");\nconst childType = Symbol(\"child\");\nconst keyedType = Symbol(\"keyed\");\nconst html = \"http://www.w3.org/1999/xhtml\";\nconst svg = \"http://www.w3.org/2000/svg\";\nconst math = \"http://www.w3.org/1998/Math/MathML\";\nlet position = null;\nlet activation = null;\nlet preparingRow = null;\nconst slotRows = new WeakMap();\nconst slotOwnerWatches = new WeakMap();\nlet describingSlot = false;\n\n// Compiler metadata is attached to the actual row function so imports and\n// aliases keep the same implementation. An ordinary call still builds JSX.\nexport function registerSlotRow(row, descriptor) {\n  slotRows.set(row, Object.freeze({\n    tag: descriptor.tag,\n    attrs: Object.freeze({...descriptor.attrs}),\n    fields: Object.freeze([...descriptor.fields]),\n    write: descriptor.write,\n  }));\n}\n\nexport function getSlotRow(row) {\n  return slotRows.get(row);\n}\n\n// Ownership can change without a DOM mutation (for example a template scope\n// attached to an existing element). Notify its window at registration time.\nexport function watchSlotOwner(node, callback) {\n  if (callback) slotOwnerWatches.set(node, callback);\n  else slotOwnerWatches.delete(node);\n}\n\nfunction addRootOwner(node, scope) {\n  if (!nodeScopes.has(node)) nodeScopes.set(node, new Set());\n// … the generation serves all 56,586 bytes of dom.js\n"
+  bundle: "var e=Object.defineProperty,t=()=>e(Object.create(null),Symbol.toStringTag,{value:\"Module\"}),n=(t,n)=>{for(var r in n)e(t,r,{get:n[r],enumerable:!0});return Object.freeze(t)},r=(e,t)=>()=>{if(!t){t={exports:{}};try{e.call(t.exports,t.exports,t)}catch(e){throw t=void 0,e}}return t.exports},i=r(function(e,t){let n=8,r=new Set;function i(e,t){let i=document.querySelector(\"[data-saba-report]\");if(!i||r.size>=n)return;let a=String(t?.message??t??\"\").slice(0,2e3),o=typeof t?.stack==\"string\"?t.stack.slice(0,8e3):\"\",c=a+`\n`+o;if(r.has(c))return;r.add(c);let s=JSON.stringify({generation:i.dataset.generation,route:i.dataset.route,page:location.pathname,kind:e,message:a,stack:o});try{navigator.sendBeacon?.(\"/__saba/errors\",s)||fetch(\"/__saba/errors\",{method:\"POST\",body:s,keepalive:!0}).catch(()=>{})}catch{}}addEventListener(\"error\",e=>i(\"error\",e.error??e.message)),addEventListener(\"unhandledrejection\",e=>i(\"rejection\",e.reason))}),a=n(t(),{default:()=>at,title:()=>it});let o=Symbol(\"Fragment\"),c=null,s=new WeakMap,l=new WeakMap,d=new WeakMap,g=new Map,p=new WeakMap,u=new WeakMap,f=new WeakMap,S=Symbol(\"binding\"),B=Symbol(\"child\"),V=Symbol(\"keyed\"),_=\"http://www.w3.org/1999/xhtml\",ie=\"http://www.w3.org/2000/svg\",ae=\"http://www.w3.org/1998/Math/MathML\",h=null,T=null,C=null,ot=new WeakMap,H=new WeakMap,Ce=!1;function oe(e,t){s.has(e)||s.set(e,new Set),s.get(e).add(t),t.slotBinding||H.get(e)?.()}function se(e,t){if(!T)return t();let n=b();T[e].push(()=>{n?.disposed||t()})}function ce(e,t,n){if(!e||e.committed)return n();e.writes.push(()=>{t?.disposed||n()})}function U(e){try{typeof reportError==\"function\"?reportError(e):console.error(e)}catch{}}let E=0,we=1,W=2,G=100,m=null,k=0,K=0,q=!1,D=null,F=null,J=0,Y=0,y=new Set;function b(){return typeof c==\"function\"?c():c}function v(e,t,n){let r=c,i=h;c=e,h=t;try{return n()}finally{c=r,h=i}}function A(e,t,n){let r=!0,i=()=>{if(!r)return;r=!1,t?.owned.delete(i),p.get(n)?.delete(i),e()};if(t?.owned.add(i),n){t?.slotBinding||H.get(n)?.();let e=p.get(n);e||p.set(n,e=new Set),e.add(i)}return i}function Te(e){if(!m||m.disposed)return;m.reads.set(e,e.version),(m.effect||m.sinks.size)&&le(e,m)}function le(e,t){if(e.sinks.has(t))return;let n=e.sinks.size===0&&e.sources&&!e.disposed;if(e.sinks.add(t),n)for(let t of e.sources.keys())le(t,e)}function I(e,t){if(e.sinks.delete(t)&&!e.sinks.size&&e.sources)for(let t of e.sources.keys())I(t,e)}function ue(e,t){if(e.disposed||e.state>=t)return;if(e.state=t,e.effect)y.add(e);else for(let t of e.sinks)ue(t,we)}function de(e){let t=m,n=D,r=F;m=e,e.effect&&(D=e),F=e.effect?null:e,e.reads=new Map,e.running=!0,e.state=E;try{return v(e.owner,e.position,e.callback)}finally{for(let t of e.sources.keys())e.reads.has(t)||I(t,e);e.sources=e.reads,e.reads=null,e.running=!1,m=t,D=n,F=r}}function X(e){if(e.running)throw new Error(\"Reactive dependency cycle.\");if(e.disposed)return;if(e.state===E&&(e.sinks.size||e.epoch===k))return;if(e.state!==W){e.state=E,e.epoch=k;let t=!1;for(let[n,r]of e.sources)if(n.sources&&X(n),n.version!==r){t=!0;break}if(!t)return}if(e.effect)de(e);else try{let t=de(e);(!e.ready||!Object.is(e.value,t))&&e.version++,e.value=t,e.ready=!0,e.epoch=k,e.failed=!1,e.error=void 0}catch(t){e.failed=!0,e.error=t,e.ready=!1,e.version++,e.epoch=k}}function Z(){if(K||q)return;q=!0,J++;let e,t=!1,n=null;try{let r=0,i=G;for(;y.size;){if(++r>i){let e=n?[]:[...y].filter(e=>e.wroteFlush===J&&e.wrotePass>=r-2);if(n||=new Error(`Reactive flush exceeded the pass limit (${G}).`),!e.length){for(let e of y)e.state=E;y.clear();break}for(let t of e)t.state=E,y.delete(t);i=r+G;continue}Y=r;let a=[...y];y.clear();for(let n of a){if(n.disposed||n.state===E)continue;try{X(n)}catch(r){n.user||t?U(r):(e=r,t=!0)}}}}finally{q=!1,Y=0}if(n)throw t&&U(e),n;if(t)throw e}function j(e){K++;let t=!1;try{return e()}catch(e){throw t=!0,e}finally{if(K--,!t)Z();else try{Z()}catch(e){U(e)}}}function M(e){let t=m;m=null;try{return e()}finally{m=t}}function Ee(e){if(F)throw new Error(\"A computed cannot write a signal. Write it from an effect or an event handler.\");e.version++,k++,D&&(D.wroteFlush=J,D.wrotePass=Y);for(let t of e.sinks)ue(t,W);Z()}function fe(e){let t={version:0,sinks:new Set},n=()=>(Te(t),e);return n.set=n=>{if(Object.is(n,e))return;e=n,Ee(t)},n}function De(e,t,n,r){let i={callback:e,effect:t,owner:n,position:h,sources:new Map,sinks:new Set,state:W,version:0,epoch:-1,ready:!1,disposed:!1};return i.stop=A(()=>{i.disposed=!0,y.delete(i);for(let e of i.sources.keys())I(e,i);if(i.reads)for(let e of i.reads.keys())I(e,i);i.sources.clear(),i.callback=null,i.owner=null,i.position=null},n,r),i}function N(e,t,n=!1){let r=De(e,!0,b(),t);r.user=n;try{j(()=>X(r))}catch(e){throw r.stop(),e}return r.stop}function Oe(e){return{type:S,read:e}}function ke(e,t,n){if(t==null)return;t=Object(t);for(let r of Reflect.ownKeys(t)){if(n&&(r===\"ref\"||r===\"children\"))continue;let i=Object.getOwnPropertyDescriptor(t,r);if(!i?.enumerable)continue;let a=\"value\"in i?{value:i.value,writable:!0}:{get:i.get?.bind(t),set:i.set?.bind(t)};Object.defineProperty(e,r,{...a,enumerable:!0,configurable:!0})}}function L(e){return typeof e==\"string\"||typeof e==\"number\"||typeof e==\"bigint\"}function w(e,t){if(t==null||typeof t==\"boolean\")return;if(Array.isArray(t))for(let n of t)w(e,n);else if(t instanceof Node)e.append(t);else if(L(t))e.append(document.createTextNode(String(t)));else if(t.type===B)w(e,te(t.tag,t.props,...t.children));else if(t.type===S)t.textOnly?Ae(e,t.read):je(e,t.read);else if(t.type===V)return Be(e,t);else throw new TypeError(\"JSX children must be nodes, text, numbers, or arrays.\")}function Ae(e,t,n=null){C&&c===C.scope&&(C.textParent=e);let r=n||document.createTextNode(\"\");n||e.append(r);let i=b(),a,o=!1;N(()=>{let e,o;try{o=v(()=>e||=R(i),h,t)}catch(t){throw e&&x(e,[]),t}try{if(e){let t=a;a=A(()=>{let t=[];if(x(e,t),t.length)throw new AggregateError(t,\"Child cleanup failed.\")},i,r),t?.()}}finally{n?i.slotBinding(()=>s(o)):s(o)}},r);function s(t){!t&&!o?(u.set(e,r),o=!0):t&&o&&(r.parentNode||!e.firstChild)&&(u.delete(e),o=!1,r.parentNode||e.append(r)),r.data!==t&&(r.data=t)}}function Q(e,t,n){if(!e.parentNode||e.parentNode!==t.parentNode)return;for(;e.nextSibling&&e.nextSibling!==t;){let t=e.nextSibling;O([t],n),t.remove()}}function je(e,t,n,r){let i=n!==void 0;i||(n=document.createComment(\"saba\"),r=document.createComment(\"/saba\"),e.append(n,r)),f.set(n,r);let a=b(),o=h,c=i?T:null,s=null,l=!i,d=i&&n.nextSibling?.nodeType===Node.TEXT_NODE&&n.nextSibling.nextSibling===r?n.nextSibling:null,g=null;A(()=>{let e=[];if(s&&x(s,e),l&&Q(n,r,e),e.length)throw new AggregateError(e,\"Child cleanup failed.\")},a,n),N(()=>{let e=null,i=()=>e||=R(a),p=[],u,f,S;try{v(i,o,()=>{if(f=t(),L(f)&&d&&!e)return;if(g&&f?.type===V&&!e)return;u=document.createDocumentFragment(),S=M(()=>w(u,f))})}catch(t){throw e&&x(e,p),u&&O([...u.childNodes],p),t}let B=()=>{if(l=!0,!u){if(g&&f?.type===V){g.set(f);return}if(d&&L(f)){let e=String(f);d.data!==e&&(d.data=e);return}v(i,o,()=>{u=document.createDocumentFragment(),S=M(()=>w(u,f))})}s&&x(s,p),Q(n,r,p),s=e,g=S,d=L(f)?u.firstChild:null;let t=[...u.childNodes];if(r.before(u),r.isConnected&&z(t),p.length)throw new AggregateError(p,\"Child cleanup failed.\")};ce(c,a,B)},n)}function P(e,t){let n=()=>{throw new TypeError(`\u003c${e}> belongs directly inside \u003c${t}>.`)};return Object.defineProperty(n,\"name\",{value:e}),n}let Me=P(\"Loading\",\"Status\"),Ne=P(\"Ready\",\"Status\"),Pe=P(\"Failed\",\"Status\"),Fe=P(\"Denied\",\"Status\"),st=P(\"Else\",\"Show\"),ct=new Map([[Me,\"Loading\"],[Ne,\"Ready\"],[Pe,\"Failed\"],[Fe,\"Denied\"]]);function Ie(e,t,n){return!e||e!==C.textParent||e.nodeType!==Node.ELEMENT_NODE||e.parentNode||e.firstChild!==e.lastChild||e.firstChild?.nodeType!==Node.TEXT_NODE?!1:t.owned.size===1&&!t.lifetime&&!t.children.size&&!t.cleanup.length&&!t.pending.length&&!t.refs.size&&T?.effects.length===n}function Le(e,t,n){let r=R(n),i=fe(e),a,o=C,c=T?.effects.length;C={scope:r,textParent:null};try{let e=v(r,h,()=>t(()=>i()));if(Ie(e,r,c))return r.roots=[e],oe(e,r),{first:e,last:e,current:i,scope:r};let n=document.createComment(\"row\"),o=document.createComment(\"/row\");return f.set(n,o),a=document.createDocumentFragment(),a.append(n),v(r,h,()=>w(a,e)),a.append(o),r.roots=[n,o],s.set(n,new Set([r])),{first:n,last:o,current:i,scope:r}}catch(e){throw x(r,[]),a&&O([...a.childNodes],[]),e}finally{C=o}}function $(e,t){if(x(e.scope,t),e.first===e.last){O([e.first],t),e.first.remove();return}Q(e.first,e.last,t),e.first.remove(),e.last.remove()}function Re(e,t,n){if(e.last.nextSibling===t)return;let r=t.parentNode,i=[];for(let a=e.first;a;){let o=a.nextSibling;if(n&&i.push(a),!n&&r.moveBefore?r.moveBefore(a,t):r.insertBefore(a,t),a===e.last)break;a=o}n&&t.isConnected&&z(i)}function ze(e){let t=e.length,n=new Uint8Array(t),r=!0,i=-1;for(let n=0;n\u003ct&&r;n++){if(e[n]\u003c0)continue;r=e[n]>i,i=e[n]}if(r){for(let r=0;r\u003ct;r++)n[r]=e[r]>=0?1:0;return n}let a=[],o=new Int32Array(t);for(let n=0;n\u003ct;n++){let t=e[n];if(t\u003c0)continue;let r=0,i=a.length;for(;r\u003ci;){let n=r+i>>1;e[a[n]]\u003ct?r=n+1:i=n}o[n]=r?a[r-1]:-1,a[r]=n}for(let e=a.length?a[a.length-1]:-1;e>=0;e=o[e])n[e]=1;return n}function Be(e,t){let n=document.createComment(\"keyed\"),r=document.createComment(\"/keyed\");f.set(n,r),e.append(n,r);let i=b(),a=new Map,o=fe(t);return A(()=>{let e=[];for(let t of a.values())$(t,e);if(a.clear(),e.length)throw new AggregateError(e,\"Keyed row cleanup failed.\")},i,n),N(()=>{let{items:e,keyOf:t,renderRow:n}=o(),c=Array.from(typeof e==\"function\"?e():e),s=c.map(t),l=new Set;for(let e of s){if(typeof e!=\"string\"&&!Number.isFinite(e))throw new TypeError(\"A row key must be a string or finite number.\");if(l.has(e))throw new Error(`Duplicate row key: ${e}`);l.add(e)}M(()=>{let e=new Map,t=new Set,o=[];try{for(let r=0;r\u003cs.length;r++){let o=a.get(s[r]);o||(o=Le(c[r],n,i),t.add(o)),e.set(s[r],o)}}catch(e){for(let e of t)$(e,o);throw e}let l=document.activeElement,d=l?.selectionStart==null?null:[l.selectionStart,l.selectionEnd,l.selectionDirection],g=new Map;for(let t of a.keys())e.has(t)&&g.set(t,g.size);let p=ze(s.map(e=>g.has(e)?g.get(e):-1));if(j(()=>{for(let[t,n]of a)e.has(t)||$(n,o);let n=r;for(let r=s.length-1;r>=0;r--){let i=e.get(s[r]);i.current.set(c[r]),p[r]||Re(i,n,t.has(i)),n=i.first}a=e}),l?.isConnected&&(document.activeElement!==l&&l.focus({preventScroll:!0}),d&&(l.selectionStart!==d[0]||l.selectionEnd!==d[1]||l.selectionDirection!==d[2])&&l.setSelectionRange(...d)),o.length)throw new AggregateError(o,\"Keyed row cleanup failed.\")})},n),o}function Ve(e){if(!(e instanceof DocumentFragment))return[e];let t=[];for(let n=e.firstChild;n;n=n.nextSibling){t.push(n);let e=f.get(n);e&&(t.push(e),n=e)}return t}function He(e,t){let n=t?.namespaceURI||_,r=t?.localName;return n===ie&&[\"foreignObject\",\"desc\",\"title\"].includes(r)&&(n=_),n===ae&&([\"mi\",\"mo\",\"mn\",\"ms\",\"mtext\"].includes(r)&&![\"mglyph\",\"malignmark\"].includes(e)&&(n=_),r===\"annotation-xml\"&&(e===\"svg\"||/^(text\\/html|application\\/xhtml\\+xml)$/i.test(t.getAttribute(\"encoding\")))&&(n=_)),n===_&&e===\"svg\"?ie:n===_&&e===\"math\"?ae:n}let pe={xlink:\"http://www.w3.org/1999/xlink\",xml:\"http://www.w3.org/XML/1998/namespace\",xmlns:\"http://www.w3.org/2000/xmlns/\"},me=new Set([\"value\",\"checked\",\"selected\",\"muted\"]),Ue=new Set([\"contenteditable\",\"draggable\",\"spellcheck\",\"translate\",\"autocapitalize\",\"enterkeyhint\",\"inputmode\",\"popover\"]);function We(e,t,n){let r=(t,n)=>{t.startsWith(\"--\")||t.includes(\"-\")?e.style.setProperty(t,n??\"\"):e.style[t]=n??\"\"};if(typeof t==\"string\"){e.style.cssText=t;return}if(typeof n==\"string\")e.style.cssText=\"\";else if(n)for(let e of Object.keys(n))(!t||!Object.hasOwn(t,e))&&r(e,\"\");if(t)for(let[e,n]of Object.entries(t))r(e,n)}function he(e,t){return e==null||e===!1&&!t?null:e===!0&&!t?\"\":String(e)}let Ge=Symbol(\"trusted\"),Ke=new Set([\"href\",\"src\",\"action\",\"formaction\",\"xlink:href\"]);function ge(e){return e.replace(/[\\t\\n\\r]/g,\"\").replace(/^[\\u0000- ]+/,\"\")}function qe(e){return/^javascript:/i.test(ge(e))}function Je(e,t,n=\"\"){if(t?.type===Ge)return t.value;let r=e.toLowerCase();if(r===\"srcdoc\"&&t!=null&&typeof t!=\"boolean\")throw new TypeError(\"srcdoc is markup. Pass trusted(markup) if its source is trusted.\");if(Ke.has(r)&&t!=null&&typeof t!=\"boolean\"){let i=String(t);if(qe(i))throw new TypeError(`Refusing a javascript: URL in ${e}. Use an event handler, or trusted(url).`);let a=ge(i);if(/^vbscript:/i.test(a))throw new TypeError(`Refusing a vbscript: URL in ${e}. Use trusted(url) if its source is trusted.`);let o=r===\"href\"||r===\"action\"||r===\"formaction\"||r===\"xlink:href\"||r===\"src\"&&[\"iframe\",\"embed\",\"object\"].includes(n.toLowerCase());if(o&&/^data:/i.test(a))throw new TypeError(`Refusing a data: URL in ${e}. Use trusted(url) if its source is trusted.`)}return t}function ee(e,t,n,r){if(t===\"style\"){We(e,n,r);return}if(t===\"className\"&&(t=\"class\"),t===\"htmlFor\"&&(t=\"for\"),n=Je(t,n,e.localName),e.namespaceURI===_&&me.has(t)&&t in e){let r=t===\"value\"?String(n??\"\"):Boolean(n);e[t]!==r&&(e[t]=r);return}let i=t.includes(\":\")||t===\"xmlns\"?t.split(\":\")[0]:\"\",a=e.namespaceURI!==_&&Object.hasOwn(pe,i)&&pe[i],o=t.startsWith(\"aria-\")||t.startsWith(\"data-\")||Ue.has(t.toLowerCase())||e.namespaceURI!==_,c=he(n,o);c===null?a?e.removeAttributeNS(a,t.split(\":\").pop()):e.removeAttribute(t):a?e.setAttributeNS(a,t,c):e.setAttribute(t,c)}function _e(e,t,n,r){if(n?.type===S){let i=r&&b()?.slotBinding;if(i){let r=t.startsWith(\"aria-\")||t.startsWith(\"data-\");N(()=>{let a=he(n.read(),r);i(()=>{a===null?e.removeAttribute(t):e.setAttribute(t,a)})},e);return}let a,o=b(),c=r?T:null;N(()=>{let r=n.read(),i=()=>{ee(e,t,r,a),a=t===\"style\"&&r&&typeof r==\"object\"?{...r}:r};ce(c,o,i)},e)}else r?se(\"writes\",()=>ee(e,t,n)):ee(e,t,n)}function Ye(e){return e.slice(2).toLowerCase()}function te(e,t,...n){if(Ce)return{properties:t,children:n};let r=t||{},i=r.ref;if(i!=null&&!d.has(i))throw new TypeError(\"ref must be an object created by ref(name).\");if(typeof e==\"function\"){let t=R(b());try{let a={children:n};ke(a,r,!0);let o=v(t,h,()=>M(()=>e(a)));if(!(o instanceof Node))throw new TypeError(\"Components must synchronously return a DOM node.\");o instanceof DocumentFragment&&!o.childNodes.length&&o.append(document.createComment(\"\")),t.roots=Ve(o);for(let e of t.roots)oe(e,t);return ve(i,o),o}catch(e){throw x(t,[]),e}}let a=He(e,h),s=e===o?document.createDocumentFragment():a===_?document.createElement(e):document.createElementNS(a,e);try{let t=Xe(s,r,!1);v(c,e===o?h:s,()=>{for(let e of n)w(s,e)});for(let[e,n]of t)_e(s,e,n);return ve(i,s),s}catch(e){throw O([s],[]),e}}function Xe(e,t,n){let r=[];for(let i of Object.keys(t)){if(i===\"children\"||i===\"ref\")continue;if([\"innerHTML\",\"outerHTML\",\"textContent\"].includes(i))throw new TypeError(`Use JSX children instead of ${i}.`);if(i.length>2&&/^on/i.test(i)){let r=t[i];if(r==null)continue;if(typeof r!=\"function\")throw new TypeError(`${i} must be an event handler function.`);let a=Ye(i),o=b(),c=function(e){return j(()=>r.call(this,e))},s=()=>{e.addEventListener(a,c),A(()=>e.removeEventListener(a,c),o,e)};n?se(\"listeners\",s):s();continue}let a=Object.getOwnPropertyDescriptor(t,i),o=a.get?Oe(()=>t[i]):a.value;me.has(i)?r.push([i,o]):_e(e,i,o,n)}return r}function R(e){let t={parent:e,controller:null,lifetime:null,roots:[],children:new Set,refs:new Map,cleanup:[],owned:new Set,pending:[],mounted:!1,disposed:!1};return e?.children.add(t),t}function ve(e,t){if(e==null)return;let n=d.get(e);if(!(t instanceof Element))throw new TypeError(\"A ref must identify one DOM element.\");if(n.owner.disposed)throw new Error(\"Cannot bind a disposed component reference.\");if(n.node)throw new Error(`Reference is already bound: ${e.name}`);n.node=t,l.has(t)||l.set(t,new Set),l.get(t).add(n),H.get(t)?.()}function Ze(e){if(e.disposed||!e.roots.some(e=>e.isConnected))return;ye(e,e.roots[0]?.parentNode)}function ye(e,t){e.mounted=!0;for(let n of e.pending.splice(0))Promise.resolve().then(()=>{if(!e.disposed)return v(e,t,()=>M(n))}).then(t=>{if(typeof t!=\"function\")return;e.disposed?t():e.cleanup.push(t)}).catch(t=>{e.disposed||reportError(t)});for(let n of e.children)!n.disposed&&!n.roots.length&&ye(n,t)}function z(e){for(let t of e){let e=s.get(t);if(e)for(let t of e)Ze(t);let n=t.firstChild;if(!n)continue;if(n.nodeType===Node.TEXT_NODE&&!n.nextSibling&&!s.has(n))continue;z([...t.childNodes])}}function be(e){if(!e.node)return;l.get(e.node)?.delete(e),e.node=null}function x(e,t){if(e.disposed)return;j(()=>ne(e,t))}function ne(e,t){if(e.disposed)return;e.disposed=!0,e.controller?.abort(),e.pending.length=0;for(let n of[...e.children])ne(n,t);for(let n of e.owned)try{n()}catch(e){t.push(e)}for(let n of e.cleanup.splice(0).reverse())try{n()}catch(e){t.push(e)}for(let t of e.refs.values())be(t);for(let t of e.roots)s.get(t)?.delete(e);e.parent?.children.delete(e),e.parent=null,e.roots.length=0,e.refs.clear()}function O(e,t){j(()=>xe(e,t))}function Qe(e){let t=[...e.childNodes],n=u.get(e);return n&&(u.delete(e),n.parentNode||t.push(n)),t}function xe(e,t){for(let n of e){let e=n.firstChild;u.has(n)||e&&(e.nodeType!==Node.TEXT_NODE||e.nextSibling)?xe(Qe(n),t):e&&Se(e,t),Se(n,t)}}function Se(e,t){let n=s.get(e);if(n?.size)for(let e of[...n])ne(e,t);let r=p.get(e);if(r)for(let e of r)try{e()}catch(e){t.push(e)}let i=l.get(e);if(i?.size)for(let e of[...i])be(e)}function $e(e){let t=d.get(e);if(t){if(!t.node){let n=t.owner.disposed?\"disposed\":\"unbound\";throw new Error(`Cannot use ${n} ref: ${e.name}`)}return t.node}if(!(e instanceof Element))throw new TypeError(\"Expected a DOM element or a ref(name) reference.\");return e}function et(e,t,n={}){e=$e(e);let r=document.createDocumentFragment();v(c,e,()=>w(r,te(t,n)));let i=[...r.childNodes];e.append(r),z(i);let a=!1;return()=>{if(a)return;a=!0;let e=[];O(i,e);for(let e of i)e.remove();if(e.length)throw new AggregateError(e,\"Component cleanup failed.\")}}i();let re=document.querySelector('script[data-saba-page]');function tt(e){let t=document.querySelector('[data-saba-recover]'),n=document.getElementById('app');if(t)t.hidden=!1;else if(n&&!n.childNodes.length){let e=document.createElement('a');e.href='',e.setAttribute('data-saba-recover',''),e.textContent=re?.dataset.recoveryLabel||'Reload',n.append(e)}throw e}function nt(){let e=Object.create(null),t=re?.dataset.route??'';if(!t.includes(':'))return e;let n=t.slice(1).split('/'),r=location.pathname.slice(1).split('/').map(decodeURIComponent);if(r.length!==n.length)throw new Error('Unexpected page path.');for(let[t,i]of n.entries()){let n=r[t];if(!n||n.includes('/')||n.includes('\\\\'))throw new Error('Invalid page segment.');if(i.startsWith(':'))e[i.slice(1)]=n;else if(i!==n)throw new Error('Unexpected page path.')}return e}function rt(e){try{if(!re)throw new Error('Missing page entry.');let{default:t,title:n}=e;if(typeof t!='function'||typeof n!='string')throw new Error('Pages must export a default component and a title.');document.title=n;let r=et(document.getElementById('app'),t,{params:Object.freeze(nt())});addEventListener('pagehide',e=>{e.persisted||r()})}catch(e){tt(e)}}let it=\"Inbox\";function at(){return te(\"h1\",{},\"Inbox\")}rt(a);"
 };
-// Captured from Saba's page compiler on develop for the inbox example below.
-const realGeneration = "baf000e7d6cdf04e41249b051dd8479c";
+// Captured from pages.prepare_pages (a release build) on develop for the inbox
+// example below. view is the compiled view as the linker leaves it, its imports
+// naming build keys; bundle is the one file the generation serves for the page.
+const realGeneration = "b9160571dac38a21f36f3d7ffef5e552";
 const realTemplates = {
-  source: "import {signal, computed, effect, onCleanup, api} from \"/__saba/dom.js\";\n\nexport const title = \"Inbox\";\n\nexport default function Inbox() {\n  const unread = signal(null);\n  const label = computed(() => unread() === null ? \"\" : unread() + \" unread\");\n  effect(() => {\n    const request = new AbortController();\n    api(\"/api/unread\", {abort: request.signal}).then(data => unread.set(data.unread));\n    onCleanup(() => request.abort());\n  });\n  const message = () => unread.set(unread() + 1);\n  addEventListener(\"inbox-message\", message);\n  onCleanup(() => removeEventListener(\"inbox-message\", message));\n  return \u003cmain>\n    \u003ch1>Inbox\u003c/h1>\n    \u003cp>{label()}\u003c/p>\n  \u003c/main>;\n}\n",
-  html: "\u003c!doctype html>\u003chtml lang=\"en\">\u003chead>\u003cmeta charset=\"utf-8\">\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\u003ctitle>Inbox\u003c/title>\u003clink rel=\"modulepreload\" href=\"/__saba/build/{{GEN}}/__saba/template-entry.js\">\u003clink rel=\"modulepreload\" href=\"/__saba/build/{{GEN}}/web/.saba-view-0-0.js\">\u003clink rel=\"modulepreload\" href=\"/__saba/build/{{GEN}}/__saba/dom.js\">\u003clink rel=\"modulepreload\" href=\"/__saba/build/{{GEN}}/__saba/attach.js\">\u003c/head>\u003cbody>\u003cdiv id=\"app\" data-saba-pending aria-busy=\"true\" data-generation=\"{{GEN}}\" data-route=\"/inbox\">\u003cmain data-saba-node=\"0\" data-saba-instance=\"0\">\u003ch1 data-saba-node=\"1\">Inbox\u003c/h1>\u003cp data-saba-node=\"2\">\u003c!--saba:3:start-->\u003c!--saba:3:end-->\u003c/p>\u003c/main>\u003c/div>\u003ca data-saba-recover href=\"\">Reload inbox\u003c/a>\u003cscript type=\"module\" src=\"/__saba/build/{{GEN}}/__saba/entry-0-0.js\">\u003c/script>\u003c/body>\u003c/html>",
-  view: "import { jsx as __saba_jsx, child as __saba_child, binding as __saba_binding } from \"/__saba/build/{{GEN}}/__saba/dom.js\";\nimport {signal, computed, effect, onCleanup, api} from \"/__saba/build/{{GEN}}/__saba/dom.js\";\n\nexport const title = \"Inbox\";\n\nexport default function Inbox() {\n  const unread = signal(null);\n  const label = computed(() => unread() === null ? \"\" : unread() + \" unread\");\n  effect(() => {\n    const request = new AbortController();\n    api(\"/api/unread\", {abort: request.signal}).then(data => unread.set(data.unread));\n    onCleanup(() => request.abort());\n  });\n  const message = () => unread.set(unread() + 1);\n  addEventListener(\"inbox-message\", message);\n  onCleanup(() => removeEventListener(\"inbox-message\", message));\n  return __saba_jsx(\"main\", {}, __saba_child(\"h1\", {}, \"Inbox\"), __saba_child(\"p\", {}, __saba_binding(() => (label()))));\n}\n\nimport * as __saba_template from \"/__saba/build/{{GEN}}/__saba/attach.js\";\nconst __saba_instance_0 = (function Inbox() {\n  const unread = signal(null);\n  const label = computed(() => unread() === null ? \"\" : unread() + \" unread\");\n  effect(() => {\n    const request = new AbortController();\n    api(\"/api/unread\", {abort: request.signal}).then(data => unread.set(data.unread));\n    onCleanup(() => request.abort());\n  });\n  const message = () => unread.set(unread() + 1);\n  addEventListener(\"inbox-message\", message);\n  onCleanup(() => removeEventListener(\"inbox-message\", message));\n  return __saba_template.element(0, {}, __saba_template.element(1, {}), __saba_template.element(2, {}, __saba_template.range(3, __saba_binding(() => (label())))));\n});\nexport function __sabaAttach(host, props) { return __saba_template.attach(host, [{\"tag\":\"main\",\"parent\":-1,\"instance\":0,\"local\":0},{\"tag\":\"h1\",\"parent\":0,\"instance\":0,\"local\":1},{\"tag\":\"p\",\"parent\":0,\"instance\":0,\"local\":2},{\"tag\":\"\",\"parent\":2,\"instance\":0,\"local\":3}], () => __saba_jsx(__saba_instance_0, props)); }\n",
-  entry: "import {startPage} from \"/__saba/build/{{GEN}}/__saba/template-entry.js\";\nimport {__sabaAttach} from \"/__saba/build/{{GEN}}/web/.saba-view-0-0.js\";\nstartPage(\"{{GEN}}\",\"/inbox\",\"en\",__sabaAttach);",
-  start: "// A literal import may outlive the deployment's asset retention period.\nexport function unavailable(error) {\n  const recovery = document.querySelector(\"[data-saba-recover]\");\n  if (recovery) recovery.hidden = false;\n  throw error;\n}\n\nexport function startPage(generation, route, locale, attach) {\n  const host = document.getElementById(\"app\");\n  const recovery = document.querySelector(\"[data-saba-recover]\");\n  if (!host || host.dataset.generation !== generation || host.dataset.route !== route ||\n      document.documentElement.lang !== locale || !recovery) throw new Error(\"Incompatible page document.\");\n  const parts = location.pathname.slice(1).split(\"/\").map(decodeURIComponent);\n  const pattern = route.slice(1).split(\"/\");\n  if (parts.length !== pattern.length) throw new Error(\"Unexpected page path.\");\n  const params = Object.create(null);\n  for (const [index, name] of pattern.entries()) {\n    const value = parts[index];\n    if (name.startsWith(\":\") && value && !value.includes(\"/\") && !value.includes(\"\\\\\")) params[name.slice(1)] = value;\n    else if (value !== name) throw new Error(\"Unexpected page segment.\");\n  }\n  let dispose;\n  try {\n    dispose = attach(host, {params: Object.freeze(params)});\n  } catch (error) {\n    // The static document stays as served. It is no longer waiting for anything.\n    host.removeAttribute(\"aria-busy\");\n    recovery.hidden = false;\n    throw error;\n  }\n  host.inert = false;\n  host.removeAttribute(\"aria-busy\");\n  host.removeAttribute(\"data-saba-pending\");\n  recovery.hidden = true;\n  addEventListener(\"pagehide\", event => { if (!event.persisted) dispose(); });\n}\n",
-  attach: "import { templateElement, templateRange, templateRoot } from \"/__saba/build/baf000e7d6cdf04e41249b051dd8479c/__saba/dom.js\";\n\nconst html = \"http://www.w3.org/1999/xhtml\";\nconst mounted = new WeakSet();\nlet activation;\n\n// Saba's own nodes carry a marker. Anything else inside the host was put there\n// by someone else: a browser extension, a translation service, a password\n// manager. Those nodes are not targets and must not prevent attachment.\nfunction marked(node) {\n  return node.nodeType === Node.ELEMENT_NODE\n    ? node.hasAttribute(\"data-saba-node\")\n    : node.data.startsWith(\"saba:\");\n}\n\n// The nearest marked element above a node, looking through foreign wrappers.\nfunction owningTarget(node, host) {\n  for (let parent = node.parentNode; parent && parent !== host; parent = parent.parentNode) {\n    if (parent.nodeType === Node.ELEMENT_NODE && parent.hasAttribute(\"data-saba-node\")) return parent;\n  }\n  return host;\n}\n\n// Validate the browser's parsed DOM and resolve every target before entering\n// any application setup. HTML parsing can insert parents or reparent children.\n// A marked node that is missing, duplicated, misplaced or altered still fails.\nfunction resolveTargets(host, manifest) {\n  const found = [];\n  const instances = new Map();\n  let open;\n  const walker = host.ownerDocument.createTreeWalker(host, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT);\n  for (let node = walker.nextNode(); node; node = walker.nextNode()) {\n    if (!marked(node)) continue;\n    if (open) {\n      // Foreign siblings between the boundaries are replaced by the range's\n      // first write. The boundaries themselves must still be siblings.\n      if (node.nodeType !== Node.COMMENT_NODE || node.data !== `saba:${manifest[found.length - 1].local}:end` ||\n          node.parentNode !== open.start.parentNode) {\n        throw new Error(\"Invalid Saba range boundary.\");\n      }\n      open.end = node;\n      open = undefined;\n      continue;\n    }\n    const id = found.length;\n    const spec = manifest[id];\n    if (!spec || owningTarget(node, host) !== (spec.parent === -1 ? host : found[spec.parent])) {\n      throw new Error(\"Unexpected Saba target or parent.\");\n    }\n    if (spec.local === 0) {\n      if (node.nodeType !== Node.ELEMENT_NODE || instances.has(spec.instance) ||\n          node.getAttribute(\"data-saba-instance\") !== String(spec.instance)) {\n        throw new Error(\"Missing or duplicate Saba component boundary.\");\n      }\n      instances.set(spec.instance, node);\n    } else if (node.parentElement?.closest(\"[data-saba-instance]\") !== instances.get(spec.instance)) {\n      throw new Error(\"Saba target belongs to a different component.\");\n    }\n    if (spec.tag) {\n      if (node.nodeType !== Node.ELEMENT_NODE || node.localName !== spec.tag || node.namespaceURI !== html ||\n          node.getAttribute(\"data-saba-node\") !== String(spec.local)) {\n        throw new Error(`Mismatched Saba element ${id}.`);\n      }\n      found.push(node);\n    } else {\n      if (node.nodeType !== Node.COMMENT_NODE || node.data !== `saba:${spec.local}:start`) {\n        throw new Error(`Missing Saba range ${id}.`);\n      }\n      open = { start: node, end: null };\n      found.push(open);\n    }\n  }\n  if (open || found.length !== manifest.length) throw new Error(\"Incomplete Saba template.\");\n  return found;\n}\n\n// Record only writes made during this synchronous activation. takeRecords()\n// returns them before the observer callback could run. Rollback puts the actual\n// removed nodes back, preserving outside references to static DOM.\nfunction activationJournal(host) {\n  const root = host.ownerDocument;\n  const focus = host.contains(root.activeElement) ? root.activeElement : null;\n  const selection = focus?.selectionStart == null ? null : [focus.selectionStart, focus.selectionEnd, focus.selectionDirection];\n  const observer = new MutationObserver(() => {});\n  observer.observe(host, {subtree: true, attributes: true, attributeOldValue: true,\n    childList: true, characterData: true, characterDataOldValue: true});\n  const form = [];\n  return {\n    remember(element) {\n      // Live form state can diverge from the corresponding HTML attribute.\n      for (const key of [\"value\", \"checked\", \"selected\", \"muted\"]) {\n        if (key in element && typeof element[key] !== \"object\") form.push([element, key, element[key]]);\n      }\n    },\n    close() { observer.disconnect(); },\n    restore() {\n      const records = observer.takeRecords();\n      observer.disconnect();\n      for (const record of records.reverse()) {\n        const {type, target, oldValue, attributeName} = record;\n        if (type === \"attributes\") {\n          if (oldValue === null) target.removeAttribute(attributeName);\n          else target.setAttribute(attributeName, oldValue);\n        } else if (type === \"characterData\") {\n          target.data = oldValue;\n        } else {\n          for (const node of record.addedNodes) if (node.parentNode === target) node.remove();\n          const anchor = record.nextSibling?.parentNode === target ? record.nextSibling : null;\n          for (const node of record.removedNodes) target.insertBefore(node, anchor);\n        }\n      }\n      for (const [element, key, value] of form) if (element[key] !== value) element[key] = value;\n      if (focus) {\n        if (root.activeElement !== focus) focus.focus({preventScroll: true});\n        if (selection) focus.setSelectionRange(...selection);\n      }\n    }\n  };\n}\n\nexport function attach(host, manifest, setup) {\n  if (!host || mounted.has(host)) throw new Error(\"Missing or already active Saba template host.\");\n  const resolved = resolveTargets(host, manifest);\n  const journal = activationJournal(host);\n  const previous = activation;\n  activation = {targets: resolved, journal};\n  mounted.add(host);\n  try {\n    const release = templateRoot(host, setup, () => enable(host));\n    journal.close();\n    return () => {\n      try { release(); } finally { mounted.delete(host); }\n    };\n  } catch (error) {\n    mounted.delete(host);\n    journal.restore();\n    throw error;\n  } finally {\n    activation = previous;\n  }\n}\n\n// The served host announces that it is waiting for its module. It may also be\n// inert when an application or an older build asked for that.\nexport function enable(host) {\n  host.inert = false;\n  host.removeAttribute(\"aria-busy\");\n  host.removeAttribute(\"data-saba-pending\");\n}\n\n// Targets exist only while attach() runs its setup. Code that runs later, such\n// as a branch rendered after activation, creates its nodes with JSX instead.\nfunction targets() {\n  if (!activation) throw new Error(\"Saba template targets are only available while attach() runs its setup.\");\n  return activation;\n}\n\nexport function element(id, props) {\n  const {targets: resolved, journal} = targets();\n  const target = resolved[id];\n  if (Object.keys(props).length) journal.remember(target);\n  return templateElement(target, props);\n}\n\nexport function range(id, value) {\n  const {start, end} = targets().targets[id];\n  templateRange(start, end, value);\n}\n",
-  runtime: "// JSX constructs real nodes once. Tracked bindings update their owning DOM positions.\nexport const Fragment = Symbol(\"Fragment\");\nlet activeScope = null;\nconst nodeScopes = new WeakMap();\nconst nodeRefs = new WeakMap();\nconst references = new WeakMap();\nconst styles = new Map();\n\nconst nodeCleanups = new WeakMap();\nconst emptyTextChildren = new WeakMap();\nconst rangeEnds = new WeakMap();\nconst bindingType = Symbol(\"binding\");\nconst childType = Symbol(\"child\");\nconst keyedType = Symbol(\"keyed\");\nconst html = \"http://www.w3.org/1999/xhtml\";\nconst svg = \"http://www.w3.org/2000/svg\";\nconst math = \"http://www.w3.org/1998/Math/MathML\";\nlet position = null;\nlet activation = null;\nlet preparingRow = null;\nconst slotRows = new WeakMap();\nconst slotOwnerWatches = new WeakMap();\nlet describingSlot = false;\n\n// Compiler metadata is attached to the actual row function so imports and\n// aliases keep the same implementation. An ordinary call still builds JSX.\nexport function registerSlotRow(row, descriptor) {\n  slotRows.set(row, Object.freeze({\n    tag: descriptor.tag,\n    attrs: Object.freeze({...descriptor.attrs}),\n    fields: Object.freeze([...descriptor.fields]),\n    write: descriptor.write,\n  }));\n}\n\nexport function getSlotRow(row) {\n  return slotRows.get(row);\n}\n\n// Ownership can change without a DOM mutation (for example a template scope\n// attached to an existing element). Notify its window at registration time.\nexport function watchSlotOwner(node, callback) {\n  if (callback) slotOwnerWatches.set(node, callback);\n  else slotOwnerWatches.delete(node);\n}\n\nfunction addRootOwner(node, scope) {\n  if (!nodeScopes.has(node)) nodeScopes.set(node, new Set());\n// … the generation serves all 56,586 bytes of dom.js\n"
+  source: "import {signal, computed, effect, onCleanup} from \"/__saba/dom.js\";\nimport * as http from \"/__saba/http.js\";\n\nexport const title = \"Inbox\";\n\nexport default function Inbox() {\n  const unread = signal(null);\n  const label = computed(() => unread() === null ? \"\" : unread() + \" unread\");\n  effect(() => {\n    const request = new AbortController();\n    http.get(\"/api/unread\", {signal: request.signal}).then(result => {\n      if (result.status === \"ok\") unread.set(result.data.unread);\n    });\n    onCleanup(() => request.abort());\n  });\n  const message = () => unread.set(unread() + 1);\n  addEventListener(\"inbox-message\", message);\n  onCleanup(() => removeEventListener(\"inbox-message\", message));\n  return \u003cmain>\n    \u003ch1>Inbox\u003c/h1>\n    \u003cp>{label()}\u003c/p>\n  \u003c/main>;\n}\n",
+  html: "\u003c!doctype html>\u003chtml lang=\"en\">\u003chead>\u003cmeta charset=\"utf-8\">\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\u003ctitle>Inbox\u003c/title>\u003clink rel=\"stylesheet\" href=\"/__saba/build/{{GEN}}/__saba/recover.css\">\u003c/head>\u003cbody>\u003cdiv id=\"app\" data-saba-host data-saba-pending aria-busy=\"true\" data-generation=\"{{GEN}}\" data-route=\"/inbox\" data-saba-report>\u003cmain data-saba-node=\"0\" data-saba-instance=\"0\">\u003ch1 data-saba-node=\"1\">Inbox\u003c/h1>\u003cp data-saba-node=\"2\">\u003c!--saba:3:start-->\u003c!--saba:3:end-->\u003c/p>\u003c/main>\u003c/div>\u003ca data-saba-recover href=\"\">Reload inbox\u003c/a>\u003cscript type=\"module\" src=\"/__saba/build/{{GEN}}/entry-0-0.mjs\">\u003c/script>\u003c/body>\u003c/html>",
+  view: "import { jsx as __saba_jsx, child as __saba_child, binding as __saba_binding } from \"/__saba/dom.js\";\nimport {signal, computed, effect, onCleanup} from \"/__saba/dom.js\";\nimport * as http from \"/__saba/http.js\";\n\nexport const title = \"Inbox\";\n\nexport default function Inbox() {\n  const unread = signal(null);\n  const label = computed(() => unread() === null ? \"\" : unread() + \" unread\");\n  effect(() => {\n    const request = new AbortController();\n    http.get(\"/api/unread\", {signal: request.signal}).then(result => {\n      if (result.status === \"ok\") unread.set(result.data.unread);\n    });\n    onCleanup(() => request.abort());\n  });\n  const message = () => unread.set(unread() + 1);\n  addEventListener(\"inbox-message\", message);\n  onCleanup(() => removeEventListener(\"inbox-message\", message));\n  return __saba_jsx(\"main\", {}, __saba_child(\"h1\", {}, \"Inbox\"), __saba_child(\"p\", {}, __saba_binding(() => (label()))));\n}\n\nimport * as __saba_template from \"/__saba/attach.js\";\nconst __saba_instance_0 = (function Inbox() {\n  const unread = signal(null);\n  const label = computed(() => unread() === null ? \"\" : unread() + \" unread\");\n  effect(() => {\n    const request = new AbortController();\n    http.get(\"/api/unread\", {signal: request.signal}).then(result => {\n      if (result.status === \"ok\") unread.set(result.data.unread);\n    });\n    onCleanup(() => request.abort());\n  });\n  const message = () => unread.set(unread() + 1);\n  addEventListener(\"inbox-message\", message);\n  onCleanup(() => removeEventListener(\"inbox-message\", message));\n  return __saba_template.element(0, {}, __saba_template.element(1, {}), __saba_template.element(2, {}, __saba_template.range(3, __saba_binding(() => (label())))));\n});\nexport function __sabaAttach(host, props) { return __saba_template.attach(host, [{\"tag\":\"main\",\"parent\":-1,\"instance\":0,\"local\":0},{\"tag\":\"h1\",\"parent\":0,\"instance\":0,\"local\":1},{\"tag\":\"p\",\"parent\":0,\"instance\":0,\"local\":2},{\"tag\":\"\",\"parent\":2,\"instance\":0,\"local\":3}], () => __saba_jsx(__saba_instance_0, props)); }\n",
+  bundle: "var e=Object.defineProperty,t=()=>e(Object.create(null),Symbol.toStringTag,{value:\"Module\"}),n=(t,n)=>{for(var r in n)e(t,r,{get:n[r],enumerable:!0});return Object.freeze(t)},r=(e,t)=>()=>{if(!t){t={exports:{}};try{e.call(t.exports,t.exports,t)}catch(e){throw t=void 0,e}}return t.exports},i=r(function(e,t){let n=8,r=new Set;function i(e,t){let i=document.querySelector(\"[data-saba-report]\");if(!i||r.size>=n)return;let a=String(t?.message??t??\"\").slice(0,2e3),o=typeof t?.stack==\"string\"?t.stack.slice(0,8e3):\"\",s=a+`\n`+o;if(r.has(s))return;r.add(s);let l=JSON.stringify({generation:i.dataset.generation,route:i.dataset.route,page:location.pathname,kind:e,message:a,stack:o});try{navigator.sendBeacon?.(\"/__saba/errors\",l)||fetch(\"/__saba/errors\",{method:\"POST\",body:l,keepalive:!0}).catch(()=>{})}catch{}}addEventListener(\"error\",e=>i(\"error\",e.error??e.message)),addEventListener(\"unhandledrejection\",e=>i(\"rejection\",e.reason))}),a=n(t(),{DEFAULT_TIMEOUT_MS:()=>Re,get:()=>Ct,isResult:()=>St,messageFor:()=>wt,send:()=>ze}),o=n(t(),{attach:()=>jt,element:()=>Mt,enable:()=>Be,range:()=>Nt});i();function s(e){if(!e)return;e.hidden=!1,e.style.animation=\"none\"}function l(e){if(e&&typeof e==\"object\"){for(let t of Object.values(e))l(t);Object.freeze(e)}return e}function c(e,t,n,r){try{f(e,t,n,r)}catch(e){throw s(document.querySelector(\"[data-saba-recover]\")),e}}function f(e,t,n,r){let i=document.querySelector(\"[data-saba-host]\"),a=document.querySelector(\"[data-saba-recover]\");if(!i||i.dataset.generation!==e||i.dataset.route!==t||document.documentElement.lang!==n||!a)throw new Error(\"Incompatible page document.\");let o=location.pathname.slice(1),s=o===\"\"?[]:o.split(\"/\").map(decodeURIComponent),c=t===\"/\"?[]:t.slice(1).split(\"/\"),f=c.at(-1)?.startsWith(\"*\")?c.pop():null;if(f?s.length\u003cc.length:s.length!==c.length)throw new Error(\"Unexpected page path.\");let p=Object.create(null);for(let[e,t]of c.entries()){let n=s[e];if(t.startsWith(\":\")&&n&&!n.includes(\"/\")&&!n.includes(\"\\\\\"))p[t.slice(1)]=n;else if(n!==t)throw new Error(\"Unexpected page segment.\")}if(f){let e=f.endsWith(\"?\"),t=s.slice(c.length);if(!t.length&&!e||t.some(e=>!e||e.includes(\"/\")||e.includes(\"\\\\\")))throw new Error(\"Unexpected page path.\");p[f.slice(1,e?-1:void 0)]=t.join(\"/\")}let u;try{let e=document.querySelector(\"script[data-saba-data]\"),t=e?l(JSON.parse(e.textContent)):void 0;u=r(i,{params:Object.freeze(p),data:t})}catch(e){throw i.removeAttribute(\"aria-busy\"),e}i.inert=!1,i.removeAttribute(\"aria-busy\"),i.removeAttribute(\"data-saba-pending\"),a.hidden=!0,addEventListener(\"pagehide\",e=>{e.persisted||u()})}let p=Symbol(\"Fragment\"),u=null,d=new WeakMap,m=new WeakMap,E=new WeakMap,pe=new Map,B=new WeakMap,P=new WeakMap,V=new WeakMap,H=Symbol(\"binding\"),He=Symbol(\"child\"),X=Symbol(\"keyed\"),x=\"http://www.w3.org/1999/xhtml\",me=\"http://www.w3.org/2000/svg\",he=\"http://www.w3.org/1998/Math/MathML\",g=null,y=null,C=null,It=new WeakMap,Z=new WeakMap,Ue=!1;function Q(e,t){d.has(e)||d.set(e,new Set),d.get(e).add(t),t.slotBinding||Z.get(e)?.()}function U(e,t){if(!y)return t();let n=h();y[e].push(()=>{n?.disposed||t()})}function ge(e,t,n){if(!e||e.committed)return n();e.writes.push(()=>{t?.disposed||n()})}function We(){return{writes:[],listeners:[],ready:[],effects:[],committed:!1}}function F(e){try{typeof reportError==\"function\"?reportError(e):console.error(e)}catch{}}let D=0,Ge=1,$=2,ee=100,v=null,I=0,te=0,ne=!1,O=null,W=null,re=0,ie=0,S=new Set;function h(){return typeof u==\"function\"?u():u}function _(e,t,n){let r=u,i=g;u=e,g=t;try{return n()}finally{u=r,g=i}}function k(e,t,n){let r=!0,i=()=>{if(!r)return;r=!1,t?.owned.delete(i),B.get(n)?.delete(i),e()};if(t?.owned.add(i),n){t?.slotBinding||Z.get(n)?.();let e=B.get(n);e||B.set(n,e=new Set),e.add(i)}return i}function _e(e){if(!v||v.disposed)return;v.reads.set(e,e.version),(v.effect||v.sinks.size)&&ve(e,v)}function ve(e,t){if(e.sinks.has(t))return;let n=e.sinks.size===0&&e.sources&&!e.disposed;if(e.sinks.add(t),n)for(let t of e.sources.keys())ve(t,e)}function G(e,t){if(e.sinks.delete(t)&&!e.sinks.size&&e.sources)for(let t of e.sources.keys())G(t,e)}function ye(e,t){if(e.disposed||e.state>=t)return;if(e.state=t,e.effect)S.add(e);else for(let t of e.sinks)ye(t,Ge)}function be(e){let t=v,n=O,r=W;v=e,e.effect&&(O=e),W=e.effect?null:e,e.reads=new Map,e.running=!0,e.state=D;try{return _(e.owner,e.position,e.callback)}finally{for(let t of e.sources.keys())e.reads.has(t)||G(t,e);e.sources=e.reads,e.reads=null,e.running=!1,v=t,O=n,W=r}}function K(e){if(e.running)throw new Error(\"Reactive dependency cycle.\");if(e.disposed)return;if(e.state===D&&(e.sinks.size||e.epoch===I))return;if(e.state!==$){e.state=D,e.epoch=I;let t=!1;for(let[n,r]of e.sources)if(n.sources&&K(n),n.version!==r){t=!0;break}if(!t)return}if(e.effect)be(e);else try{let t=be(e);(!e.ready||!Object.is(e.value,t))&&e.version++,e.value=t,e.ready=!0,e.epoch=I,e.failed=!1,e.error=void 0}catch(t){e.failed=!0,e.error=t,e.ready=!1,e.version++,e.epoch=I}}function ae(){if(te||ne)return;ne=!0,re++;let e,t=!1,n=null;try{let r=0,i=ee;for(;S.size;){if(++r>i){let e=n?[]:[...S].filter(e=>e.wroteFlush===re&&e.wrotePass>=r-2);if(n||=new Error(`Reactive flush exceeded the pass limit (${ee}).`),!e.length){for(let e of S)e.state=D;S.clear();break}for(let t of e)t.state=D,S.delete(t);i=r+ee;continue}ie=r;let a=[...S];S.clear();for(let n of a){if(n.disposed||n.state===D)continue;try{K(n)}catch(r){n.user||t?F(r):(e=r,t=!0)}}}}finally{ne=!1,ie=0}if(n)throw t&&F(e),n;if(t)throw e}function A(e){te++;let t=!1;try{return e()}catch(e){throw t=!0,e}finally{if(te--,!t)ae();else try{ae()}catch(e){F(e)}}}function w(e){let t=v;v=null;try{return e()}finally{v=t}}function Ke(e){if(W)throw new Error(\"A computed cannot write a signal. Write it from an effect or an event handler.\");e.version++,I++,O&&(O.wroteFlush=re,O.wrotePass=ie);for(let t of e.sinks)ye(t,$);ae()}function oe(e){let t={version:0,sinks:new Set},n=()=>(_e(t),e);return n.set=n=>{if(Object.is(n,e))return;e=n,Ke(t)},n}function xe(e,t,n,r){let i={callback:e,effect:t,owner:n,position:g,sources:new Map,sinks:new Set,state:$,version:0,epoch:-1,ready:!1,disposed:!1};return i.stop=k(()=>{i.disposed=!0,S.delete(i);for(let e of i.sources.keys())G(e,i);if(i.reads)for(let e of i.reads.keys())G(e,i);i.sources.clear(),i.callback=null,i.owner=null,i.position=null},n,r),i}function qe(e){let t=xe(e,!1,h());return()=>{if(K(t),_e(t),t.failed)throw t.error;return t.value}}function j(e,t,n=!1){let r=xe(e,!0,h(),t);r.user=n;try{A(()=>K(r))}catch(e){throw r.stop(),e}return r.stop}function Se(e){let t=h(),n=null,r=null,i=()=>{let e=[],t=r,i=n;if(r=n=null,t)try{w(t)}catch(t){e.push(t)}return i&&b(i,e),e},a=!1,o=()=>n?n:a||t?.disposed?t:n=N(t),s=k(()=>{a=!0;let e=i();if(e.length)throw new AggregateError(e,\"Effect cleanup failed.\")},t),l;try{l=j(()=>{for(let e of i())F(e);let t=_(o,g,e);typeof t==\"function\"&&(a?w(t):r=t)},void 0,!0)}catch(e){try{s()}catch(e){F(e)}throw e}return()=>{l(),s()}}function Je(e){if(y||C){let t=h(),n=g,r=null,i=!1,a=()=>{i||(r=_(t,n,()=>Se(e)))};return y?U(\"effects\",a):bt(t,a),()=>{i=!0,r?.()}}return Se(e)}function Ce(e){return{type:H,read:e}}function Ye(e,t,n){if(t==null)return;t=Object(t);for(let r of Reflect.ownKeys(t)){if(n&&(r===\"ref\"||r===\"children\"))continue;let i=Object.getOwnPropertyDescriptor(t,r);if(!i?.enumerable)continue;let a=\"value\"in i?{value:i.value,writable:!0}:{get:i.get?.bind(t),set:i.set?.bind(t)};Object.defineProperty(e,r,{...a,enumerable:!0,configurable:!0})}}function q(e){return typeof e==\"string\"||typeof e==\"number\"||typeof e==\"bigint\"}function M(e,t){if(t==null||typeof t==\"boolean\")return;if(Array.isArray(t))for(let n of t)M(e,n);else if(t instanceof Node)e.append(t);else if(q(t))e.append(document.createTextNode(String(t)));else if(t.type===He)M(e,ke(t.tag,t.props,...t.children));else if(t.type===H)t.textOnly?Xe(e,t.read):we(e,t.read);else if(t.type===X)return at(e,t);else throw new TypeError(\"JSX children must be nodes, text, numbers, or arrays.\")}function Xe(e,t,n=null){C&&u===C.scope&&(C.textParent=e);let r=n||document.createTextNode(\"\");n||e.append(r);let i=h(),a,o=!1;j(()=>{let e,o;try{o=_(()=>e||=N(i),g,t)}catch(t){throw e&&b(e,[]),t}try{if(e){let t=a;a=k(()=>{let t=[];if(b(e,t),t.length)throw new AggregateError(t,\"Child cleanup failed.\")},i,r),t?.()}}finally{n?i.slotBinding(()=>s(o)):s(o)}},r);function s(t){!t&&!o?(P.set(e,r),o=!0):t&&o&&(r.parentNode||!e.firstChild)&&(P.delete(e),o=!1,r.parentNode||e.append(r)),r.data!==t&&(r.data=t)}}function se(e,t,n){if(!e.parentNode||e.parentNode!==t.parentNode)return;for(;e.nextSibling&&e.nextSibling!==t;){let t=e.nextSibling;R([t],n),t.remove()}}function we(e,t,n,r){let i=n!==void 0;i||(n=document.createComment(\"saba\"),r=document.createComment(\"/saba\"),e.append(n,r)),V.set(n,r);let a=h(),o=g,s=i?y:null,l=null,c=!i,f=i&&n.nextSibling?.nodeType===Node.TEXT_NODE&&n.nextSibling.nextSibling===r?n.nextSibling:null,p=null;k(()=>{let e=[];if(l&&b(l,e),c&&se(n,r,e),e.length)throw new AggregateError(e,\"Child cleanup failed.\")},a,n),j(()=>{let e=null,i=()=>e||=N(a),u=[],d,m,E;try{_(i,o,()=>{if(m=t(),q(m)&&f&&!e)return;if(p&&m?.type===X&&!e)return;d=document.createDocumentFragment(),E=w(()=>M(d,m))})}catch(t){throw e&&b(e,u),d&&R([...d.childNodes],u),t}let pe=()=>{if(c=!0,!d){if(p&&m?.type===X){p.set(m);return}if(f&&q(m)){let e=String(m);f.data!==e&&(f.data=e);return}_(i,o,()=>{d=document.createDocumentFragment(),E=w(()=>M(d,m))})}l&&b(l,u),se(n,r,u),l=e,p=E,f=q(m)?d.firstChild:null;let t=[...d.childNodes];if(r.before(d),r.isConnected&&J(t),u.length)throw new AggregateError(u,\"Child cleanup failed.\")};ge(s,a,pe)},n)}function L(e,t){let n=()=>{throw new TypeError(`\u003c${e}> belongs directly inside \u003c${t}>.`)};return Object.defineProperty(n,\"name\",{value:e}),n}let Ze=L(\"Loading\",\"Status\"),Qe=L(\"Ready\",\"Status\"),$e=L(\"Failed\",\"Status\"),et=L(\"Denied\",\"Status\"),Lt=L(\"Else\",\"Show\"),Rt=new Map([[Ze,\"Loading\"],[Qe,\"Ready\"],[$e,\"Failed\"],[et,\"Denied\"]]);function tt(e,t,n){return!e||e!==C.textParent||e.nodeType!==Node.ELEMENT_NODE||e.parentNode||e.firstChild!==e.lastChild||e.firstChild?.nodeType!==Node.TEXT_NODE?!1:t.owned.size===1&&!t.lifetime&&!t.children.size&&!t.cleanup.length&&!t.pending.length&&!t.refs.size&&y?.effects.length===n}function nt(e,t,n){let r=N(n),i=oe(e),a,o=C,s=y?.effects.length;C={scope:r,textParent:null};try{let e=_(r,g,()=>t(()=>i()));if(tt(e,r,s))return r.roots=[e],Q(e,r),{first:e,last:e,current:i,scope:r};let n=document.createComment(\"row\"),o=document.createComment(\"/row\");return V.set(n,o),a=document.createDocumentFragment(),a.append(n),_(r,g,()=>M(a,e)),a.append(o),r.roots=[n,o],d.set(n,new Set([r])),{first:n,last:o,current:i,scope:r}}catch(e){throw b(r,[]),a&&R([...a.childNodes],[]),e}finally{C=o}}function ce(e,t){if(b(e.scope,t),e.first===e.last){R([e.first],t),e.first.remove();return}se(e.first,e.last,t),e.first.remove(),e.last.remove()}function rt(e,t,n){if(e.last.nextSibling===t)return;let r=t.parentNode,i=[];for(let a=e.first;a;){let o=a.nextSibling;if(n&&i.push(a),!n&&r.moveBefore?r.moveBefore(a,t):r.insertBefore(a,t),a===e.last)break;a=o}n&&t.isConnected&&J(i)}function it(e){let t=e.length,n=new Uint8Array(t),r=!0,i=-1;for(let n=0;n\u003ct&&r;n++){if(e[n]\u003c0)continue;r=e[n]>i,i=e[n]}if(r){for(let r=0;r\u003ct;r++)n[r]=e[r]>=0?1:0;return n}let a=[],o=new Int32Array(t);for(let n=0;n\u003ct;n++){let t=e[n];if(t\u003c0)continue;let r=0,i=a.length;for(;r\u003ci;){let n=r+i>>1;e[a[n]]\u003ct?r=n+1:i=n}o[n]=r?a[r-1]:-1,a[r]=n}for(let e=a.length?a[a.length-1]:-1;e>=0;e=o[e])n[e]=1;return n}function at(e,t){let n=document.createComment(\"keyed\"),r=document.createComment(\"/keyed\");V.set(n,r),e.append(n,r);let i=h(),a=new Map,o=oe(t);return k(()=>{let e=[];for(let t of a.values())ce(t,e);if(a.clear(),e.length)throw new AggregateError(e,\"Keyed row cleanup failed.\")},i,n),j(()=>{let{items:e,keyOf:t,renderRow:n}=o(),s=Array.from(typeof e==\"function\"?e():e),l=s.map(t),c=new Set;for(let e of l){if(typeof e!=\"string\"&&!Number.isFinite(e))throw new TypeError(\"A row key must be a string or finite number.\");if(c.has(e))throw new Error(`Duplicate row key: ${e}`);c.add(e)}w(()=>{let e=new Map,t=new Set,o=[];try{for(let r=0;r\u003cl.length;r++){let o=a.get(l[r]);o||(o=nt(s[r],n,i),t.add(o)),e.set(l[r],o)}}catch(e){for(let e of t)ce(e,o);throw e}let c=document.activeElement,f=c?.selectionStart==null?null:[c.selectionStart,c.selectionEnd,c.selectionDirection],p=new Map;for(let t of a.keys())e.has(t)&&p.set(t,p.size);let u=it(l.map(e=>p.has(e)?p.get(e):-1));if(A(()=>{for(let[t,n]of a)e.has(t)||ce(n,o);let n=r;for(let r=l.length-1;r>=0;r--){let i=e.get(l[r]);i.current.set(s[r]),u[r]||rt(i,n,t.has(i)),n=i.first}a=e}),c?.isConnected&&(document.activeElement!==c&&c.focus({preventScroll:!0}),f&&(c.selectionStart!==f[0]||c.selectionEnd!==f[1]||c.selectionDirection!==f[2])&&c.setSelectionRange(...f)),o.length)throw new AggregateError(o,\"Keyed row cleanup failed.\")})},n),o}function ot(e){if(!(e instanceof DocumentFragment))return[e];let t=[];for(let n=e.firstChild;n;n=n.nextSibling){t.push(n);let e=V.get(n);e&&(t.push(e),n=e)}return t}function st(e,t){let n=t?.namespaceURI||x,r=t?.localName;return n===me&&[\"foreignObject\",\"desc\",\"title\"].includes(r)&&(n=x),n===he&&([\"mi\",\"mo\",\"mn\",\"ms\",\"mtext\"].includes(r)&&![\"mglyph\",\"malignmark\"].includes(e)&&(n=x),r===\"annotation-xml\"&&(e===\"svg\"||/^(text\\/html|application\\/xhtml\\+xml)$/i.test(t.getAttribute(\"encoding\")))&&(n=x)),n===x&&e===\"svg\"?me:n===x&&e===\"math\"?he:n}let Te={xlink:\"http://www.w3.org/1999/xlink\",xml:\"http://www.w3.org/XML/1998/namespace\",xmlns:\"http://www.w3.org/2000/xmlns/\"},Ee=new Set([\"value\",\"checked\",\"selected\",\"muted\"]),ct=new Set([\"contenteditable\",\"draggable\",\"spellcheck\",\"translate\",\"autocapitalize\",\"enterkeyhint\",\"inputmode\",\"popover\"]);function lt(e,t,n){let r=(t,n)=>{t.startsWith(\"--\")||t.includes(\"-\")?e.style.setProperty(t,n??\"\"):e.style[t]=n??\"\"};if(typeof t==\"string\"){e.style.cssText=t;return}if(typeof n==\"string\")e.style.cssText=\"\";else if(n)for(let e of Object.keys(n))(!t||!Object.hasOwn(t,e))&&r(e,\"\");if(t)for(let[e,n]of Object.entries(t))r(e,n)}function De(e,t){return e==null||e===!1&&!t?null:e===!0&&!t?\"\":String(e)}let ut=Symbol(\"trusted\"),dt=new Set([\"href\",\"src\",\"action\",\"formaction\",\"xlink:href\"]);function Oe(e){return e.replace(/[\\t\\n\\r]/g,\"\").replace(/^[\\u0000- ]+/,\"\")}function ft(e){return/^javascript:/i.test(Oe(e))}function pt(e,t,n=\"\"){if(t?.type===ut)return t.value;let r=e.toLowerCase();if(r===\"srcdoc\"&&t!=null&&typeof t!=\"boolean\")throw new TypeError(\"srcdoc is markup. Pass trusted(markup) if its source is trusted.\");if(dt.has(r)&&t!=null&&typeof t!=\"boolean\"){let i=String(t);if(ft(i))throw new TypeError(`Refusing a javascript: URL in ${e}. Use an event handler, or trusted(url).`);let a=Oe(i);if(/^vbscript:/i.test(a))throw new TypeError(`Refusing a vbscript: URL in ${e}. Use trusted(url) if its source is trusted.`);let o=r===\"href\"||r===\"action\"||r===\"formaction\"||r===\"xlink:href\"||r===\"src\"&&[\"iframe\",\"embed\",\"object\"].includes(n.toLowerCase());if(o&&/^data:/i.test(a))throw new TypeError(`Refusing a data: URL in ${e}. Use trusted(url) if its source is trusted.`)}return t}function le(e,t,n,r){if(t===\"style\"){lt(e,n,r);return}if(t===\"className\"&&(t=\"class\"),t===\"htmlFor\"&&(t=\"for\"),n=pt(t,n,e.localName),e.namespaceURI===x&&Ee.has(t)&&t in e){let r=t===\"value\"?String(n??\"\"):Boolean(n);e[t]!==r&&(e[t]=r);return}let i=t.includes(\":\")||t===\"xmlns\"?t.split(\":\")[0]:\"\",a=e.namespaceURI!==x&&Object.hasOwn(Te,i)&&Te[i],o=t.startsWith(\"aria-\")||t.startsWith(\"data-\")||ct.has(t.toLowerCase())||e.namespaceURI!==x,s=De(n,o);s===null?a?e.removeAttributeNS(a,t.split(\":\").pop()):e.removeAttribute(t):a?e.setAttributeNS(a,t,s):e.setAttribute(t,s)}function ue(e,t,n,r){if(n?.type===H){let i=r&&h()?.slotBinding;if(i){let r=t.startsWith(\"aria-\")||t.startsWith(\"data-\");j(()=>{let a=De(n.read(),r);i(()=>{a===null?e.removeAttribute(t):e.setAttribute(t,a)})},e);return}let a,o=h(),s=r?y:null;j(()=>{let r=n.read(),i=()=>{le(e,t,r,a),a=t===\"style\"&&r&&typeof r==\"object\"?{...r}:r};ge(s,o,i)},e)}else r?U(\"writes\",()=>le(e,t,n)):le(e,t,n)}function mt(e){return e.slice(2).toLowerCase()}function ke(e,t,...n){if(Ue)return{properties:t,children:n};let r=t||{},i=r.ref;if(i!=null&&!E.has(i))throw new TypeError(\"ref must be an object created by ref(name).\");if(typeof e==\"function\"){let t=N(h());try{let a={children:n};Ye(a,r,!0);let o=_(t,g,()=>w(()=>e(a)));if(!(o instanceof Node))throw new TypeError(\"Components must synchronously return a DOM node.\");o instanceof DocumentFragment&&!o.childNodes.length&&o.append(document.createComment(\"\")),t.roots=ot(o);for(let e of t.roots)Q(e,t);return de(i,o),o}catch(e){throw b(t,[]),e}}let a=st(e,g),o=e===p?document.createDocumentFragment():a===x?document.createElement(e):document.createElementNS(a,e);try{let t=Ae(o,r,!1);_(u,e===p?g:o,()=>{for(let e of n)M(o,e)});for(let[e,n]of t)ue(o,e,n);return de(i,o),o}catch(e){throw R([o],[]),e}}function Ae(e,t,n){let r=[];for(let i of Object.keys(t)){if(i===\"children\"||i===\"ref\")continue;if([\"innerHTML\",\"outerHTML\",\"textContent\"].includes(i))throw new TypeError(`Use JSX children instead of ${i}.`);if(i.length>2&&/^on/i.test(i)){let r=t[i];if(r==null)continue;if(typeof r!=\"function\")throw new TypeError(`${i} must be an event handler function.`);let a=mt(i),o=h(),s=function(e){return A(()=>r.call(this,e))},l=()=>{e.addEventListener(a,s),k(()=>e.removeEventListener(a,s),o,e)};n?U(\"listeners\",l):l();continue}let a=Object.getOwnPropertyDescriptor(t,i),o=a.get?Ce(()=>t[i]):a.value;Ee.has(i)?r.push([i,o]):ue(e,i,o,n)}return r}function ht(e,t={}){let n=Ae(e,t,!0);for(let[t,r]of n)ue(e,t,r,!0);return de(t.ref,e),e}function gt(e,t,n){let r=n?.type===H?n.read:()=>n;_(u,e.parentNode,()=>we(e.parentNode,r,e,t))}function _t(e,t,n){let r=N(h());r.roots=[e],Q(e,r);let i=y,a=i||We();y=a;try{_(r,e,()=>w(t)),n&&U(\"ready\",n),i||A(()=>{for(let e=0;e\u003ca.writes.length;e++)a.writes[e]();a.committed=!0;for(let e of a.listeners)e();for(let e of a.ready)e()})}catch(e){throw b(r,[]),e}finally{y=i}if(!i){J([e]);for(let e of a.effects)try{e()}catch(e){reportError(e)}}return()=>{let e=[];if(b(r,e),e.length)throw new AggregateError(e,\"Template cleanup failed.\")}}function vt(){let e=h();if(!e)throw new Error(\"Component lifetimes must be declared while a component is constructed.\");return e}function N(e){let t={parent:e,controller:null,lifetime:null,roots:[],children:new Set,refs:new Map,cleanup:[],owned:new Set,pending:[],mounted:!1,disposed:!1};return e?.children.add(t),t}function de(e,t){if(e==null)return;let n=E.get(e);if(!(t instanceof Element))throw new TypeError(\"A ref must identify one DOM element.\");if(n.owner.disposed)throw new Error(\"Cannot bind a disposed component reference.\");if(n.node)throw new Error(`Reference is already bound: ${e.name}`);n.node=t,m.has(t)||m.set(t,new Set),m.get(t).add(n),Z.get(t)?.()}function yt(e){let t=e;for(;t&&!t.roots.length;)t=t.parent;return t}function bt(e,t){if(e.disposed)return;e.pending.push(t);let n=yt(e);n?.mounted&&queueMicrotask(()=>je(n))}function je(e){if(e.disposed||!e.roots.some(e=>e.isConnected))return;Me(e,e.roots[0]?.parentNode)}function Me(e,t){e.mounted=!0;for(let n of e.pending.splice(0))Promise.resolve().then(()=>{if(!e.disposed)return _(e,t,()=>w(n))}).then(t=>{if(typeof t!=\"function\")return;e.disposed?t():e.cleanup.push(t)}).catch(t=>{e.disposed||reportError(t)});for(let n of e.children)!n.disposed&&!n.roots.length&&Me(n,t)}function J(e){for(let t of e){let e=d.get(t);if(e)for(let t of e)je(t);let n=t.firstChild;if(!n)continue;if(n.nodeType===Node.TEXT_NODE&&!n.nextSibling&&!d.has(n))continue;J([...t.childNodes])}}function Ne(e){if(!e.node)return;m.get(e.node)?.delete(e),e.node=null}function b(e,t){if(e.disposed)return;A(()=>fe(e,t))}function fe(e,t){if(e.disposed)return;e.disposed=!0,e.controller?.abort(),e.pending.length=0;for(let n of[...e.children])fe(n,t);for(let n of e.owned)try{n()}catch(e){t.push(e)}for(let n of e.cleanup.splice(0).reverse())try{n()}catch(e){t.push(e)}for(let t of e.refs.values())Ne(t);for(let t of e.roots)d.get(t)?.delete(e);e.parent?.children.delete(e),e.parent=null,e.roots.length=0,e.refs.clear()}function R(e,t){A(()=>Pe(e,t))}function xt(e){let t=[...e.childNodes],n=P.get(e);return n&&(P.delete(e),n.parentNode||t.push(n)),t}function Pe(e,t){for(let n of e){let e=n.firstChild;P.has(n)||e&&(e.nodeType!==Node.TEXT_NODE||e.nextSibling)?Pe(xt(n),t):e&&Fe(e,t),Fe(n,t)}}function Fe(e,t){let n=d.get(e);if(n?.size)for(let e of[...n])fe(e,t);let r=B.get(e);if(r)for(let e of r)try{e()}catch(e){t.push(e)}let i=m.get(e);if(i?.size)for(let e of[...i])Ne(e)}function Ie(e){if(typeof e!=\"function\")throw new TypeError(\"Cleanup must be a function.\");vt().cleanup.push(e)}let Le=new WeakSet;function T(e){let t=Object.freeze(e);return Le.add(t),t}function St(e){return Le.has(e)}let Re=2e4;function Ct(e,t={}){return ze(\"GET\",e,void 0,t)}async function ze(e,t,n,{signal:r,timeoutMs:i=Re}={}){if(r?.aborted)return T({status:\"cancelled\",reason:r.reason});let a=new AbortController,o=!1,s=()=>a.abort(r.reason);r?.addEventListener(\"abort\",s,{once:!0});let l=Number.isFinite(i)?setTimeout(()=>{o=!0,a.abort()},i):null,c={Accept:\"application/json\"};n!==void 0&&(c[\"Content-Type\"]=n instanceof URLSearchParams?\"application/x-www-form-urlencoded\":\"application/json\");try{let i=await fetch(t,{method:e,credentials:\"same-origin\",cache:\"no-store\",headers:c,body:n===void 0||n instanceof URLSearchParams?n:JSON.stringify(n),signal:a.signal}),o=i.headers.get(\"Content-Type\")?.includes(\"application/json\"),s=null;if(o)try{s=await i.json()}catch(e){if(a.signal.aborted)throw e;return T({status:\"unreadable\",httpStatus:i.status})}return r?.aborted?T({status:\"cancelled\",reason:r.reason}):i.ok?T({status:\"ok\",httpStatus:i.status,data:s}):T({status:\"rejected\",httpStatus:i.status,code:s?.error,data:s})}catch(e){if(r?.aborted)return T({status:\"cancelled\",reason:r.reason});if(o)return T({status:\"timeout\",timeoutMs:i});if(e instanceof TypeError)return T({status:\"offline\"});throw e}finally{l!==null&&clearTimeout(l),r?.removeEventListener(\"abort\",s)}}function wt(e,t={}){switch(e?.status){case\"ok\":case\"cancelled\":return\"\";case\"rejected\":return e.code!==void 0&&t[e.code]?t[e.code]:e.httpStatus===429?\"Too many attempts. Wait a minute, then try again.\":\"We couldn’t complete that right now. Please try again.\";case\"offline\":return\"We couldn’t connect. Check your connection and try again.\";case\"timeout\":return\"That took too long. Please try again.\";case\"unreadable\":return\"We couldn’t read the server’s response. Please try again.\";default:return e?.message||\"Something went wrong. Please try again.\"}}let Tt=\"http://www.w3.org/1999/xhtml\",Y=new WeakSet,z;function Et(e){return e.nodeType===Node.ELEMENT_NODE?e.hasAttribute(\"data-saba-node\"):e.data.startsWith(\"saba:\")}function Dt(e,t){for(let n=e.parentNode;n&&n!==t;n=n.parentNode)if(n.nodeType===Node.ELEMENT_NODE&&n.hasAttribute(\"data-saba-node\"))return n;return t}function Ot(e){let t=e.querySelectorAll(\"[data-saba-node]\"),n=[],r=e.ownerDocument.createTreeWalker(e,NodeFilter.SHOW_COMMENT);for(let e=r.nextNode();e;e=r.nextNode())Et(e)&&n.push(e);let i=[],a=0,o=0;for(;a\u003ct.length||o\u003cn.length;)o===n.length||a\u003ct.length&&n[o].compareDocumentPosition(t[a])&Node.DOCUMENT_POSITION_PRECEDING?i.push(t[a++]):i.push(n[o++]);return i}function kt(e,t){let n=[],r=new Map,i;for(let a of Ot(e)){if(i){if(a.nodeType!==Node.COMMENT_NODE||a.data!==`saba:${t[n.length-1].local}:end`||a.parentNode!==i.start.parentNode)throw new Error(\"Invalid Saba range boundary.\");i.end=a,i=void 0;continue}let o=n.length,s=t[o];if(!s||Dt(a,e)!==(s.parent===-1?e:n[s.parent]))throw new Error(\"Unexpected Saba target or parent.\");if(s.local===0){if(a.nodeType!==Node.ELEMENT_NODE||r.has(s.instance)||a.getAttribute(\"data-saba-instance\")!==String(s.instance))throw new Error(\"Missing or duplicate Saba component boundary.\");r.set(s.instance,a)}else if(a.parentElement?.closest(\"[data-saba-instance]\")!==r.get(s.instance))throw new Error(\"Saba target belongs to a different component.\");if(s.tag){if(a.nodeType!==Node.ELEMENT_NODE||a.localName!==s.tag||a.namespaceURI!==Tt||a.getAttribute(\"data-saba-node\")!==String(s.local))throw new Error(`Mismatched Saba element ${o}.`);n.push(a)}else{if(a.nodeType!==Node.COMMENT_NODE||a.data!==`saba:${s.local}:start`)throw new Error(`Missing Saba range ${o}.`);i={start:a,end:null},n.push(i)}}if(i||n.length!==t.length)throw new Error(\"Incomplete Saba template.\");return n}function At(e){let t=e.ownerDocument,n=e.contains(t.activeElement)?t.activeElement:null,r=n?.selectionStart==null?null:[n.selectionStart,n.selectionEnd,n.selectionDirection],i=new MutationObserver(()=>{});i.observe(e,{subtree:!0,attributes:!0,attributeOldValue:!0,childList:!0,characterData:!0,characterDataOldValue:!0});let a=[];return{remember(e){for(let t of[\"value\",\"checked\",\"selected\",\"muted\"])t in e&&typeof e[t]!=\"object\"&&a.push([e,t,e[t]])},close(){i.disconnect()},restore(){let e=i.takeRecords();i.disconnect();for(let t of e.reverse()){let{type:e,target:n,oldValue:r,attributeName:i}=t;if(e===\"attributes\")r===null?n.removeAttribute(i):n.setAttribute(i,r);else if(e===\"characterData\")n.data=r;else{for(let e of t.addedNodes)e.parentNode===n&&e.remove();let e=t.nextSibling?.parentNode===n?t.nextSibling:null;for(let r of t.removedNodes)n.insertBefore(r,e)}}for(let[e,t,n]of a)e[t]!==n&&(e[t]=n);n&&(t.activeElement!==n&&n.focus({preventScroll:!0}),r&&n.setSelectionRange(...r))}}}function jt(e,t,n){if(!e||Y.has(e))throw new Error(\"Missing or already active Saba template host.\");let r=kt(e,t),i=At(e),a=z;z={targets:r,journal:i},Y.add(e);try{let t=_t(e,n,()=>Be(e));return i.close(),()=>{try{t()}finally{Y.delete(e)}}}catch(t){throw Y.delete(e),i.restore(),t}finally{z=a}}function Be(e){e.inert=!1,e.removeAttribute(\"aria-busy\"),e.removeAttribute(\"data-saba-pending\")}function Ve(){if(!z)throw new Error(\"Saba template targets are only available while attach() runs its setup.\");return z}function Mt(e,t){let{targets:n,journal:r}=Ve(),i=n[e];return Object.keys(t).length&&r.remember(i),ht(i,t)}function Nt(e,t){let{start:n,end}=Ve().targets[e];gt(n,end,t)}let Pt=function e(){let e=oe(null),t=qe(()=>e()===null?\"\":e()+\" unread\");Je(()=>{let t=new AbortController;a.get(\"/api/unread\",{signal:t.signal}).then(t=>{t.status===\"ok\"&&e.set(t.data.unread)}),Ie(()=>t.abort())});let n=()=>e.set(e()+1);return addEventListener(\"inbox-message\",n),Ie(()=>removeEventListener(\"inbox-message\",n)),o.element(0,{},o.element(1,{}),o.element(2,{},o.range(3,Ce(()=>t()))))};function Ft(e,t){return o.attach(e,[{\"tag\":\"main\",\"parent\":-1,\"instance\":0,\"local\":0},{\"tag\":\"h1\",\"parent\":0,\"instance\":0,\"local\":1},{\"tag\":\"p\",\"parent\":0,\"instance\":0,\"local\":2},{\"tag\":\"\",\"parent\":2,\"instance\":0,\"local\":3}],()=>ke(Pt,t))}c(\"{{GEN}}\",\"/inbox\",\"en\",Ft);",
+  recover: "@keyframes saba-recover{from{visibility:hidden}to{visibility:visible}}[data-saba-recover]{animation:saba-recover 0s 4s both}"
 };
 
 function htmlText(value) {
@@ -1229,15 +1229,10 @@ const clientView = (() => {
   }
   const artifacts = {
     planDocument: {id:'document', path:'/inbox', title:'Inbox document', type:mimeHTML, origin:'serve_document · prepared at startup by prepare_templates', href:'../src/pages/build.odin', link:'Page build'},
-    planEntry: {id:'entry', path:'', title:'Page entry', type:mimeJS, body:'', origin:'Written by prepare_templates for this route and language', href:'../src/pages/build.odin', link:'Page build'},
-    planStart: {id:'start', path:'', title:'startPage', type:mimeJS, body:realTemplates.start, origin:'src/pages/template-entry.js, copied into the generation', href:'../src/pages/template-entry.js', link:'Entry source'},
-    planModule: {id:'module', path:'', title:'Compiled inbox view', type:mimeJS, body:'', origin:'jsx.compile_page_template output, imports linked to the generation', href:'../src/jsx/template.odin', link:'Template compiler'},
-    planRuntime: {id:'runtime', path:'', title:'DOM runtime (excerpt)', type:mimeJS, body:'', origin:'src/modules/dom.js, copied into the generation', href:'../src/modules/dom.js', link:'Runtime source'},
-    planAttach: {id:'attach', path:'', title:'Template attach', type:mimeJS, body:realTemplates.attach, origin:'src/modules/attach.js, copied into the generation', href:'../src/modules/attach.js', link:'Attach source'},
-    checkoutDocument: {id:'document', path:'/inbox', title:'Prepared page shell', type:mimeHTML, body:checkoutPayloads.html, origin:'prepare_legacy_pages: the shell with its page entry script', href:'../src/pages/pages.odin', link:'Page preparation'},
-    checkoutModule: {id:'module', path:'/pages/inbox.js', title:'Transformed page component', type:mimeJS, body:checkoutPayloads.module, origin:'transform_jsx output at startup', href:'../src/jsx/jsx.odin', link:'JSX transform'},
-    entry: {id:'entry', path:'/__saba/page-entry.js', title:'Page entry module', type:mimeJS, body:checkoutPayloads.entry, origin:'src/modules/page-entry.js', href:'../src/modules/page-entry.js', link:'Entry source'},
-    runtime: {id:'runtime', path:'/__saba/dom.js', title:'Saba DOM runtime (excerpt)', type:mimeJS, body:checkoutPayloads.runtime, origin:'src/modules/dom.js', href:'../src/modules/dom.js', link:'Runtime source'},
+    planBundle: {id:'module', path:'', title:'Page bundle', type:mimeJS, body:'', origin:'bundle_pages: the entry, startPage, report.js, the runtime, attach, http and the view in one file, minified for a release', href:'../src/pages/bundle.odin', link:'Page bundle'},
+    planRecover: {id:'recover', path:'', title:'Recovery stylesheet', type:'text/css; charset=utf-8', body:realTemplates.recover, origin:'RECOVERY_STYLESHEET in src/pages/build.odin', href:'../src/pages/build.odin', link:'Page build'},
+    checkoutDocument: {id:'document', path:'/inbox', title:'Shell document', type:mimeHTML, body:checkoutPayloads.html, origin:'serve_document: the shell with the entry script at \u003c!--saba:page-->, revalidated by ETag', href:'../src/pages/build.odin', link:'Page build'},
+    entry: {id:'entry', path:'/__saba/build/803ef172aa8f05da675282233c0632c0/legacy-0.mjs', title:'Page bundle', type:mimeJS, body:checkoutPayloads.bundle, origin:'bundle_pages: page-entry.js, report.js, dom.js and inbox.js in one minified file', href:'../src/pages/bundle.odin', link:'Page bundle'},
     count: {id:'count', path:'/api/unread', title:'Unread count', type:'application/json', body:'{"unread":2}', origin:'Example application response'},
     health: {id:'health', path:'/health', title:'Health check', status:204, type:'', body:'', origin:'Example response to the separate health client'}
   };
@@ -1248,42 +1243,28 @@ const clientView = (() => {
       if (requested) records.push({artifact, phase:received ? 'received' : sending ? 'receiving' : 'requested'});
     }
     if (frame.checkout) {
-      const inEntry = key === 'checkout-entry';
-      const afterEntry = key === 'checkout-mount' || key === 'checkout-lifecycle';
-      const request = inEntry ? frame.travels.find(move => move.edge === 'request') : null;
-      const reply = inEntry ? frame.travels.find(move => move.edge === 'deliver') : null;
-      const sendModule = inEntry && request && progress >= request.start;
       add(artifacts.checkoutDocument, state.pageRequested, state.served,
           key === 'checkout-serve' && progress >= frame.travels[0].start);
       add(artifacts.entry, state.entryRequested, state.entryReceived, key === 'checkout-serve' && progress >= .90);
-      add(artifacts.runtime, state.runtimeRequested, state.runtimeReceived, key === 'checkout-bootstrap' && progress >= .48);
-      add(artifacts.checkoutModule, afterEntry || sendModule, afterEntry || (reply && progress >= reply.end), reply && progress >= reply.start);
-      if (key === 'checkout-bootstrap') focus = state.runtimeReceived ? 'runtime' : progress === 0 ? 'entry' : 'runtime';
-      if (inEntry) focus = sendModule ? 'module' : 'entry';
-      if (afterEntry) focus = key === 'checkout-mount' ? 'module' : 'entry';
+      if (state.entryReceived) focus = 'entry';
     } else {
       const moduleRequested = state.loaded || key === 'module-request' || key === 'module';
       const countRequested = state.bound && (key === 'fetch' ? progress >= .52 : key !== 'bind');
       const afterSibling = key === 'resume' || key === 'data' || frame.phase === 'Update';
       const healthRequested = state.route !== 'inline' && (key === 'sibling-request' || key === 'sibling' || afterSibling);
-      for (const [artifact, file, name] of [[artifacts.planEntry, '__saba/entry-0-0.js', 'entry'],
-          [artifacts.planStart, '__saba/template-entry.js'], [artifacts.planModule, 'web/.saba-view-0-0.js', 'view'],
-          [artifacts.planRuntime, '__saba/dom.js', 'runtime'], [artifacts.planAttach, '__saba/attach.js']]) {
+      for (const [artifact, file, name] of [[artifacts.planBundle, 'entry-0-0.mjs', 'bundle'],
+          [artifacts.planRecover, '__saba/recover.css']]) {
         artifact.path = planAsset(state.heading, file);
         if (name) artifact.body = planFile(name, state.heading);
       }
       const sending = key === 'module' && progress >= .60;
       add(artifacts.planDocument, state.pageRequested, state.served, key === 'html' && progress >= .60);
-      add(artifacts.planEntry, moduleRequested, state.loaded, sending);
-      add(artifacts.planStart, moduleRequested, state.loaded, sending);
-      add(artifacts.planModule, moduleRequested, state.loaded, sending);
-      add(artifacts.planRuntime, moduleRequested, state.loaded, sending);
-      add(artifacts.planAttach, moduleRequested, state.loaded, sending);
+      add(artifacts.planBundle, moduleRequested, state.loaded, sending);
+      add(artifacts.planRecover, moduleRequested, state.loaded, sending);
       add(artifacts.count, countRequested, state.decoded, key === 'data');
       add(artifacts.health, healthRequested, afterSibling || (key === 'sibling' && progress >= .96),
           key === 'sibling' && progress >= .52);
       if (moduleRequested) focus = 'module';
-      if (key === 'runtime') focus = 'runtime';
       if (countRequested) focus = 'count';
       if (key === 'sibling-request' || key === 'sibling') focus = 'health';
     }
@@ -1355,13 +1336,13 @@ const clientView = (() => {
   }
   function drawPage(state, frame, progress, instruction) {
     const checkout = !!frame.checkout, mounted = checkout && (frame.key === 'checkout-lifecycle' ||
-      (frame.key === 'checkout-mount' && instruction.stop.n >= 420));
+      (frame.key === 'checkout-mount' && instruction.stop.n >= 1744));
     const heading = checkout ? 'Inbox' : state.heading;
-    const titleSet = checkout ? (frame.key === 'checkout-entry' && instruction.stop.n >= 7) ||
+    const titleSet = checkout ? (frame.key === 'checkout-entry' && instruction.stop.n >= 46) ||
       frame.key === 'checkout-mount' || frame.key === 'checkout-lifecycle' : state.served;
     const writing = !checkout && state.domCount != null && state.count === state.domCount &&
       (frame.key === 'patch' || frame.key.startsWith('message-')) && instruction.stop.n === instruction.program.stops.at(-1).n;
-    const detached = checkout && frame.key === 'checkout-mount' && [416,418].includes(instruction.stop.n);
+    const detached = checkout && frame.key === 'checkout-mount' && [1739,1740,1742].includes(instruction.stop.n);
     const signature = [mode, heading, state.pageRequested, state.served, state.loaded, state.bound,
       state.count, state.domCount, state.decoded, mounted, titleSet, writing, detached, frame.key].join('|');
     if (signature === surfaceKey) return;
@@ -1440,7 +1421,7 @@ const clientView = (() => {
         '\n│  └─ p[data-saba-target="count"]\n│     └─ #text ' +
         (state.domCount == null ? '" "  (count target)' : JSON.stringify(state.domCount + ' unread') + '  (same target)') +
         '\n├─ a[href="/inbox"]' + (state.bound ? '  (hidden)' : '  Reload inbox') +
-        '\n└─ script → ' + planAsset(heading, 'inbox.js');
+        '\n└─ script → ' + planAsset(heading, 'entry-0-0.mjs');
     }
     text(id('clientRenderStatus'), status);
     text(tree, outline);
@@ -1499,8 +1480,8 @@ const fileOutput = (() => {
     const localLine = instruction.stop.n;
     const source = checkout && (frame.key !== 'checkout-discover' || localLine >= 260);
     const js = checkout ? ['checkout-cache','checkout-prepare'].includes(frame.key) ||
-      (frame.key === 'checkout-transform' && localLine === 75) : state.js;
-    const html = checkout ? frame.key === 'checkout-prepare' && (localLine === 146 || localLine === 147) : state.html;
+      (frame.key === 'checkout-transform' && localLine >= 551) : state.js;
+    const html = checkout ? frame.key === 'checkout-prepare' && localLine >= 775 : state.html;
     const next = [checkout, source, js, html, state.heading].join('|');
     if (signature === next) return;
     signature = next;
@@ -1566,25 +1547,25 @@ const detailGraph = (() => {
       ['krs','krs install','frozen, by commit','build',0,104,'package','install',29],
       ['authorNode','Component author','write the inbox view','build',1,43,'file','author'],
       ['source','inbox.jsx','JSX module on disk','build',1,104,'file','author'],
-      ['parser','Kessel','parse + check','build',2,72,'parse','parse',457],
-      ['ast','Syntax tree','nodes + source spans','build',3,72,'tree','parse',457],
-      ['analysis','extract_page','what can be HTML?','build',4,72,'branch','parse',513],
-      ['emitHtml','HTML template','targets + ranges','build',5,43,'html','emit',238],
-      ['emitJs','View module','exports __sabaAttach','build',5,104,'js','emit',232],
+      ['parser','Kessel','parse + check','build',2,72,'parse','parse',461],
+      ['ast','Syntax tree','nodes + source spans','build',3,72,'tree','parse',461],
+      ['analysis','extract_page','what can be HTML?','build',4,72,'branch','parse',521],
+      ['emitHtml','HTML template','targets + ranges','build',5,43,'html','emit',281],
+      ['emitJs','View module','exports __sabaAttach','build',5,104,'js','emit',275],
       ['core','HTTP core','request + deadline','server',0,236,'net','open'],
-      ['router','Page routes','match /inbox','server',1,236,'route','html',886],
+      ['router','Page routes','match /inbox','server',1,236,'route','html',1050],
       ['handler','Unread handler','/api/unread','server',2,236,'worker','defer'],
       ['service','Surf client','outbound HTTP','server',3,236,'worker','defer'],
-      ['response','Response writer','status, type + body','server',4,236,'net','html',916],
-      ['cache','Build generation','SHA-256 named files','server',5,236,'cache','stage',400],
+      ['response','Response writer','status, type + body','server',4,236,'net','html',1093],
+      ['cache','Build generation','SHA-256 named files','server',5,236,'cache','stage',655],
       ['network','HTTP client','send GET, read body','browser',0,397,'net','navigate'],
       ['parserHTML','HTML parser','bytes → DOM nodes','browser',1,370,'html','module-request'],
-      ['loader','Module loader','preloads + entry','browser',1,436,'module','module-request'],
+      ['loader','Module loader','one bundle file','browser',1,436,'module','module-request'],
       ['bindings','startPage + attach','check, commit, enable','browser',2,436,'js','bind'],
       ['signal','Unread signal','personal count','browser',3,436,'signal','bind',{stopIndex:0}],
       ['computed','Computed label','format the count','browser',4,436,'branch','patch',{stopIndex:2}],
       ['effect','Text binding','write when changed','browser',5,436,'bind','patch',{stopIndex:3}],
-      ['runtime','DOM runtime','dom.js + attach.js','browser',2,370,'module','runtime'],
+      ['runtime','DOM runtime','in the page bundle','browser',2,370,'module','runtime'],
       ['dom','Page document','heading + count range','browser',5,370,'view','patch',{stopIndex:3}]
     ],
     // Paths follow tracks in the gutters. Colons address specific ports.
@@ -1620,27 +1601,27 @@ const detailGraph = (() => {
   const checkout = {
     height:354,
     bands:[
-      ['server',8,160,'Saba server','Transform JSX once at startup and prepare the page shell.'],
-      ['browser',178,166,'Browser','Load the shell, import the page and mount it into #app.']
+      ['server',8,160,'Saba server','Compile JSX at startup and bundle the page into its shell.'],
+      ['browser',178,166,'Browser','Load the shell and its bundle, start the page and mount it into #app.']
     ],
     nodes:[
-      ['source','inbox.jsx','source on disk','server',0,69,'file','checkout-discover',539],
-      ['scanner','JSX compiler','Kessel parse','server',1,69,'parse','checkout-transform',457],
-      ['emitter','JavaScript emitter','factory calls + import','server',2,42,'js','checkout-transform',543],
-      ['shellBuilder','Shell builder','entry script + #app','server',2,110,'html','checkout-prepare',224],
-      ['modules','Module cache','generated inbox.js','server',3,42,'cache','checkout-cache',586],
-      ['pages','Page cache','prepared /inbox','server',3,110,'cache','checkout-prepare',205],
-      ['router','Page handler','lookup by path','server',4,110,'route','checkout-serve',244],
-      ['http','HTTP response','content type + bytes','server',5,110,'net','checkout-serve',250],
-      ['network','HTTP client','page and modules','browser',5,217,'net','checkout-entry',36],
-      ['parserHTML','HTML parser','create empty #app','browser',4,217,'html','checkout-entry',3],
-      ['entry','page-entry.js','import the page','browser',3,217,'module','checkout-entry',36],
-      ['module','inbox.js','export Page + title','browser',2,217,'js','checkout-entry',37],
-      ['mount','mount() + jsx()','create real DOM','browser',1,217,'worker','checkout-mount',1529],
-      ['fragment','DOM fragment','detached <h1>','browser',0,217,'tree','checkout-mount',1531],
-      ['dom','Mounted page','#app contains <h1>','browser',0,287,'view','checkout-mount',1533],
-      ['runtime','dom.js','DOM runtime','browser',2,295,'module','checkout-bootstrap'],
-      ['scope','Page lifecycle','activate + dispose','browser',1,287,'scope','checkout-lifecycle',40]
+      ['source','inbox.jsx','source on disk','server',0,69,'file','checkout-discover',286],
+      ['scanner','JSX compiler','Kessel parse','server',1,69,'parse','checkout-transform',461],
+      ['emitter','JavaScript emitter','factory calls + import','server',2,42,'js','checkout-transform',534],
+      ['shellBuilder','Page build','entry + shell split','server',2,110,'html','checkout-prepare',754],
+      ['modules','Module mount','inbox.js · build input','server',3,42,'cache','checkout-cache',449],
+      ['pages','Build generation','document + bundle','server',3,110,'cache','checkout-prepare',775],
+      ['router','Page handler','lookup by path','server',4,110,'route','checkout-serve',216],
+      ['http','HTTP response','content type + bytes','server',5,110,'net','checkout-serve',224],
+      ['network','HTTP client','shell and bundle','browser',5,217,'net','checkout-serve',224],
+      ['parserHTML','HTML parser','create empty #app','browser',4,217,'html','checkout-entry',6],
+      ['entry','page-entry.js','startLegacyPage','browser',3,217,'module','checkout-entry',41],
+      ['module','inbox.js','export Page + title','browser',2,217,'js','checkout-entry',44],
+      ['mount','mount() + jsx()','create real DOM','browser',1,217,'worker','checkout-mount',1740],
+      ['fragment','DOM fragment','detached <h1>','browser',0,217,'tree','checkout-mount',1742],
+      ['dom','Mounted page','#app contains <h1>','browser',0,287,'view','checkout-mount',1744],
+      ['runtime','dom.js','in the bundle','browser',2,295,'module','checkout-bootstrap'],
+      ['scope','Page lifecycle','activate + dispose','browser',1,287,'scope','checkout-lifecycle',48]
     ],
     wires:[
       ['read','source:R','scanner:L'],
@@ -1648,11 +1629,10 @@ const detailGraph = (() => {
       ['encode','emitter:R','modules:L'], ['shell','shellBuilder:R','pages:L'],
       ['lookup','router:L','pages:R'],
       ['pageResponse','pages:B','http:B',[[726,158],[1138,158]]],
-      ['moduleResponse','modules:R','http:T',[[1138,63]]],
+      ['bundle','modules:B','pages:T'],
       ['deliver','http:B.7','network:T.7'],
       ['request','network:T.26','router:B.75',[[1096,198],[976,198]]],
       ['body','network:L','parserHTML:R'], ['script','parserHTML:L','entry:R'],
-      ['load','entry:B','network:B',[[726,277],[1138,277]]],
       ['import','network:B.18','module:B',[[1082,284],[520,284]]],
       ['exports','module:R','entry:L'],
       ['dependency','entry:B.25','runtime:R',[[682,273],[630,273],[630,316]]],
@@ -1661,7 +1641,7 @@ const detailGraph = (() => {
       ['render','mount:L','fragment:R'],
       ['append','fragment:B','dom:T'], ['activate','dom:R','scope:L']
     ],
-    labels:[[872,59,'cached JavaScript'],[762,273,'dynamic import']],
+    labels:[[762,273,'same bundle']],
     nav:[['JSX','source'],['Cache','modules'],['Entry','entry'],['DOM','dom']]
   };
 
@@ -1669,18 +1649,18 @@ const detailGraph = (() => {
   // dependency or retained value; only a transfer moves a packet along the edge.
   const links = {
     author:[["authoring", "Write the literal heading inside the h1 element in inbox.jsx."], ["authoring", "Write {label()} in the paragraph. Its value comes from the unread signal."]],
-    install:[["requirements", "Read the pinned libraries from .krs/packages.json."], ["requirements", "The lock records Kessel v0.22.0 for the compiler.", true], ["tool", "Install each library at its recorded commit; a moved tag stops the install."], ["tool", "The Odin root now holds exactly the locked sources.", true]],
+    install:[["requirements", "Read the pinned libraries from .krs/packages.json."], ["requirements", "The lock records Kessel v0.23.0 for the compiler.", true], ["tool", "Install each library at its recorded commit; a moved tag stops the install."], ["tool", "The Odin root now holds exactly the locked sources.", true]],
     parse:[["read", "Pass web/inbox.jsx to compile_page_template."], ["buildTree", "Kessel turns source text into a syntax tree with byte spans."], ["inspect", "The checker resolves which names the module owns.", true], ["inspect", "extract_page finds the default export and its returned element.", true]],
     emit:[["static", "Send proven markup down the HTML branch with numbered targets."], ["dynamic", "Record a manifest of targets for the browser to verify."], ["dynamic", "Append __sabaAttach to the view module.", true], ["static", "Return the HTML; the author’s code stays in the module.", true]],
-    stage:[["stageJS", "Store the view and the generated entry for this route and language.", true], ["stageJS", "Link every import to a build URL; an unresolved one fails the build."], ["stageHTML", "Name the generation by SHA-256 and switch the route table to it."]],
+    stage:[["stageJS", "Store the view and the generated entry for this route and language.", true], ["stageJS", "Check every import and rewrite it to its build key; an unresolved one fails the build."], ["stageJS", "Bundle every page entry in one Kessel run: shared code splits into chunks, unused code is dropped.", true], ["stageHTML", "Finish each document with its preload links and entry script."], ["stageHTML", "Name the generation by SHA-256 and switch the route table to it."]],
     navigate:[['accept','GET /inbox travels from the browser to Saba.']],
     open:[['accept','The completed page request belongs to this transport exchange.',true],['accept','Core associates the request with its lifetime and response deadline.',true],['dispatch','Invoke the application handler with the completed request.']],
     html:[["prepared", "serve_prepared_pages matches /inbox in the active build.", true], ["prepared", "Run authorize first when the page defines it.", true], ["prepared", "Select the language variant.", true], ["fileBody", "Return the prepared document with no-store."]],
-    'module-request':[["reference", "Four modulepreload links and the entry script name the files to fetch."]],
+    'module-request':[["reference", "The recovery stylesheet and the entry script name the files to fetch."]],
     module:[["prepared", "Read the generation and file from the /__saba/build/ path.", true], ["prepared", "Look up the exact bytes in that generation.", true], ["fileBody", "Return them as immutable."]],
-    runtime:[["dependency", "The view imports dom.js and attach.js from its own generation, already preloaded."]],
-    bind:[["write", "startPage checks the document’s generation, route and language.", true], ["listen", "attach() resolves the targets and runs the component setup."], ["derive", "On failure the document stays as served and the reload link shows.", true], ["track", "Commit the staged writes, enable the host, then start effects.", true]],
-    fetch:[["fetch", "The effect calls api(\"/api/unread\") after activation."], ["fetch", "The request aborts after 20 seconds without a response.", true], ["accept", "GET /api/unread leaves the browser."]],
+    runtime:[["dependency", "The view’s imports of dom.js and attach.js were joined into the same bundle file."], ["dependency", "http.js is in that file too, so evaluating it needs no request.", true]],
+    bind:[["write", "startPage checks the document’s generation, route and language.", true], ["listen", "attach() resolves the targets and runs the component setup."], ["derive", "On failure the document stays as served, the reload link shows and the error is reported.", true], ["track", "Commit the staged writes, enable the host, then start effects.", true]],
+    fetch:[["fetch", "The effect calls http.get(\"/api/unread\") after activation."], ["fetch", "The request aborts after 20 seconds without a response.", true], ["accept", "GET /api/unread leaves the browser."]],
     lookup:[['call','Dispatch /api/unread to the inline handler.'],['submit','Read the in-memory count on this worker.',true],['finish','Use the count to encode a JSON response.'],['ready','Return a ready response during the same handler call.']],
     'defer.surf':[['call','The handler holds its response builder and request lease.',true],['submit','Submit outbound HTTP with the downstream deadline.'],['submit','The handler stores the returned Surf handle.',true],['ready','Return a deferred descriptor to the response owner.'],['finish','Store the wake signal for the eventual upstream result.',true],['ready','The response owner waits; its worker can serve another exchange.',true]],
     'defer.pool':[['ready','Return the descriptor which core will poll.'],['submit','Retain a wake signal for the owner.',true],['submit','Prepare the pool notification and cleanup callback.',true],['submit','Submit scoped work to the bounded worker pool.'],['submit','Retain this job handle for the next poll.',true],['ready','This owner waits for its job. The worker is free for another request.',true]],
@@ -1688,16 +1668,16 @@ const detailGraph = (() => {
     sibling:[['dispatch','The same worker accepts the second exchange.'],['health','Match /health while the count response stays pending.',true],['health','Return 204 for this exchange with an empty response body.']],
     'resume.surf':[['finish','The dispatcher accounts for the completed outbound operation.',true],['finish','Publish the upstream completion for the owner.',true],['finish','Keep the downstream wake signal until notification finishes.',true],['finish','Wake the downstream response owner.'],['finish','The owner takes the completed upstream HTTP response.'],['ready','Build downstream JSON in request-owned storage.'],['ready','Hand the ready response back to core.']],
     'resume.pool':[['finish','The pool’s notification wakes the retained owner.'],['finish','Poll the retained handle on the owner.'],['finish','Read the completed job result.',true],['ready','Build the downstream response while job storage is valid.'],['ready','Hand the ready response back to core.']],
-    data:[["reply", "Receive the unread JSON response body."], ["json", "A cleaned-up effect’s abort signal would end the call here.", true], ["json", "A 200 skips the error branch.", true], ["json", "The effect writes data.unread into the signal."]],
+    data:[["reply", "Receive the unread JSON response body."], ["json", "A cleaned-up effect’s abort signal would make the result cancelled here.", true], ["json", "A 200 skips the rejected branch.", true], ["json", "The result is ok, so the effect writes result.data.unread into the signal."]],
     patch:[["derive", "The computed label reads the new count.", true], ["derive", "An equal result would stop propagation here.", true], ["track", "The binding owns the paragraph’s range."], ["write", "Write “2 unread” into the existing range."]],
     message:[["listen", "An inbox-message event arrives.", true], ["listen", "Increment the unread signal."], ["derive", "Recompute the label from the new count."], ["track", "The label changed, so the binding continues.", true], ["write", "Replace the text in the same range; the heading stays."]],
-    'checkout-discover':[["read", "Find inbox.jsx while walking the mounted directory.", true], ["read", "Publish it under the .js URL inbox.js.", true], ["read", "Read the JSX bytes within the mount’s limits."], ["read", "Pass the source and its path to transform_jsx."]],
+    'checkout-discover':[["read", "Find inbox.jsx while walking the mounted directory.", true], ["read", "Name it inbox.js, the name pages import.", true], ["read", "Read the JSX bytes within the mount’s limits."], ["read", "Pass the source and its path to transform_jsx."]],
     'checkout-transform':[["lower", "Compile the module without template extraction.", true], ["lower", "Kessel parses it; JSX elements become runtime factory calls."], ["lower", "Start the import of the helpers the module uses."], ["lower", "Append the rewritten body after that import."], ["encode", "Return the JavaScript to the module preparer."]],
-    'checkout-cache':[["encode", "Use the transformed JavaScript as the file’s bytes."], ["encode", "Own a copy of the public module key.", true], ["encode", "Store the prepared representation under inbox.js."]],
-    'checkout-prepare':[["shell", "Take each page route’s module URL.", true], ["shell", "Build the entry script tag that names the page module."], ["shell", "Store the shell with that tag as the HTML for /inbox."]],
-    'checkout-serve':[["request", "The browser asks Saba for /inbox."], ["lookup", "Match the path against the prepared page routes.", true], ["pageResponse", "Return the prepared shell."]],
-    'checkout-bootstrap':[['dependency','The entry module imports mount from /__saba/dom.js.']],
-    'checkout-entry':[['script','Read the script element’s data-page attribute.'],['load','Import the page module named in the shell.'],['exports','Check the loaded Page function and its title export.',true],['exports','Use the module title for document.title.',true],['mount','Pass Page and the existing #app node to mount().']],
+    'checkout-cache':[["encode", "Use the transformed JavaScript as the module’s text."], ["encode", "Own a copy of the module key.", true], ["bundle", "Hold the text under inbox.js as input to the page build."]],
+    'checkout-prepare':[["shell", "Name an entry for each legacy route.", true], ["shell", "Write the entry that hands the page module to startLegacyPage.", true], ["bundle", "Link the entry to inbox.js in the module mount."], ["shell", "Split the shell where the preloads and the entry script go."], ["shell", "Mark the script with the generation, route and report flag.", true]],
+    'checkout-serve':[["request", "The browser asks Saba for /inbox."], ["lookup", "Match the path against the build’s documents.", true], ["pageResponse", "Return the shell document; it revalidates by ETag."]],
+    'checkout-bootstrap':[['dependency','The page entry imports mount from dom.js, in the same bundle.',true],['dependency','It imports report.js, which reports uncaught errors.',true]],
+    'checkout-entry':[['script','Find the script element that carries the route.'],['import','The bundle hands the page module’s namespace to startLegacyPage.',true],['exports','Read the default component and the title.',true],['exports','Check the loaded Page function and its title export.',true],['exports','Use the module title for document.title.',true],['mount','Pass Page and the existing #app node to mount().']],
     'checkout-mount':[['mount','Resolve the supplied #app element as the parent.',true],['render','Allocate a detached fragment for the new page.'],['render','Run the Page function through jsx() and append its real nodes.'],['render','Retain references to the new root nodes.',true],['append','Append the fragment into #app. The heading becomes visible.'],['activate','Activate the mounted nodes and their component scope.']],
     'checkout-lifecycle':[['activate','Attach the pagehide listener that owns the disposer.',true]]
   };
@@ -1717,7 +1697,7 @@ const detailGraph = (() => {
     if ((n.id === 'handler' || n.id === 'service') && currentState.route === 'inline') key = 'lookup';
     let requested = typeof n.line === 'number' ? {line:n.line} : n.line || {};
     if (n.id === 'service') {
-      const line = {inline:2, surf:209, pool:103}[currentState.route];
+      const line = {inline:2, surf:207, pool:103}[currentState.route];
       requested = {line};
     }
     // Keep the chosen component in view while its sometimes distant peer is
@@ -1813,8 +1793,9 @@ const detailGraph = (() => {
     if(frame.checkout) {
       setValue('source',state.input);
       setValue('scanner',state.transform);
-      setValue('pages',state.cache);
-      setValue('parserHTML',state.shell);
+      setValue('modules',state.cache);
+      setValue('pages',state.served?null:state.shell);
+      setValue('parserHTML',state.served?state.shell:null);
       setValue('module',state.module);
       setValue('dom',state.dom);
       setValue('scope',state.scope);
@@ -1825,13 +1806,13 @@ const detailGraph = (() => {
     setValue('ast',state.parsed || k==='parse' && p>=.36?'JSX tree + spans':null);
     setValue('analysis',state.parsed?'static h1 · live count':null);
     setValue('emitHtml',state.html?'HTML bytes ready':null);
-    setValue('emitJs',state.js?'inbox.js ready':null);
+    setValue('emitJs',state.js?'view module ready':null);
     setValue('cache',state.staged?'HTML + JS prepared':null);
     setValue('core',state.pageRequested?state.protocol+' · exchange':null);
     setValue('handler',state.retained?'exchange retained':null);
     setValue('service',state.pending?'operation pending':null);
     const responseType=k==='html'&&p>=.60?'200 · text/html'
-      :k==='module'&&p>=.60 || k==='runtime'&&p>=.48?'200 · JavaScript'
+      :k==='module'&&p>=.60?'200 · JavaScript'
       :k==='sibling'&&p>=.52?'204 · empty body':k==='data'?'200 · JSON':null;
     setValue('response',responseType);
     setValue('bindings',state.bound?'scope subscribed':null);
@@ -1846,22 +1827,16 @@ const detailGraph = (() => {
     if (!row) throw new Error('Missing component relationship for '+frame.key);
     // A return instruction commits bytes before they arrive at their peer.
     if (key==='html' && p>=.60) row=p<.97?['reply','200 text/html carries the compiled inbox template.']:['document','Parsing the document creates the heading, Inbox instance, local count text and native reload link.',true];
-    if (key==='module-request' && p>.08) row=['accept','GET ' + planAsset(state.heading,'__saba/entry-0-0.js') + ' requests this generation’s entry, with its four preloads.'];
-    if (key==='module' && p>=.60) row=p<.98?['reply','200 delivers the entry, the view and the runtime it imports.']:['script','The browser module loader receives the page JavaScript.',true];
+    if (key==='module-request' && p>.08) row=['accept','GET ' + planAsset(state.heading,'entry-0-0.mjs') + ' requests this generation’s bundle for the page.'];
+    if (key==='module' && p>=.60) row=p<.98?['reply','200 delivers the bundle: the entry, startPage, the view and the runtime in one file.']:['script','The browser module loader receives the page JavaScript.',true];
     if (key==='runtime'||key==='checkout-bootstrap') {
-      if (p>=.95) row=frame.checkout?['helper','The shared runtime exports DOM helpers, including mount().',true]:['link','The runtime exports are linked into the compiled view module.',true];
-      else if (p>=.48) row=frame.checkout?['deliver','The server returns JavaScript for /__saba/dom.js.']:['reply','The server sends the runtime bytes from the entry’s generation.'];
-      else if (p>=.08) row=frame.checkout?['request','The module loader requests /__saba/dom.js.']:['accept','GET ' + planAsset(state.heading,'dom.js') + ' requests the runtime from the same generation.'];
+      if (p>=.95) row=frame.checkout?['helper','The shared runtime exports DOM helpers, including mount().',true]:['link','The runtime and the view share one module scope inside the bundle.',true];
     }
     if (key==='sibling' && p>=.52) row=['reply','204 returns to the health client while the unread exchange stays pending.'];
     if (key==='checkout-serve' && i===2) {
-      if (p>=.90) row=['deliver','The server sends /__saba/page-entry.js to the browser.'];
-      else if (p>=.82) row=['request','The shell’s script URL requests /__saba/page-entry.js.'];
+      if (p>=.90) row=['deliver','The server sends legacy-0.mjs, the page’s bundle, from the same generation.'];
+      else if (p>=.82) row=['request','The shell’s script requests /__saba/build/<generation>/legacy-0.mjs.'];
       else if (p>.72) row=['deliver','200 text/html sends the shell with its empty #app element.'];
-    }
-    if (key==='checkout-entry' && i===1) {
-      const journey=frame.travels.find(t=>p>=t.start&&p<=t.end);
-      if (journey?.edge==='deliver') row=['import','The browser receives the generated inbox.js module.'];
     }
     return {row,i};
   }
@@ -2031,6 +2006,7 @@ const compilerLens = (() => {
     pageSource: ["Page preparation", "../src/pages/pages.odin"],
     entrySource: ["Directory page entry", "../src/modules/page-entry.js"],
     domSource: ["DOM runtime", "../src/modules/dom.js"],
+    httpSource: ["JSON requests", "../src/modules/http.js"],
     coreSource: ["Server core", "../src/core/server.odin"],
     applicationSource: ["Application composition", "../src/application/application.odin"],
     surfSource: ["Upstream response adapter", "../src/upstream/response.odin"],
@@ -2041,13 +2017,13 @@ const compilerLens = (() => {
     packages: {
       title: "krs packages", region: "Build machine",
       design: "krs installs the libraries pinned in .krs/packages.json into an Odin root. Each entry records a tag, its commit and a hash of the package tree; a frozen install refuses a tag that now points elsewhere.",
-      current: "The lock pins async, aws, kakunou, kessel v0.22.0 and surf. task test installs them into a private root, so it never sees sibling working copies.",
+      current: "The lock pins async, aws, kakunou, kessel v0.23.0 and surf. task test installs them into a private root, so it never sees sibling working copies.",
       links: ["lock", "distribution"]
     },
     source: {
       title: "inbox.jsx", region: "Build machine",
       design: "The author writes the heading and the unread expression in one component. Literal markup can become HTML at build time; the expression needs a value from the running page.",
-      current: "A compiled page names its JSX file per language in Page_Mount.templates. Directory pages and module mounts accept .jsx too and are transformed at startup.",
+      current: "A compiled page names its JSX file per language in Page_Mount.templates. Directory pages and module mounts accept .jsx too. They are compiled at startup as build input and bundled with the pages that import them; no module has a URL.",
       links: ["generationSource", "moduleSource"]
     },
     compiler: {
@@ -2058,20 +2034,20 @@ const compilerLens = (() => {
     },
     html: {
       title: "HTML template", region: "Build output",
-      design: "The document carries the heading, numbered targets, an empty range for the count, the generation and route, modulepreload links and a reload link. Readers of the same route and language get the same bytes.",
+      design: "The document carries the heading, numbered targets, an empty range for the count, the generation and route, the error-report flag, the entry script and a reload link. Code shared with other pages adds modulepreload links for its chunk files. Readers of the same route and language get the same bytes.",
       current: "Each language variant is its own document. A user’s data never appears in it; it arrives through authorized requests after attach.",
       links: ["generationSource", "templateSource"]
     },
     js: {
       title: "View module", region: "Build output",
       design: "The view keeps the component as written and exports __sabaAttach, which runs the setup against the served targets instead of creating new nodes.",
-      current: "Its imports, including /__saba/dom.js, are rewritten to the generation’s own URLs, so a document and its modules always belong to one build.",
-      links: ["templateSource", "domSource", "attachSource"]
+      current: "The build checks its imports, including /__saba/dom.js and /__saba/http.js, then bundles it with them under the generation’s own prefix, so a document and its JavaScript always belong to one build.",
+      links: ["templateSource", "domSource", "httpSource", "attachSource"]
     },
     core: {
       title: "Saba core", region: "Server",
       design: "Core admits the connection, completes each request on HTTP/1.1, HTTP/2 or HTTP/3, and calls the application. A handler returns a response, a stream, a deferred continuation or an upgrade; deadlines and budgets bound each one.",
-      current: "The application tries development routes, /__saba/ built-ins and build files, assets, modules and pages before the handler.",
+      current: "The application tries development routes, POST /__saba/errors, build files under /__saba/build/ (any other GET there is 404), assets and pages before the handler.",
       links: ["coreSource", "applicationSource", "system", "readme"]
     },
     surf: {
@@ -2083,7 +2059,7 @@ const compilerLens = (() => {
     pool: {
       title: "Blocking worker pool", region: "Server · optional adapter",
       design: "A handler can hand blocking work to a bounded pool. The job owns its inputs; the first poll submits it and later polls collect the result.",
-      current: "A full pool answers 503 and a job that finishes after its deadline answers 504. Development module reads and JSX transforms use a pool of two workers.",
+      current: "A full pool answers 503 and a job that finishes after its deadline answers 504.",
       links: ["offloadSource", "applicationSource"]
     },
     browser: {
@@ -2477,7 +2453,7 @@ function makeTrace({heading, route, protocol}, messages) {
     'The heading is literal text. The paragraph shows label(), computed from an unread signal that the API and incoming messages fill in.',
     1800, []);
   beat('install', 'Build', 'packages', 'Install the toolchain',
-    'krs install --frozen copies the libraries pinned in .krs/packages.json into the Odin root and refuses any tag that has moved. The compiler parses with Kessel v0.22.0.',
+    'krs install --frozen copies the libraries pinned in .krs/packages.json into the Odin root and refuses any tag that has moved. The compiler parses with Kessel v0.23.0.',
     2350, [wire('install', 'shared/')], [put(.95, {installed:true})]);
   beat('parse', 'Build', 'compiler', 'Parse the component',
     'compile_page_template hands the module to Kessel, which returns a checked syntax tree with source spans. extract_page finds the default export and the element it returns.',
@@ -2487,7 +2463,7 @@ function makeTrace({heading, route, protocol}, messages) {
     3200, [wire('emitHtml', 'HTML', .02, .76), wire('emitJs', 'JS', .20, .97)],
     [put(.76, {html:true}), put(.97, {js:true})]);
   beat('stage', 'Build', 'core', 'Publish one build generation',
-    'prepare_templates links every import to a build URL, writes the entry that calls startPage, and names the generation after a SHA-256 of all its bytes. The server switches to it only when everything has linked; an archive keeps older generations for open tabs.',
+    'prepare_templates writes the entry that calls startPage and checks every import. Kessel then bundles all page entries at once, splitting shared code into chunks and minifying a release. Each document gains its preload links and entry script, and the generation is named after a SHA-256 of all its bytes. The server switches to it only when everything has built. It holds only this generation, and in development the one before it; a page from an older one gets 404 for files it has not loaded and shows its recovery link.',
     2300, [wire('stageJs', 'JS', .02, .26), wire('stageHtml', 'HTML', .32, .85)],
     [put(.98, {staged:true})]);
   const transport = protocol === 'HTTP/3' ? 'QUIC over UDP' : 'TCP';
@@ -2502,21 +2478,21 @@ function makeTrace({heading, route, protocol}, messages) {
     `serve_document returns the prepared bytes with no-store. “${heading}” is visible before any script runs; the count range is still empty.`,
     2250, [wire('deliver', '200 · HTML', .60, .97)],
     [put(.60, {worker:'Send HTML'}), put(.97, {served:true, worker:'Ready'})]);
-  beat('module-request', 'Deliver', 'browser', 'Request the entry and its preloads',
-    'The document lists four modulepreload links and the entry script, so the browser requests the whole module graph at once.',
-    1050, [wire('request', 'GET entry + 4 preloads', 0, .95)], [put(.95, {worker:'Serving JS'})]);
+  beat('module-request', 'Deliver', 'browser', 'Request the page bundle',
+    'The document names one entry script, entry-0-0.mjs. With a single page the bundle is one file, so there is nothing to preload; code that several pages share would sit in chunk files named by modulepreload links.',
+    1050, [wire('request', 'GET entry-0-0.mjs', 0, .95)], [put(.95, {worker:'Serving JS'})]);
   beat('module', 'Deliver', 'core', 'Serve immutable build files',
     'Every path under /__saba/build/ names its generation. serve_build_asset returns exactly those bytes as immutable, or 404 with no-store for a generation it does not hold.',
-    2000, [wire('deliver', '200 · 5 modules', .60, .98)],
+    2000, [wire('deliver', '200 · 1 bundle file', .60, .98)],
     [put(.60, {worker:'Send JS'}), put(.98,{loaded:true,worker:'Ready'})]);
-  beat('runtime', 'Deliver', 'browser', 'Link the module graph',
-    'The entry imports startPage and __sabaAttach; the view imports dom.js and attach.js from the same generation. All were preloaded, so linking costs no further round trip.',
+  beat('runtime', 'Deliver', 'browser', 'Evaluate the bundle',
+    'The bundle holds startPage, report.js, the DOM runtime, attach, http and the view, with the entry’s startPage call last. Their imports were resolved at build time, so evaluating it costs no further round trip.',
     1650, [], [put(0, {runtimeRequested:true}), put(.95, {runtimeReceived:true})]);
   beat('bind', 'Deliver', 'signal', 'Attach to the served HTML',
-    'startPage checks the generation, route and language. attach() resolves every target and runs setup; writes are committed together, the host stops being pending, and only then do effects start. On failure the document stays as served with its reload link.',
+    'startPage checks the generation, route and language. attach() resolves every target and runs setup; writes are committed together, the host stops being pending, and only then do effects start. On failure the document stays as served with its reload link, and the error goes to POST /__saba/errors, where the server reads its stack back to inbox.jsx through the generation’s source maps. client_errors.disabled turns reports off.',
     2200, [wire('bind', 'bind text')], [put(.94,{bound:true})]);
   beat('fetch', 'Fetch', 'browser', 'Ask for the unread count',
-    `The component’s effect calls api("/api/unread"), which sends GET over ${protocol} with a 20-second timeout. The handler choice determines how Saba obtains the value.`,
+    `The component’s effect calls http.get("/api/unread"), which sends GET over ${protocol} with a 20-second timeout. The handler choice determines how Saba obtains the value.`,
     2200, [wire('request', 'GET count', .52, .95)], [put(.95,{worker:'Dispatch'})]);
   if (route === 'inline') {
     beat('lookup', 'Fetch', 'core', 'Read an in-memory count',
@@ -2558,7 +2534,7 @@ function makeTrace({heading, route, protocol}, messages) {
       ]);
   }
   beat('data', 'Fetch', 'browser', 'Deliver personal data',
-    'api() parses the JSON and checks the status; the effect writes data.unread into the signal.',
+    'http.js parses the JSON and returns {status: "ok", data}; the effect checks the status and writes result.data.unread into the signal.',
     2300, [wire('deliver', '{unread: 2}', 0, .50)],
     [put(0,{worker:'Send JSON'}), put(.50,{worker:'Ready',decoded:true}), put(.95,{count:2})]);
   beat('patch', 'Update', 'signal', 'Fill the existing range',
@@ -2600,55 +2576,55 @@ const tracePrograms = (() => {
     };
   }
   const emittedLines = plannedModuleSource.split('\n');
-  const generated = (numbers, stops) => program('Browser', 'Compiler output', 'web/.saba-view-0-0.js · this generation',
+  const generated = (numbers, stops) => program('Browser', 'Compiler output', 'web/.saba-view-0-0.js · bundled into entry-0-0.mjs',
     '#client-module-response', numbers.map(n => [n, emittedLines[n - 1]]), stops);
   return {
-    "install": program("Build machine", "Repository source", ".krs/packages.json", "../.krs/packages.json", [[25, "    {"], [26, "      \"name\": \"kessel\","], [27, "      \"source\": \"https://github.com/dvrd/kessel.git\","], [28, "      \"tag\": \"v0.22.0\","], [29, "      \"commit\": \"eb1e8aa3f38dc285931394bf62900ca293920ee4\","], [30, "      \"hash\": \"0a152bc771877ca4c400ce4f957bf8c87c3f602987f050d936c21f25c5183a62\""], [31, "    },"]], [[0, 26, "krs reads the project lock. Each library is pinned by tag, commit and content hash."], [0.33, 28, "The JSX compiler parses with Kessel v0.22.0, the tag this lock records."], [0.62, 29, "krs install --frozen refuses a tag that now resolves to another commit, so a moved tag cannot change a build."], [0.95, 30, "The hash covers the installed package tree. The Odin root now holds exactly these sources."]]),
-    "parse": program("Build machine", "Repository source", "src/jsx/jsx.odin", "../src/jsx/jsx.odin", [[408, "compile_page_template :: proc("], [415, "  return compile_module(source, file, true, allocator)"], [455, "  if !k.parse_job_open_inline(&job, source, config, file) {"], [460, "  k.parse_job_run(&job)"], [461, "  if len(job.parser.errors) == 0 {"], [462, "    k.checker_run_for_job(&job)"], [463, "  }"], [515, "  if template {"], [516, "    page = extract_page(&p, job.program, allocator)"]], [[0, 408, "prepare_templates calls compile_page_template with the source of web/inbox.jsx."], [0.36, 460, "Kessel parses the module into a syntax tree. Every node keeps its byte span in the original source."], [0.64, 462, "The checker resolves names, so the compiler knows which identifiers are the module’s own."], [0.95, 516, "Hand the tree to extract_page, which looks for the default export and the element it returns."]]),
-    "emit": program("Build machine", "Repository source", "src/jsx/template.odin", "../src/jsx/template.odin", [[222, "  setup := template_instance(&b, root, -1)"], [226, "  manifest, marshal_error := json.marshal(b.targets[:])"], [230, "  jsx_emit(p, fmt.tprintf(\"\\nimport * as %s from \\\"/__saba/attach.js\\\";\\n\", b.attach))"], [231, "  jsx_emit(p, strings.to_string(b.declarations))"], [232, "  jsx_emit(p, \"export function __sabaAttach(host, props) { return \")"], [233, "  jsx_emit(p, fmt.tprintf(\"%s.attach(host, %s, () => \", b.attach, string(manifest)))"], [236, "  return {"], [237, "    supported = true,"], [238, "    html = strings.clone(strings.to_string(b.html), allocator),"]], [[0, 222, "Walk the returned \u003cmain>. Proven markup goes to HTML with a numbered target per element; {label()} becomes an empty range."], [0.2, 226, "Record each target’s tag, parent and instance as a manifest for the browser to check."], [0.76, 232, "Append __sabaAttach to the module. It binds the component’s setup to the served targets."], [0.97, 238, "Return the HTML for the document. The author’s code stays in the module unchanged."]]),
-    "stage": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[341, "      linker.input[view] = template.javascript"], [342, "      linker.input[start] = fmt.aprintf("], [349, "      if !link_module(&linker, start) {"], [353, "      document := fmt.aprintf("], [379, "  sha2.init_256(&hasher)"], [400, "  id := hex_string(digest[:BUILD_ID_BYTES], allocator)"], [442, "  cache.build = build"]], [[0, 341, "Store the compiled view and write a two-line entry that calls startPage with this route and language."], [0.26, 349, "Link every import to a build URL. An unresolved build-owned import fails the build here."], [0.98, 400, "Name the generation after a SHA-256 of every file and document. Same sources, same name; any change, a new one."]]),
+    "install": program("Build machine", "Repository source", ".krs/packages.json", "../.krs/packages.json", [[25, "    {"], [26, "      \"name\": \"kessel\","], [27, "      \"source\": \"https://github.com/dvrd/kessel.git\","], [28, "      \"tag\": \"v0.23.0\","], [29, "      \"commit\": \"1e1838aaccae7fd757c0b17d29c958bb8fd833b9\","], [30, "      \"hash\": \"7fcb5f68232f8d3f3ff0237d14bfd35f4fd2db4f4238e48b370fb240b9eeb96a\""], [31, "    },"]], [[0, 26, "krs reads the project lock. Each library is pinned by tag, commit and content hash."], [0.33, 28, "The JSX compiler parses with Kessel v0.23.0, the tag this lock records."], [0.62, 29, "krs install --frozen refuses a tag that now resolves to another commit, so a moved tag cannot change a build."], [0.95, 30, "The hash covers the installed package tree. The Odin root now holds exactly these sources."]]),
+    "parse": program("Build machine", "Repository source", "src/jsx/jsx.odin", "../src/jsx/jsx.odin", [[408, "compile_page_template :: proc("], [416, "  return compile_module(source, file, true, allocator, nil, source_map)"], [456, "  if !k.parse_job_open_inline(&job, source, config, file) {"], [461, "  k.parse_job_run(&job)"], [462, "  if len(job.parser.errors) == 0 {"], [463, "    k.checker_run_for_job(&job)"], [464, "  }"], [520, "  if template {"], [521, "    page = extract_page(&p, job.program, allocator)"]], [[0, 408, "prepare_templates calls compile_page_template with the source of web/inbox.jsx."], [0.36, 461, "Kessel parses the module into a syntax tree. Every node keeps its byte span in the original source."], [0.64, 463, "The checker resolves names, so the compiler knows which identifiers are the module’s own."], [0.95, 521, "Hand the tree to extract_page, which looks for the default export and the element it returns."]]),
+    "emit": program("Build machine", "Repository source", "src/jsx/template.odin", "../src/jsx/template.odin", [[253, "  setup := template_instance(&b, root, -1)"], [257, "  manifest, marshal_error := json.marshal(b.targets[:])"], [261, "  jsx_emit(p, fmt.tprintf(\"\\nimport * as %s from \\\"/__saba/attach.js\\\";\\n\", b.attach))"], [274, "  jsx_emit(p, strings.to_string(b.declarations))"], [275, "  jsx_emit(p, \"export function __sabaAttach(host, props) { return \")"], [276, "  jsx_emit(p, fmt.tprintf(\"%s.attach(host, %s, () => \", b.attach, string(manifest)))"], [279, "  return {"], [280, "    supported = true,"], [281, "    html = strings.clone(strings.to_string(b.html), allocator),"]], [[0, 253, "Walk the returned \u003cmain>. Proven markup goes to HTML with a numbered target per element; {label()} becomes an empty range."], [0.2, 257, "Record each target’s tag, parent and instance as a manifest for the browser to check."], [0.76, 275, "Append __sabaAttach to the module. It binds the component’s setup to the served targets."], [0.97, 281, "Return the HTML for the document. The author’s code stays in the module unchanged."]]),
+    "stage": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[447, "      linker.input[view] = template.javascript"], [453, "      linker.input[start] = fmt.aprintf("], [460, "      if !link_module(&linker, start) {"], [554, "    bundle, bundled := bundle_pages(linker.output, entries[:], minify = !development, allocator = allocator)"], [585, "      composed, composed_ok := compose_source_maps(file.map_json, name, input_maps, allocator)"], [603, "      document.html = fmt.aprintf("], [606, "        page_preloads(by_key, module_file, linker.mapped, prefix, entry, document.extra, document.urls),"], [625, "  sha2.init_256(&hasher)"], [655, "  id := hex_string(digest[:BUILD_ID_BYTES], allocator)"], [704, "    assets.prepare_variants_batch("], [712, "  cache.build = build"]], [[0, 447, "Store the compiled view and write a three-line entry that calls startPage with this route and language."], [0.18, 460, "Check every import and rewrite each bundled one to its build key. An unresolved build-owned import fails the build here."], [0.40, 554, "Bundle every page entry in one Kessel run. Shared code splits into chunks, unused exports are dropped, and a release is minified. The inbox needs one file: entry-0-0.mjs. Its source map, composed back to inbox.jsx, stays on the server to read error reports."], [0.62, 603, "Finish the document: head, preload links for the entry’s static imports, body, then the entry script. The inbox bundle imports nothing, so it gets no preloads."], [0.98, 655, "Name the generation after a SHA-256 of every file and document. Same sources, same name; any change, a new one."]]),
     "navigate": program("Browser", "Example code", "Inbox navigation", "", [[1, "location.assign(\"/inbox\")"]], [[0, 1, "Navigate to /inbox. The browser sends a GET for that page to Saba."]]),
     "open.h1": program(
       "Saba server", "Repository source", "src/core/server.odin",
       "../src/core/server.odin", [
-        [1188, "dispatch_request :: proc(task: ^Connection_Task) -> Response {"],
-        [1189, "  if !begin_request_context(task) {"],
-        [1190, "    return Response{status = .Internal_Server_Error, close_connection = true}"],
-        [1191, "  }"],
-        [1192, "  return call_request_handler(task, task.runtime.config.handler, task.runtime.config.handler_data)"],
-        [1193, "}"]
+        [1225, "dispatch_request :: proc(task: ^Connection_Task) -> Response {"],
+        [1226, "  if !begin_request_context(task) {"],
+        [1227, "    return Response{status = .Internal_Server_Error, close_connection = true}"],
+        [1228, "  }"],
+        [1229, "  return call_request_handler(task, task.runtime.config.handler, task.runtime.config.handler_data)"],
+        [1230, "}"]
       ], [
-        [0, 1188, "Enter shared dispatch with the connection task for this completed HTTP/1.1 request."],
-        [0.34, 1189, "Ensure the request has a cancellation context. If this fails, dispatch returns a server error."],
-        [0.78, 1192, "Call the configured handler through the shared wrapper and return its response."]
+        [0, 1225, "Enter shared dispatch with the connection task for this completed HTTP/1.1 request."],
+        [0.34, 1226, "Ensure the request has a cancellation context. If this fails, dispatch returns a server error."],
+        [0.78, 1229, "Call the configured handler through the shared wrapper and return its response."]
       ]
     ),
-    "open.h2": program("Saba server", "Repository source", "src/core/http2.odin", "../src/core/http2.odin", [[1917, "  task.request.body = task.request.body[:request.body_len]"], [1918, "  request.response_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.response)"], [1919, "  response := dispatch_request(task)"], [1920, ""], [1921, "  if !h2_queue_response(task, response) {"], [1922, "    request.failed = true"]], [[0, 1917, "Trim this stream’s request body to the bytes received. For this GET it is empty."], [0.34, 1918, "Set this stream’s response deadline: now plus the configured response timeout."], [0.78, 1919, "Dispatch the completed HTTP/2 request and queue its response on the stream."]]),
+    "open.h2": program("Saba server", "Repository source", "src/core/http2.odin", "../src/core/http2.odin", [[1941, "  task.request.body = task.request.body[:request.body_len]"], [1942, "  request.response_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.response)"], [1943, "  response := dispatch_request(task)"], [1944, ""], [1945, "  if !h2_queue_response(task, response) {"], [1946, "    request.failed = true"]], [[0, 1941, "Trim this stream’s request body to the bytes received. For this GET it is empty."], [0.34, 1942, "Set this stream’s response deadline: now plus the configured response timeout."], [0.78, 1943, "Dispatch the completed HTTP/2 request and queue its response on the stream."]]),
     "open.h3": program(
       "Saba server", "Repository source", "src/core/http3.odin",
       "../src/core/http3.odin", [
-        [547, "state := cast(^Http3_Request)wire.user_data"],
-        [548, ""],
-        [549, "if state == nil {"],
-        [550, "  state = http3_create_request(owner, wire)"],
-        [551, "  if state == nil {"],
-        [552, "    return .Failed"],
-        [553, "  }"],
-        [554, "  wire.user_data = state"],
-        [555, "}"],
-        [582, "      response = call_request_handler(task, owner.config.handler, owner.config.handler_data)"]
+        [565, "state := cast(^Http3_Request)wire.user_data"],
+        [566, ""],
+        [567, "if state == nil {"],
+        [568, "  state = http3_create_request(owner, wire)"],
+        [569, "  if state == nil {"],
+        [570, "    return .Failed"],
+        [571, "  }"],
+        [572, "  wire.user_data = state"],
+        [573, "}"],
+        [600, "      response = call_request_handler(task, owner.config.handler, owner.config.handler_data)"]
       ], [
-        [0, 547, "Read the Saba request state attached to this HTTP/3 exchange. On the first poll, the pointer is empty."],
-        [0.34, 550, "Create the server-side request state for this new HTTP/3 exchange."],
-        [0.78, 582, "Call the configured handler for this HTTP/3 request and save the response it returns."]
+        [0, 565, "Read the Saba request state attached to this HTTP/3 exchange. On the first poll, the pointer is empty."],
+        [0.34, 568, "Create the server-side request state for this new HTTP/3 exchange."],
+        [0.78, 600, "Call the configured handler for this HTTP/3 request and save the response it returns."]
       ]
     ),
-    "html": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[886, "serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {"], [888, "    denial, allowed := authorize(request)"], [895, "    if selected := select_language(request); selected in doc.variants {"], [902, "    policy = .Private_No_Store if doc.config.authorize != nil else .No_Store"], [916, "  return assets.prepared_representation_response(request, &rep, policy, vary)"]], [[0, 886, "serve_prepared_pages matched /inbox to a compiled document of the active build."], [0.25, 888, "Run the page’s authorize callback first, when it has one. This example has none."], [0.5, 895, "Pick the language variant the application selects; otherwise the first, English."], [0.8, 916, "Send the prepared bytes with no-store. “Inbox” and the reload link work before any script runs."]]),
-    "module-request": program("Browser", "Compiled page document", "inbox.html", "#client-document", [[1, ""]], [[0, 1, "The parser meets four modulepreload links and the entry script, and requests all of them at once."]]),
-    "module": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[860, "serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {"], [867, "  path, valid := document_path(request.path, request.allocator)"], [868, "  rep, found := cache.build.files[path]"], [877, "        .Not_Found,"], [883, "  return assets.prepared_representation_response(request, &rep, .Immutable), true"]], [[0, 867, "Requests under /__saba/build/ reach serve_build_asset. Decode the path, generation included."], [0.3, 868, "Look up the exact bytes this generation serves. A newer build never answers an older URL."], [0.6, 883, "Return them as immutable. A generation this process does not hold answers 404 with no-store instead."]]),
-    "runtime": generated([1, 2], [[0, 1, "The view imports Saba’s runtime from the same generation. It was preloaded, so linking costs no round trip."]]),
-    "bind": program("Browser", "Repository source", "src/pages/template-entry.js", "../src/pages/template-entry.js", [[8, "export function startPage(generation, route, locale, attach) {"], [11, "  if (!host || host.dataset.generation !== generation || host.dataset.route !== route ||"], [12, "      document.documentElement.lang !== locale || !recovery) throw new Error(\"Incompatible page document.\");"], [24, "    dispose = attach(host, {params: Object.freeze(params)});"], [26, "    // The static document stays as served. It is no longer waiting for anything."], [28, "    recovery.hidden = false;"], [33, "  host.removeAttribute(\"data-saba-pending\");"], [34, "  recovery.hidden = true;"]], [[0, 11, "startPage checks that the document’s generation, route and language match this entry."], [0.25, 24, "attach() resolves every numbered target, runs the component’s setup and stages its first writes."], [0.58, 28, "If anything fails, the served document stays as it is and the reload link appears."], [0.94, 33, "On success the staged writes are committed, the host stops being pending, and effects start."]]),
-    "fetch": program("Browser", "Repository source", "src/modules/dom.js", "../src/modules/dom.js", [[1695, "export async function api("], [1697, "  { method = \"GET\", body, abort, messages = {} } = {},"], [1699, "  const controller = new AbortController();"], [1708, "  const timeout = setTimeout(() => controller.abort(), 20000);"], [1711, "    const response = await fetch(path, {"], [1713, "      credentials: \"same-origin\","], [1714, "      cache: \"no-store\","], [1720, "      signal: controller.signal,"]], [[0, 1697, "The component’s effect starts after activation and calls api(\"/api/unread\") with its abort signal."], [0.27, 1708, "Abort the request if no response arrives within 20 seconds."], [0.52, 1711, "Send the same-origin GET without the HTTP cache and wait for the response headers."]]),
+    "html": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[1050, "serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {"], [1052, "    denial, allowed := authorize(doc.config.data, request)"], [1072, "    if selected := select_language(doc.config.data, request); selected in doc.variants {"], [1079, "    policy = .Private_No_Store if doc.config.authorize != nil else .No_Store"], [1093, "  return assets.prepared_representation_response(request, &rep, policy, vary)"]], [[0, 1050, "serve_prepared_pages matched /inbox to a compiled document of the active build."], [0.25, 1052, "Run the page’s authorize callback first, when it has one. This example has none."], [0.5, 1072, "Pick the language variant the application selects; otherwise the first, English."], [0.8, 1093, "Send the prepared bytes with no-store. “Inbox” and the reload link work before any script runs."]]),
+    "module-request": program("Browser", "Compiled page document", "inbox.html", "#client-document", [[1, ""]], [[0, 1, "The parser meets the recovery stylesheet and the entry script, and requests both. The bundle imports no other file, so the document has no modulepreload links."]]),
+    "module": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[1027, "serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {"], [1034, "  path, valid := document_path(request.path, request.allocator)"], [1035, "  rep, found := cache.build.files[path]"], [1041, "        .Not_Found,"], [1047, "  return assets.prepared_representation_response(request, &rep, .Immutable), true"]], [[0, 1034, "Requests under /__saba/build/ reach serve_build_asset. Decode the path, generation included."], [0.3, 1035, "Look up the exact bytes this generation serves. A newer build never answers an older URL."], [0.6, 1047, "Return them as immutable. A generation this process does not hold answers 404 with no-store instead."]]),
+    "runtime": generated([1, 2, 3], [[0, 1, "The view imports Saba’s runtime by its build key. The bundler put both in entry-0-0.mjs, so no request follows."], [0.5, 3, "http.js is in the same file, reached as a namespace object."]]),
+    "bind": program("Browser", "Repository source", "src/pages/template-entry.js", "../src/pages/template-entry.js", [[24, "export function startPage(generation, route, locale, attach) {"], [28, "    reveal(document.querySelector(\"[data-saba-recover]\"));"], [33, "function start(generation, route, locale, attach) {"], [36, "  if (!host || host.dataset.generation !== generation || host.dataset.route !== route ||"], [37, "      document.documentElement.lang !== locale || !recovery) throw new Error(\"Incompatible page document.\");"], [63, "    dispose = attach(host, {params: Object.freeze(params), data});"], [65, "    // The static document stays as served. It is no longer waiting for anything."], [72, "  host.removeAttribute(\"data-saba-pending\");"], [73, "  recovery.hidden = true;"]], [[0, 36, "startPage checks that the document’s generation, route and language match this entry."], [0.25, 63, "attach() resolves every numbered target, runs the component’s setup and stages its first writes."], [0.58, 28, "If anything fails, the served document stays as it is and the reload link appears. The error is rethrown, so report.js, imported on the first line of this file, posts it to /__saba/errors unless client_errors.disabled turned reports off."], [0.94, 72, "On success the staged writes are committed, the host stops being pending, and effects start."]]),
+    "fetch": program("Browser", "Repository source", "src/modules/http.js", "../src/modules/http.js", [[31, "export function get(url, options = {}) {"], [32, "  return send(\"GET\", url, undefined, options);"], [37, "export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {"], [39, "  const controller = new AbortController();"], [42, "  signal?.addEventListener(\"abort\", cancel, { once: true });"], [43, "  const timer = Number.isFinite(timeoutMs)"], [44, "    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)"], [53, "    const response = await fetch(url, {"], [55, "      credentials: \"same-origin\","], [56, "      cache: \"no-store\","], [59, "      signal: controller.signal,"]], [[0, 31, "The component’s effect starts after activation and calls http.get(\"/api/unread\") with its abort signal."], [0.27, 44, "Abort the request if no response arrives within DEFAULT_TIMEOUT_MS, 20 seconds."], [0.52, 53, "Send the same-origin GET without the HTTP cache and wait for the response headers."]]),
     "lookup": program(
       "Saba server", "Example code", "inbox_handler.odin",
       "", [
@@ -2667,29 +2643,29 @@ const tracePrograms = (() => {
     "defer.surf": program(
       "Saba server", "Repository source", "src/upstream/response.odin",
       "../src/upstream/response.odin", [
-        [207, "state.dispatcher, state.build, state.lease = d, build, lease"],
-        [208, "handle, cause := surf.client_submit(d.client, outbound, deadline)"],
-        [209, "if cause.kind != .None {"],
-        [210, "  dispose(state)"],
-        [211, "  return {status = failure_status(cause)}"],
-        [212, "}"],
-        [213, "state.handle = handle"],
-        [214, "sync.lock(&d.mu)"],
-        [215, "slot := &d.slots[handle.slot]"],
-        [229, "return {deferred = {data = state, poll = poll, drop = drop, timeout = timeout}}"],
-        [319, "poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],
-        [323, "  if !state.complete {"],
-        [328, "    if state.wake == (async.Signal{}) {"],
-        [330, "      state.wake, ok = async.signal_retain(io.wake)"],
-        [336, "    sync.unlock(&d.mu)"],
-        [337, "    return {}, .Waiting"]
+        [206, "state.dispatcher, state.build, state.lease = d, build, lease"],
+        [207, "handle, cause := surf.client_submit(d.client, outbound, deadline)"],
+        [208, "if cause.kind != .None {"],
+        [209, "  dispose(state)"],
+        [210, "  return {status = failure_status(cause)}"],
+        [211, "}"],
+        [212, "state.handle = handle"],
+        [213, "sync.lock(&d.mu)"],
+        [214, "slot := &d.slots[handle.slot]"],
+        [228, "return {deferred = {data = state, poll = poll, drop = drop, timeout = timeout}}"],
+        [318, "poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],
+        [322, "  if !state.complete {"],
+        [327, "    if state.wake == (async.Signal{}) {"],
+        [329, "      state.wake, ok = async.signal_retain(io.wake)"],
+        [335, "    sync.unlock(&d.mu)"],
+        [336, "    return {}, .Waiting"]
       ], [
-        [0, 207, "Keep the completion dispatcher, response builder and request lease together."],
-        [0.25, 208, "Submit outbound HTTP with a deadline. Surf can make progress on its own runtime."],
-        [0.55, 213, "Save the returned handle so this exchange can retrieve or cancel its upstream request."],
-        [0.78, 229, "Return the deferred continuation. The response owner can resume it when completion is published."],
-        [0.88, 330, "On the first owner poll, retain its wake signal for the dispatcher to use when Surf finishes."],
-        [0.96, 337, "Tell core this response is waiting. The connection worker can now run another exchange."]
+        [0, 206, "Keep the completion dispatcher, response builder and request lease together."],
+        [0.25, 207, "Submit outbound HTTP with a deadline. Surf can make progress on its own runtime."],
+        [0.55, 212, "Save the returned handle so this exchange can retrieve or cancel its upstream request."],
+        [0.78, 228, "Return the deferred continuation. The response owner can resume it when completion is published."],
+        [0.88, 329, "On the first owner poll, retain its wake signal for the dispatcher to use when Surf finishes."],
+        [0.96, 336, "Tell core this response is waiting. The connection worker can now run another exchange."]
       ]
     ),
     "defer.pool": program(
@@ -2745,32 +2721,32 @@ const tracePrograms = (() => {
     "resume.surf": program(
       "Saba server", "Repository source", "src/upstream/response.odin",
       "../src/upstream/response.odin", [
-        [273, "d.pending -= 1"],
-        [274, "state.complete = true"],
-        [275, "abandoned := state.abandoned"],
-        [276, "wake, _ := async.signal_retain(state.wake)"],
-        [277, "sync.unlock(&d.mu)"],
-        [279, "if abandoned {"],
-        [280, "  _ = surf.client_release(d.client, handle)"],
-        [281, "  dispose(state)"],
-        [282, "} else {"],
-        [283, "  _ = async.signal_wake(wake)"],
-        [284, "}"],
-        [285, "async.signal_release(&wake)"],
-        [319, "poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],
-        [340, "  source: surf.Response"],
-        [341, "  cause := surf.client_take(d.client, state.handle, &source)"],
-        [346, "  defer surf.response_destroy(&source)"],
-        [347, "  result, ok := state.build(&source, io.allocator)"],
-        [352, "  return result, .Ready"]
+        [272, "d.pending -= 1"],
+        [273, "state.complete = true"],
+        [274, "abandoned := state.abandoned"],
+        [275, "wake, _ := async.signal_retain(state.wake)"],
+        [276, "sync.unlock(&d.mu)"],
+        [278, "if abandoned {"],
+        [279, "  _ = surf.client_release(d.client, handle)"],
+        [280, "  dispose(state)"],
+        [281, "} else {"],
+        [282, "  _ = async.signal_wake(wake)"],
+        [283, "}"],
+        [284, "async.signal_release(&wake)"],
+        [318, "poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],
+        [339, "  source: surf.Response"],
+        [340, "  cause := surf.client_take(d.client, state.handle, &source)"],
+        [345, "  defer surf.response_destroy(&source)"],
+        [346, "  result, ok := state.build(&source, io.allocator)"],
+        [351, "  return result, .Ready"]
       ], [
-        [0, 273, "Subtract the completed upstream request from the dispatcher’s pending count."],
-        [0.2, 274, "Mark this request complete so its continuation can retrieve the result."],
-        [0.4, 276, "Retain the downstream owner’s wake signal across the notification."],
-        [0.52, 283, "Signal the downstream owner to poll its continuation again. That poll can now collect the upstream result."],
-        [0.72, 341, "On the next owner poll, take the completed HTTP response from Surf using the saved handle."],
-        [0.84, 347, "Pass the upstream response and the request allocator to the application’s response builder."],
-        [0.96, 352, "Return the built downstream response to core and mark the poll ready."]
+        [0, 272, "Subtract the completed upstream request from the dispatcher’s pending count."],
+        [0.2, 273, "Mark this request complete so its continuation can retrieve the result."],
+        [0.4, 275, "Retain the downstream owner’s wake signal across the notification."],
+        [0.52, 282, "Signal the downstream owner to poll its continuation again. That poll can now collect the upstream result."],
+        [0.72, 340, "On the next owner poll, take the completed HTTP response from Surf using the saved handle."],
+        [0.84, 346, "Pass the upstream response and the request allocator to the application’s response builder."],
+        [0.96, 351, "Return the built downstream response to core and mark the poll ready."]
       ]
     ),
     "resume.pool": program(
@@ -2798,9 +2774,9 @@ const tracePrograms = (() => {
         [0.96, 148, "Return the built response and mark this deferred poll ready for core."]
       ]
     ),
-    "data": program("Browser", "Repository source", "src/modules/dom.js", "../src/modules/dom.js", [[1723, "    const data = isJsonResponse(response) ? await response.json() : null;"], [1725, "    if (abort?.aborted) throw abort.reason;"], [1727, "    if (!response.ok) {"], [1736, "      throw error;"], [1737, "    }"], [1739, "    return data;"]], [[0, 1723, "The response is JSON, so read and parse its body."], [0.5, 1725, "If the effect was cleaned up meanwhile, its abort signal ends the call here."], [0.73, 1727, "A 200 skips the error branch."], [0.95, 1739, "Return the object. The effect’s then() writes data.unread into the signal."]]),
-    "patch": generated([23, 34], [[0, 23, "The signal now holds 2, so the computed label becomes “2 unread”."], [0.26, 23, "An equal result would stop here: computed values only notify readers when the value changes."], [0.55, 34, "The binding created by __sabaAttach owns the range between the paragraph’s comment markers."], [0.95, 34, "Write the text into that range. The heading’s node is never touched."]]),
-    "message": generated([29, 30, 23, 34], [[0, 30, "An inbox-message event arrives in this document."], [0.04, 29, "Increment unread. Its readers are marked for checking."], [0.41, 23, "The computed label reads the new count."], [0.68, 23, "The new label differs from the one on screen, so the binding continues."], [0.89, 34, "Replace the text in the same range. The heading stays in place."]]),
+    "data": program("Browser", "Repository source", "src/modules/http.js", "../src/modules/http.js", [[61, "    const json = response.headers.get(\"Content-Type\")?.includes(\"application/json\");"], [65, "        data = await response.json();"], [71, "    if (signal?.aborted) return result({ status: \"cancelled\", reason: signal.reason });"], [72, "    if (!response.ok) {"], [73, "      return result({ status: \"rejected\", httpStatus: response.status, code: data?.error, data });"], [74, "    }"], [75, "    return result({ status: \"ok\", httpStatus: response.status, data });"]], [[0, 65, "The response is JSON, so read and parse its body."], [0.5, 71, "If the effect was cleaned up meanwhile, its abort signal makes the result cancelled."], [0.73, 72, "A 200 skips the rejected branch."], [0.95, 75, "Return an ok result. The effect’s then() checks result.status and writes result.data.unread into the signal."]]),
+    "patch": generated([26, 39], [[0, 26, "The signal now holds 2, so the computed label becomes “2 unread”."], [0.26, 26, "An equal result would stop here: computed values only notify readers when the value changes."], [0.55, 39, "The binding created by __sabaAttach owns the range between the paragraph’s comment markers."], [0.95, 39, "Write the text into that range. The heading’s node is never touched."]]),
+    "message": generated([34, 35, 26, 39], [[0, 35, "An inbox-message event arrives in this document."], [0.04, 34, "Increment unread. Its readers are marked for checking."], [0.41, 26, "The computed label reads the new count."], [0.68, 26, "The new label differs from the one on screen, so the binding continues."], [0.89, 39, "Replace the text in the same range. The heading stays in place."]]),
   };
 })();
 
@@ -2808,7 +2784,7 @@ function traceProgram(frame, state) {
   if (frame.key === 'author') return authorProgram(state.heading);
   if (frame.key === 'module-request') {
     const source = tracePrograms['module-request'];
-    const line = '<script type="module" src="' + planAsset(state.heading, '__saba/entry-0-0.js') + '"><\/script>';
+    const line = '<script type="module" src="' + planAsset(state.heading, 'entry-0-0.mjs') + '"><\/script>';
     return {...source, lines:[{n:1, text:line}]};
   }
   if (frame.key === "open") {
@@ -2829,72 +2805,72 @@ const checkoutStages = [
     phase: "Startup",
     title: "Read the page module",
     file: "src/modules/modules.odin",
-    lines: [[510, "    relative := file.fullpath[len(root) + 1:]"], [511, "    is_jsx := strings.has_suffix(relative, \".jsx\")"], [524, "    url := relative"], [525, "    if is_jsx {"], [526, "      url = fmt.aprintf(\"%s.js\", relative[:len(relative) - 4], allocator = allocator)"], [527, "    }"], [539, "    source, read := assets.read_limited(resolved, max(1, min(l.max_file_bytes, remaining)), allocator)"], [554, "    output := string(source)"], [555, ""], [557, "      javascript, transform_error := transform_jsx(output, resolved, allocator)"]],
-    stops: [[511, "Recognize the .jsx suffix on pages/inbox.jsx while walking the module directory.", "input", "inbox.jsx"], [526, "Publish this source under a .js URL so the browser can import it as a module.", "cache", "key: inbox.js"], [539, "Read the JSX source within the mount’s size limits at startup.", "input", "source bytes"], [557, "Call Saba’s JSX transform with those bytes and the resolved path.", "transform", "transform_jsx", "scan"]]
+    lines: [[257, "    relative := file.fullpath[len(root) + 1:]"], [258, "    is_jsx := strings.has_suffix(relative, \".jsx\")"], [271, "    url := relative"], [272, "    if is_jsx {"], [273, "      url = fmt.aprintf(\"%s.js\", relative[:len(relative) - 4], allocator = allocator)"], [274, "    }"], [286, "    source, read := assets.read_limited(resolved, max(1, min(l.max_file_bytes, remaining)), allocator)"], [311, "    if !store_module(cache, url, string(source), resolved, is_jsx, l, counts, allocator) {"]],
+    stops: [[258, "Recognize the .jsx suffix on pages/inbox.jsx while walking the module mount.", "input", "inbox.jsx"], [273, "Name the module inbox.js. Pages import it by the mount prefix and that name; it gets no URL of its own.", "cache", "key: inbox.js"], [286, "Read the JSX source within the mount’s size limits at startup.", "input", "source bytes"], [311, "Hand those bytes and the resolved path to store_module, which calls Saba’s JSX transform.", "transform", "transform_jsx", "scan"]]
   },
   {
     key: "checkout-transform",
     phase: "Startup",
     title: "Turn JSX into JavaScript",
     file: "src/jsx/jsx.odin",
-    lines: [[396, "transform_jsx :: proc("], [404, "  page, failure := compile_module(source, file, false, allocator, nil, source_map)"], [460, "  k.parse_job_run(&job)"], [529, "      strings.write_string(&result, \"import { \")"], [537, "    fmt.sbprintf(&result, \" } from \\\"%s\\\";\\n\", JSX_RUNTIME_URL)"], [546, "  strings.write_string(&result, strings.to_string(p.output))"], [547, "  page.javascript = strings.to_string(result)"]],
-    stops: [[404, "transform_jsx compiles the module without template extraction.", "transform", "compile_module"], [460, "Kessel parses the module; each JSX element becomes a call to the runtime factory.", "transform", "JSX → JS calls"], [529, "Start the import of the runtime helpers this module uses.", "transform", "helper import"], [546, "Append the rewritten module body after that import.", "transform", "JS module"], [547, "The JavaScript goes back to the module preparer. The markup will be built in the browser.", "transform", "JS returned"]]
+    lines: [[396, "transform_jsx :: proc("], [404, "  page, failure := compile_module(source, file, false, allocator, nil, source_map)"], [461, "  k.parse_job_run(&job)"], [534, "      strings.write_string(&result, \"import { \")"], [542, "    fmt.sbprintf(&result, \" } from \\\"%s\\\";\\n\", JSX_RUNTIME_URL)"], [551, "  strings.write_string(&result, strings.to_string(p.output))"], [552, "  page.javascript = strings.to_string(result)"]],
+    stops: [[404, "transform_jsx compiles the module without template extraction.", "transform", "compile_module"], [461, "Kessel parses the module; each JSX element becomes a call to the runtime factory.", "transform", "JSX → JS calls"], [534, "Start the import of the runtime helpers this module uses.", "transform", "helper import"], [551, "Append the rewritten module body after that import.", "transform", "JS module"], [552, "The JavaScript goes back to the module preparer. The markup will be built in the browser.", "transform", "JS returned"]]
   },
   {
     key: "checkout-cache",
     phase: "Startup",
-    title: "Cache the generated module",
+    title: "Hold the compiled module",
     file: "src/modules/modules.odin",
-    lines: [[557, "      javascript, transform_error := transform_jsx(output, resolved, allocator)"], [570, "      output = javascript"], [578, "    key, key_error := strings.clone(url, allocator)"], [586, "    cache.files[key], extra = assets.prepare_encoded_representation("], [587, "      transmute([]u8)output,"], [588, "      \"text/javascript; charset=utf-8\","]],
-    stops: [[570, "Use the transformed JavaScript as the file’s bytes.", "cache", "JS bytes"], [578, "Own a copy of the public module key.", "cache", "inbox.js"], [586, "Store the prepared (and precompressed) representation under inbox.js.", "cache", "cached"]]
+    lines: [[412, "    javascript, transform_error := transform_jsx(output, name, allocator)"], [434, "    output = javascript"], [442, "  key, key_error := strings.clone(url, allocator)"], [449, "  cache.files[key] = output"]],
+    stops: [[434, "Use the transformed JavaScript as the module’s text.", "cache", "JS text"], [442, "Own a copy of the module key.", "cache", "inbox.js"], [449, "Store the text under inbox.js. The mount is build input only: nothing serves it.", "cache", "build input"]]
   },
   {
     key: "checkout-prepare",
     phase: "Startup",
-    title: "Prepare the page shell",
-    file: "src/pages/pages.odin",
-    lines: [[203, "  for route, module_url in cache.modules {"], [204, "    html := page_html(cache.shell, module_url, allocator, route)"], [205, "    cache.routes[route], _ = assets.prepare_encoded_representation("], [206, "      transmute([]u8)html,"], [224, "    `\u003cscript type=\"module\" src=\"%s\" data-page=\"%s\"%s>\u003c/script>`,"], [225, "    modules.PAGE_ENTRY_URL,"], [226, "    page_attribute(module_url, allocator),"], [230, "  html, _ := strings.replace_all(shell, \"\u003c!--saba:page-->\", entry, allocator)"]],
-    stops: [[203, "For each page route, take its module URL.", "shell", "/inbox → inbox.js"], [224, "Build the entry script tag that names the page module.", "shell", "page-entry script"], [205, "Store the shell with that tag as the prepared HTML for /inbox.", "shell", "cached /inbox"]]
+    title: "Bundle the page into its shell",
+    file: "src/pages/build.odin",
+    lines: [[740, "  at := strings.index(cache.shell, marker)"], [751, "    start := fmt.aprintf(\"/__saba/legacy-%d.js\", n)"], [753, "    linker.input[start] = fmt.aprintf("], [754, "      \"import {{startLegacyPage}} from %s;\\nimport * as page from %s;\\nstartLegacyPage(page);\", "], [760, "    configs[route] = {path = route, variants = variants, revalidate = true}"], [761, "    if !link_module(linker, start) {"], [775, "        head = cache.shell[:head_end], "], [776, "        body = cache.shell[head_end:at], "], [777, "        tail = cache.shell[at + len(marker):], "], [778, "        script_attributes = fmt.aprintf("], [779, "          ` data-saba-page data-generation=\"%s\" data-route=\"%s\"%s`, "]],
+    stops: [[751, "Name an entry for /inbox: /__saba/legacy-0.js.", "shell", "/inbox → legacy-0"], [754, "Write the entry: import startLegacyPage from the page entry, import the page module as a namespace, and pass it on.", "shell", "entry written"], [761, "Link the entry. An import that resolves to nothing fails the build, or the route answers 503 under isolate_page_failures.", "shell", "entry linked"], [775, "Split the shell at \u003c/head> and at \u003c!--saba:page-->. Preloads close the head, and the entry script stands at the marker. Kessel then bundles this entry with every other page.", "shell", "shell split"], [779, "The script carries the generation, the route and data-saba-report. The inbox bundle is one file, legacy-0.mjs, so the head gains no preloads.", "shell", "document ready"]]
   },
   {
     key: "checkout-serve",
     phase: "Server",
-    title: "Serve the prepared shell",
+    title: "Serve the shell document",
     file: "src/pages/pages.odin",
-    lines: [[235, "serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: bool) -> (Response, bool) {"], [244, "    if pattern, found := matched_page(cache, request, path); found {"], [249, "        prepared := cache.routes[pattern]"], [250, "        return assets.prepared_representation_response(request, &prepared), true"]],
-    stops: [[235, "The browser asks for /inbox.", "shell", "GET /inbox"], [244, "Match the path against the prepared page routes.", "shell", "route matched"], [250, "Return the prepared shell bytes.", "shell", "200 · #app + script"]]
+    lines: [[208, "serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: bool) -> (Response, bool) {"], [216, "  pattern, found := matched_page(cache, request, path)"], [220, "  doc, built := cache.build.documents[pattern]"], [224, "  return serve_document(request, doc, development), true"]],
+    stops: [[208, "The browser asks for /inbox.", "shell", "GET /inbox"], [216, "Match the path against the documents of the active build.", "shell", "route matched"], [224, "serve_document returns the shell with no-cache and an ETag, so the browser revalidates it.", "shell", "200 · #app + script"]]
   },
   {
     key: "checkout-bootstrap",
     phase: "Browser",
-    title: "Load the runtime",
+    title: "Evaluate the bundle",
     file: "src/modules/page-entry.js",
-    lines: [[1, "import { mount } from '/__saba/dom.js';"]],
-    stops: [[1, "The entry module imports mount from /__saba/dom.js.", "module", "dom.js loaded"]]
+    lines: [[1, "import { mount } from '/__saba/dom.js';"], [2, "import '/__saba/report.js';"]],
+    stops: [[1, "The bundle starts with the runtime. dom.js is in the same file, so nothing more is fetched.", "module", "dom.js evaluated"], [2, "report.js comes next: while the script carries data-saba-report, uncaught errors go to POST /__saba/errors.", "module", "report.js evaluated"]]
   },
   {
     key: "checkout-entry",
     phase: "Browser",
-    title: "Load the page module",
+    title: "Start the page module",
     file: "src/modules/page-entry.js",
-    lines: [[3, "const entry = document.querySelector('script[data-page]');"], [36, "  const { default: Page, title } = await import(entry.dataset.page);"], [37, "  if (typeof Page !== 'function' || typeof title !== 'string') throw new Error('Pages must export a default component and a title.');"], [38, "  document.title = title;"], [39, "  const dispose = mount(document.getElementById('app'), Page, {params: Object.freeze(params)});"]],
-    stops: [[3, "Find the script element that names the page module.", "shell", "#app + script"], [36, "Import the module named by data-page and read its default component and title.", "module", "import pending", "load"], [37, "Check the exports before mounting. This example exports a function and the title Inbox.", "module", "exports valid"], [38, "Set the document title from the module export.", "shell", "title: Inbox"], [39, "Pass #app, the Page function and the route parameters to mount().", "dom", "mount(#app)", "mount"]]
+    lines: [[6, "const entry = document.querySelector('script[data-saba-page]');"], [41, "export function startLegacyPage(page) {"], [44, "    const { default: Page, title } = page;"], [45, "    if (typeof Page !== 'function' || typeof title !== 'string') throw new Error('Pages must export a default component and a title.');"], [46, "    document.title = title;"], [47, "    const dispose = mount(document.getElementById('app'), Page, {params: Object.freeze(routeParams())});"]],
+    stops: [[6, "Find the script element that carries the route.", "shell", "#app + script"], [41, "The bundle’s last statement calls startLegacyPage with the page module’s namespace. No import happens at run time.", "module", "page module"], [44, "Read the default component and the title from that namespace.", "module", "Page + title"], [45, "Check the exports before mounting. This example exports a function and the title Inbox.", "module", "exports valid"], [46, "Set the document title from the module export.", "shell", "title: Inbox"], [47, "Pass #app, the Page function and the route parameters to mount().", "dom", "mount(#app)", "mount"]]
   },
   {
     key: "checkout-mount",
     phase: "Browser",
     title: "Mount real DOM nodes",
     file: "src/modules/dom.js",
-    lines: [[1525, "export function mount(parent, Component, properties = {}) {"], [1526, "  parent = resolveElement(parent);"], [1528, "  const content = document.createDocumentFragment();"], [1529, "  withContext(activeScope, parent, () => append(content, jsx(Component, properties)));"], [1531, "  const nodes = [...content.childNodes];"], [1533, "  parent.append(content);"], [1534, "  activate(nodes);"], [1536, "  let disposed = false;"], [1538, "  return () => {"]],
-    stops: [[1526, "Resolve the existing #app element as the mount parent.", "dom", "#app · empty"], [1528, "Allocate a detached DocumentFragment for the new page.", "dom", "empty fragment"], [1529, "Run the component through jsx() in its own scope and append its nodes to the fragment.", "dom", "fragment › h1"], [1531, "Keep references to the new root nodes for activation and disposal.", "dom", "roots: [h1]"], [1533, "Append the fragment into #app. The heading becomes visible here, after the script ran.", "dom", "#app › h1 Inbox"], [1534, "Activate the mounted nodes; their scope now follows the page lifecycle.", "dom", "#app › h1 Inbox"]]
+    lines: [[1736, "export function mount(parent, Component, properties = {}) {"], [1737, "  parent = resolveElement(parent);"], [1739, "  const content = document.createDocumentFragment();"], [1740, "  withContext(activeScope, parent, () => append(content, jsx(Component, properties)));"], [1742, "  const nodes = [...content.childNodes];"], [1744, "  parent.append(content);"], [1745, "  activate(nodes);"], [1747, "  let disposed = false;"], [1749, "  return () => {"]],
+    stops: [[1737, "Resolve the existing #app element as the mount parent.", "dom", "#app · empty"], [1739, "Allocate a detached DocumentFragment for the new page.", "dom", "empty fragment"], [1740, "Run the component through jsx() in its own scope and append its nodes to the fragment.", "dom", "fragment › h1"], [1742, "Keep references to the new root nodes for activation and disposal.", "dom", "roots: [h1]"], [1744, "Append the fragment into #app. The heading becomes visible here, after the script ran.", "dom", "#app › h1 Inbox"], [1745, "Activate the mounted nodes; their scope now follows the page lifecycle.", "dom", "#app › h1 Inbox"]]
   },
   {
     key: "checkout-lifecycle",
     phase: "Browser",
     title: "Register page cleanup",
     file: "src/modules/page-entry.js",
-    lines: [[38, "  document.title = title;"], [39, "  const dispose = mount(document.getElementById('app'), Page, {params: Object.freeze(params)});"], [40, "  addEventListener('pagehide', (event) => { if (!event.persisted) dispose(); });"]],
-    stops: [[40, "Dispose on pagehide unless the browser keeps the page in its back-forward cache.", "scope", "pagehide registered"]]
+    lines: [[46, "    document.title = title;"], [47, "    const dispose = mount(document.getElementById('app'), Page, {params: Object.freeze(routeParams())});"], [48, "    addEventListener('pagehide', (event) => { if (!event.persisted) dispose(); });"]],
+    stops: [[48, "Dispose on pagehide unless the browser keeps the page in its back-forward cache.", "scope", "pagehide registered"]]
   }
 ];
 for (const stage of checkoutStages) {
@@ -2917,7 +2893,7 @@ function makeCheckoutTrace() {
     duration += length;
     const travels = [];
     const receipts = stops.map(stop => ({at:stop.at, changes:{[stop.slot]:stop.value}}));
-    // This example opens a fresh document with an uncached page module.
+    // This example opens a fresh document; its page bundle is not cached yet.
     if (stage.key === 'checkout-serve') {
       const returned = stops.at(-1).at;
       travels.push({edge:'deliver',start:returned,end:.82},
@@ -2926,19 +2902,9 @@ function makeCheckoutTrace() {
       receipts.push({at:0,changes:{pageRequested:true}},
                     {at:.82,changes:{served:true, entryRequested:true, shell:'#app + script'}},
                     {at:1,changes:{entryReceived:true}});
-    } else if (stage.key === 'checkout-bootstrap') {
-      travels.push({edge:'request',start:0,end:.40},{edge:'deliver',start:.48,end:.95});
-      receipts.push({at:0,changes:{runtimeRequested:true}},
-                    {at:.95,changes:{runtimeReceived:true}});
-    } else if (stage.key === 'checkout-entry') {
-      const begin = stops.find(stop => stop.n === 36).at;
-      const end = stops.find(stop => stop.n === 37).at;
-      const middle = (begin + end) / 2;
-      travels.push({edge:'request',start:begin,end:middle}, {edge:'deliver',start:middle,end});
-      receipts.splice(2,0,{at:end,changes:{module:'Page + title'}});
     } else if (stage.key === 'checkout-mount') {
-      receipts.push({at:stops.find(stop => stop.n === 1529).at, changes:{scope:'created'}},
-                    {at:stops.find(stop => stop.n === 1534).at, changes:{scope:'active'}});
+      receipts.push({at:stops.find(stop => stop.n === 1740).at, changes:{scope:'created'}},
+                    {at:stops.find(stop => stop.n === 1745).at, changes:{scope:'active'}});
     }
     return {key:stage.key, checkout:true, phase:stage.phase, title:stage.title,
       start, end:duration, length, travels, receipts};
@@ -3080,7 +3046,7 @@ checkout: [
       wire("ck-deliver","M379 98V111Q379 116 373 116H81Q76 116 76 121V144"),
       wire("ck-load","M138 170H160"), wire("ck-mount","M292 170H313"),
       slot("input",10,45,128,"Page source"), slot("transform",163,45,129,"JSX transform"),
-      slot("cache",315,45,134,"Server cache"), slot("shell",10,146,128,"Document"),
+      slot("cache",315,45,134,"Module mount"), slot("shell",10,146,128,"Document"),
       slot("module",163,146,129,"Page module"), slot("dom",315,146,134,"DOM tree"),
       '<g class="u-unit" data-unit="scope"><rect class="u-outline" x="163" y="200" width="286" height="18" rx="4"/>' +
       '<text class="u-title" data-unit-title="scope" x="170" y="213">Page lifecycle</text>' +
@@ -3112,11 +3078,11 @@ checkout: [
       slot("previous",10,146,202,"Page context"), slot("connection",247,146,202,"Transport")
     ].join(""),
     clientIO: [
-      caption(12,24,"Caller"), caption(160,24,"Async helper"), caption(318,24,"Response"),
+      caption(12,24,"Caller"), caption(160,24,"Request helper"), caption(318,24,"Response"),
       wire("api-call","M122 79H153"), wire("api-abort","M210 103V131"),
       wire("api-wait","M269 79H312"), wire("api-body","M379 103V131"),
       wire("api-write","M314 159H282Q271 159 262 170L251 182Q241 192 231 192H82Q68 192 68 179V168"),
-      slot("apiCaller",10,54,111,"Component"),slot("apiFrame",155,54,111,"api()"),
+      slot("apiCaller",10,54,111,"Component"),slot("apiFrame",155,54,111,"http.get()"),
       slot("abort",155,133,111,"Abort signal"),slot("promise",315,54,134,"fetch promise"),
       slot("json",315,133,134,"JSON body"),slot("apiSignal",10,132,111,"unread")
     ].join(""),
@@ -3195,7 +3161,7 @@ checkout: [
 
   function distribution(s,p,index) {
     value("sabaTag","tagged src/");
-    value("kesselTag","v0.22.0");
+    value("kesselTag","v0.23.0");
     value("installCall",s.installed?"installed":index===0?"read imports":index===1?"resolve pins":"install files");
     value("sabaPin",s.installed?"shared/saba":"empty",!s.installed,s.installed);
     value("kesselPin",s.installed?"shared/kessel":"empty",!s.installed,s.installed);
@@ -3208,31 +3174,31 @@ checkout: [
 
   function stage(s,p,index) {
     value("mounts",planBuild(s.heading));
-    value("prepare",s.staged?"complete":index===0?"staged":"checking");
+    value("prepare",s.staged?"complete":index===0?"staged":index===1?"linking":index===2?"bundling":"checking");
     value("modules",p>=.66?"verified bytes":index>=1?"validating":"staged",false);
     value("pages",s.staged?"new generation":"previous table",false,s.staged);
     return {
-      hot:index===0?["mounts","prepare"]:index===1?["prepare","modules"]:["pages"],
+      hot:index===0?["mounts","prepare"]:index<=3?["prepare","modules"]:["pages"],
       flows:[cargo("mount-init",0,.26,p),cargo("prepare-modules",.26,.66,p),cargo("prepare-pages",.67,.98,p)],
-      out:s.staged?"Publication switches the active route table. Retained asset URLs keep their original bytes.":index>=1?"Checking the full import closure and attachment metadata.":"Stage the candidate before changing any live routes."
+      out:s.staged?"Publication switches the active route table. Only this generation’s files are served; in development the previous one stays too.":index===2?"Kessel bundles every page entry at once into entry and chunk files.":index===3?"Each document gains its preload links and entry script.":index>=1?"Checking the full import closure and attachment metadata.":"Stage the candidate before changing any live routes."
     };
   }
 
   function navigation(s,f,p) {
     if (f.key === 'runtime') {
       value("initiator", "module loader");
-      value("networkRequest", planAsset(s.heading, "dom.js"));
-      value("ingress", s.runtimeReceived ? "200 · JavaScript" : p >= .4 ? "serving JS" : "requesting");
+      value("networkRequest", "none · in entry-0-0.mjs");
+      value("ingress", "nothing to serve");
       value("previous", s.heading + " rendered");
       value("connection", s.protocol);
-      return {hot:s.runtimeReceived ? ["previous"] : ["networkRequest","ingress"],
-        flows:[cargo("nav-ingress",0,.4,p)],
-        out:s.runtimeReceived ? "The browser can link the imported api function." : "The page module waits for its static dependency."};
+      return {hot:["initiator","previous"],
+        flows:[],
+        out:s.runtimeReceived ? "The runtime functions the view calls are in the same module scope." : "The loader evaluates the bundle it already holds."};
     }
     const health = f.key === "sibling-request";
     const module = f.key === "module-request";
     const arrived = p >= .95;
-    const target = health ? "/health" : module ? planAsset(s.heading, "inbox.js") : "/inbox";
+    const target = health ? "/health" : module ? planAsset(s.heading, "entry-0-0.mjs") : "/inbox";
     value("initiator", health ? "health client" : module ? "HTML parser" : "navigation");
     value("networkRequest", target);
     value("ingress", arrived ? "received" : "awaiting bytes", !arrived, arrived);
@@ -3254,7 +3220,7 @@ checkout: [
     const complete = !fetch && s.count !== null;
     const timerReady = !fetch || index >= 1;
     value("apiCaller", "/api/unread");
-    value("apiFrame", complete ? "returned" : s.decoded ? "check response" : issued ? "suspended" : "GET");
+    value("apiFrame", complete ? "returned" : s.decoded ? "check response" : issued ? "waiting" : "GET");
     value("abort", !timerReady ? "initializing" : !fetch && index >= 1 ? "checked" : "armed");
     value("promise", fetch ? issued ? "pending" : "unissued" : "fulfilled", !issued);
     value("json", s.decoded ? "{unread: 2}" : fetch ? "empty" : "reading body", fetch);
@@ -3263,10 +3229,10 @@ checkout: [
                       : complete ? ["json","apiSignal"] : index === 1 ? ["abort"] : index === 2 ? ["apiFrame"] : ["json"];
     const flows = fetch ? [cargo("api-call",0,.27,p),cargo("api-abort",.27,.52,p),cargo("api-wait",.52,.95,p)]
                         : [cargo("api-body",0,.50,p),cargo("api-write",.73,.95,p)];
-    const out = fetch ? (issued ? "fetch has suspended the helper while the unread request is outstanding."
+    const out = fetch ? (issued ? "The helper is waiting on fetch while the unread request is outstanding."
                        : timerReady ? "The abort timer is armed before the request is sent."
-                       : "The component calls the API helper with its default GET method.")
-                : complete ? "The helper returns the parsed JSON. The caller writes 2 into unread."
+                       : "The component calls http.get, which sends a GET through send().")
+                : complete ? "The helper returns an ok result. The caller writes its data.unread, 2, into unread."
                 : s.decoded ? "The browser has decoded the JSON and is validating the response."
                 : "The response headers are available. The browser is still reading the JSON body.";
     return {hot,flows,out};
@@ -3415,7 +3381,7 @@ function checkout(state, frame, progress, index) {
       compilerLens.render(state, frame, stop.index);
       text(output, frame.key === 'author' ? 'web/inbox.jsx in the project source tree.' :
         frame.key === 'parse' ? (stop.index === 0 ? 'web/inbox.jsx read from disk.' : 'JSX tree and source spans in build memory.') :
-        state.js ? 'inbox.html and ' + planAsset(state.heading, 'inbox.js') + ' are ready to stage.' :
+        state.js ? 'inbox.html and web/.saba-view-0-0.js are ready to link and bundle.' :
         state.html ? 'inbox.html ready. JavaScript emission is in progress.' : 'Building the client artifacts in memory.');
       return;
     }

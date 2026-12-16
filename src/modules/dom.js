@@ -1,7 +1,9 @@
 // JSX constructs real nodes once. Tracked bindings update their owning DOM positions.
 export const Fragment = Symbol("Fragment");
 let activeScope = null;
-const nodeScopes = new WeakMap();
+// The scopes rooted on a node: one scope, or a Set of several, kept on the
+// node itself.
+const scopesKey = Symbol("saba.scopes");
 const nodeRefs = new WeakMap();
 const references = new WeakMap();
 const styles = new Map();
@@ -9,7 +11,8 @@ const styles = new Map();
 // Work that ends when its node is removed: one item, or a Set of several,
 // kept on the node itself. An item is a function or has stop().
 const cleanupsKey = Symbol("saba.cleanups");
-const emptyTextChildren = new WeakMap();
+// An element's owned empty Text that normalize() may have detached.
+const emptyTextKey = Symbol("saba.emptyText");
 const rangeEnds = new WeakMap();
 const bindingType = Symbol("binding");
 const childType = Symbol("child");
@@ -48,9 +51,21 @@ export function watchSlotOwner(node, callback) {
 }
 
 function addRootOwner(node, scope) {
-  if (!nodeScopes.has(node)) nodeScopes.set(node, new Set());
-  nodeScopes.get(node).add(scope);
+  addNodeScope(node, scope);
   if (!scope.slotBinding) slotOwnerWatches.get(node)?.();
+}
+
+function addNodeScope(node, scope) {
+  const scopes = node[scopesKey];
+  if (scopes === undefined) node[scopesKey] = scope;
+  else if (scopes instanceof Set) scopes.add(scope);
+  else if (scopes !== scope) node[scopesKey] = new Set([scopes, scope]);
+}
+
+function removeNodeScope(node, scope) {
+  const scopes = node[scopesKey];
+  if (scopes === scope) node[scopesKey] = undefined;
+  else if (scopes instanceof Set) scopes.delete(scope);
 }
 
 // Generated attachment queues mutations until every instance has finished
@@ -236,7 +251,15 @@ function evaluate(node) {
   node.running = true;
   node.state = CLEAN;
   try {
-    return withContext(node.owner, node.position, node.callback);
+    const previousScope = activeScope, previousPosition = position;
+    activeScope = node.owner;
+    position = node.position;
+    try {
+      return node.run();
+    } finally {
+      activeScope = previousScope;
+      position = previousPosition;
+    }
   } finally {
     settleDeps(node);
     node.running = false;
@@ -494,6 +517,11 @@ class Computation {
     adopt(this, owner, target);
   }
 
+  run() {
+    const callback = this.callback;
+    return callback();
+  }
+
   stop() {
     if (this.disposed) return;
     this.disposed = true;
@@ -536,6 +564,11 @@ function subscribe(callback, target, user = false) {
 function track(callback, target, user = false) {
   const node = new Computation(callback, true, scopeHere(), target);
   node.user = user;
+  return runFirst(node);
+}
+
+// The first evaluation of a new effect, in a batch.
+function runFirst(node) {
   batchDepth++;
   let threw = false;
   try {
@@ -822,7 +855,7 @@ export function cloneInsertFn(parent, text, read) {
   anchor = null;
   try {
     if (text) appendText(parent, read);
-    else appendRange(parent, read, undefined, undefined, true);
+    else runFirst(new SoleRange(parent, read));
   } finally {
     position = savedPosition;
     anchor = savedAnchor;
@@ -950,10 +983,10 @@ function appendText(parent, read, claimedText = null) {
     // normalize() may have detached the sole empty Text. Keep that position
     // owned until the next nonempty value or a managed replacement.
     if (!value && !indexed) {
-      emptyTextChildren.set(parent, text);
+      parent[emptyTextKey] = text;
       indexed = true;
     } else if (value && indexed && (text.parentNode || !parent.firstChild)) {
-      emptyTextChildren.delete(parent);
+      parent[emptyTextKey] = undefined;
       indexed = false;
       if (!text.parentNode) parent.append(text);
     }
@@ -970,20 +1003,17 @@ function clearRange(start, end, errors) {
   }
 }
 
-// A range of children that follows read(). sole: the range is all of parent's
-// children, which the compiler proves nothing else writes, so it needs no
-// boundary comments. The functions it uses are made once per range, so an
-// update that writes text allocates nothing.
-function appendRange(parent, read, start, end, sole = false) {
-  const claimed = start !== undefined && !sole;
-  if (sole) {
-    start = end = null;
-  } else if (!claimed) {
+// A range of children that follows read(), between two comments. The
+// functions it uses are made once per range, so an update that writes text
+// allocates nothing.
+function appendRange(parent, read, start, end) {
+  const claimed = start !== undefined;
+  if (!claimed) {
     start = document.createComment("saba");
     end = document.createComment("/saba");
     put(parent, start, end);
   }
-  if (!sole) rangeEnds.set(start, end);
+  rangeEnds.set(start, end);
   const owner = scopeHere();
   const insertion = position;
   const transaction = claimed ? activation : null;
@@ -1001,32 +1031,17 @@ function appendRange(parent, read, start, end, sole = false) {
       throw new AggregateError(failures, "Child cleanup failed.");
     }
   };
-  const clear = () => {
-    if (sole) {
-      for (let node = parent.firstChild; node;) {
-        const next = node.nextSibling;
-        disposeNodes([node], errors);
-        node.remove();
-        node = next;
-      }
-    } else clearRange(start, end, errors);
-  };
-  const insert = (node) => {
-    if (sole) parent.append(node);
-    else end.before(node);
-  };
-  const connected = () => sole ? parent.isConnected : end.isConnected;
-  // A sole range's nodes leave with its parent element, and whoever removes
-  // that element releases what is attached to them, so disposal only ends
-  // the branch.
+  const clear = () => clearRange(start, end, errors);
+  const insert = (node) => end.before(node);
+  const connected = () => end.isConnected;
   own(
     () => {
       if (branch) disposeScope(branch, errors);
-      if (committed && !sole) clear();
+      if (committed) clear();
       fail();
     },
     owner,
-    sole ? parent : start,
+    start,
   );
   // One evaluation's state. Evaluations of one range never overlap.
   let staged = null, fragment, value, nextList, freshText;
@@ -1108,7 +1123,100 @@ function appendRange(parent, read, start, end, sole = false) {
     } else {
       stageWrite(transaction, owner, () => write(planned, plannedValue, plannedFragment, plannedList, plannedText));
     }
-  }, sole ? parent : start);
+  }, start);
+}
+
+// A range that is all of an element's children, which the compiler proves
+// nothing else writes, so it needs no boundary comments. Its nodes leave with
+// the element, and whoever removes the element releases what is attached to
+// them. One object per range: its evaluation and writes are methods.
+class SoleRange extends Computation {
+  constructor(parent, read) {
+    super(read, true, scopeHere(), parent);
+    this.parent = parent;
+    this.scope = this.owner;
+    this.branch = null;
+    this.staged = null;
+    this.text = null;
+    this.list = null;
+    this.stage = () => this.staged ||= createScope(this.scope);
+  }
+
+  run() {
+    this.staged = null;
+    let value;
+    try {
+      value = withContext(this.stage, this.parent, this.callback);
+    } catch (error) {
+      if (this.staged) disposeScope(this.staged, []);
+      throw error;
+    }
+    if (this.staged === null) {
+      if (isText(value)) {
+        const next = String(value);
+        if (this.text) {
+          if (this.text.data !== next) this.text.data = next;
+          return;
+        }
+        this.replace(document.createTextNode(next), null, null);
+        return;
+      }
+      if (this.list && value?.type === keyedType) {
+        this.list.set(value);
+        return;
+      }
+    }
+    const fragment = document.createDocumentFragment();
+    let list;
+    try {
+      withContext(this.stage, this.parent, () => {
+        list = untrack(() => append(fragment, value));
+      });
+    } catch (error) {
+      const errors = [];
+      if (this.staged) disposeScope(this.staged, errors);
+      disposeNodes([...fragment.childNodes], errors);
+      throw error;
+    }
+    this.replace(fragment, this.staged, list, isText(value) ? fragment.firstChild : null);
+  }
+
+  // Put content in place of the current content. content is a Text when
+  // text is not given.
+  replace(content, branch, list, text = content) {
+    const errors = [];
+    this.release(errors);
+    this.branch = branch;
+    this.list = list ?? null;
+    this.text = text;
+    const nodes = waitingScopes && content.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? [...content.childNodes] : null;
+    this.parent.append(content);
+    if (nodes && this.parent.isConnected) activate(nodes);
+    if (errors.length) throw new AggregateError(errors, "Child cleanup failed.");
+  }
+
+  release(errors) {
+    if (this.branch) disposeScope(this.branch, errors);
+    this.branch = null;
+    const parent = this.parent;
+    if (parent.firstChild) {
+      disposeNodes(childrenToDispose(parent), errors);
+      parent.textContent = "";
+    }
+  }
+
+  stop() {
+    if (this.disposed) return;
+    const branch = this.branch;
+    this.branch = null;
+    super.stop();
+    this.stage = null;
+    if (branch) {
+      const errors = [];
+      disposeScope(branch, errors);
+      if (errors.length) throw new AggregateError(errors, "Child cleanup failed.");
+    }
+  }
 }
 
 export function keyed(items, keyOf, renderRow) {
@@ -1271,7 +1379,7 @@ function prepareRow(record, renderRow, owner) {
     withContext(scope, position, () => append(fragment, value));
     fragment.append(last);
     scope.roots = [first, last];
-    nodeScopes.set(first, new Set([scope]));
+    first[scopesKey] = scope;
     return { first, last, current, scope };
   } catch (error) {
     disposeScope(scope, []);
@@ -1668,17 +1776,32 @@ function attachAttribute(node, name, value, claimed) {
 }
 
 function bindAttribute(node, name, read, transaction) {
-  let previous;
-  const owner = scopeHere();
-  track(() => {
+  runFirst(new AttributeBinding(node, name, read, transaction));
+}
+
+// An attribute that follows read(). One object per binding: its evaluation
+// and write are methods.
+class AttributeBinding extends Computation {
+  constructor(node, name, read, transaction) {
+    super(read, true, scopeHere(), node);
+    this.element = node;
+    this.name = name;
+    this.transaction = transaction;
+    this.previous = undefined;
+  }
+
+  run() {
+    const read = this.callback;
     const next = read();
-    const write = () => {
-      writeAttribute(node, name, next, previous);
-      previous = name === "style" && next && typeof next === "object" ? { ...next } : next;
-    };
-    if (!transaction || transaction.committed) write();
-    else stageWrite(transaction, owner, write);
-  }, node);
+    const transaction = this.transaction;
+    if (!transaction || transaction.committed) this.write(next);
+    else stageWrite(transaction, this.owner, () => this.write(next));
+  }
+
+  write(next) {
+    writeAttribute(this.element, this.name, next, this.previous);
+    this.previous = this.name === "style" && next && typeof next === "object" ? { ...next } : next;
+  }
 }
 
 // JSX event props use onClick/onPointerDown; DOM listeners use click/pointerdown.
@@ -2123,13 +2246,14 @@ function activate(nodes) {
 // Starting a scope only queues microtasks, so the tree cannot change during
 // the walk; the next sibling is still read before descending.
 function activateNode(node) {
-  const scopes = nodeScopes.get(node);
-  if (scopes) for (const scope of scopes) start(scope);
+  const scopes = node[scopesKey];
+  if (scopes instanceof Set) for (const scope of scopes) start(scope);
+  else if (scopes !== undefined) start(scopes);
   // Connection can attach new work. Inspect the live child after starting
   // the element, including component scopes rooted on a Text node.
   const child = node.firstChild;
   if (!child) return;
-  if (child.nodeType === Node.TEXT_NODE && !child.nextSibling && !nodeScopes.has(child)) return;
+  if (child.nodeType === Node.TEXT_NODE && !child.nextSibling && child[scopesKey] === undefined) return;
   for (let next = child; next;) {
     const current = next;
     next = current.nextSibling;
@@ -2177,7 +2301,7 @@ function disposeScopeTree(scope, errors) {
 
   if (scope.refs) for (const state of scope.refs.values()) clearRef(state);
 
-  for (const root of scope.roots) nodeScopes.get(root)?.delete(scope);
+  for (const root of scope.roots) removeNodeScope(root, scope);
 
   scope.parent?.children?.delete(scope);
   scope.parent = null;
@@ -2186,37 +2310,49 @@ function disposeScopeTree(scope, errors) {
 }
 
 function disposeNodes(nodes, errors) {
+  if (batchDepth > 0) {
+    disposeNodeTrees(nodes, errors);
+    return;
+  }
   batch(() => disposeNodeTrees(nodes, errors));
 }
 
 function childrenToDispose(parent) {
   const children = [];
   for (let child = parent.firstChild; child; child = child.nextSibling) children.push(child);
-  const emptyText = emptyTextChildren.get(parent);
+  const emptyText = parent[emptyTextKey];
   if (emptyText) {
-    emptyTextChildren.delete(parent);
+    parent[emptyTextKey] = undefined;
     if (!emptyText.parentNode) children.push(emptyText);
   }
   return children;
 }
 
 function disposeNodeTrees(nodes, errors) {
-  for (const node of nodes) {
-    const child = node.firstChild;
-    if (emptyTextChildren.has(node) || (child && (child.nodeType !== Node.TEXT_NODE || child.nextSibling))) {
-      // Snapshot siblings before a cleanup can move them. The snapshot also
-      // includes an owned empty Text detached by normalize().
-      disposeNodeTrees(childrenToDispose(node), errors);
-    } else if (child) {
-      disposeNodeOwners(child, errors);
-    }
-    disposeNodeOwners(node, errors);
+  for (const node of nodes) disposeNodeTree(node, errors);
+}
+
+function disposeNodeTree(node, errors) {
+  const child = node.firstChild;
+  if (node[emptyTextKey]) {
+    // The snapshot includes an owned empty Text detached by normalize().
+    disposeNodeTrees(childrenToDispose(node), errors);
+  } else if (child && child.nextSibling) {
+    // Snapshot siblings before a cleanup can move them.
+    disposeNodeTrees(childrenToDispose(node), errors);
+  } else if (child) {
+    // A sole child has no siblings to lose.
+    if (child.nodeType === Node.TEXT_NODE) disposeNodeOwners(child, errors);
+    else disposeNodeTree(child, errors);
   }
+  disposeNodeOwners(node, errors);
 }
 
 function disposeNodeOwners(node, errors) {
-  const scopes = nodeScopes.get(node);
-  if (scopes?.size) for (const scope of [...scopes]) disposeScopeTree(scope, errors);
+  const scopes = node[scopesKey];
+  if (scopes instanceof Set) {
+    for (const scope of [...scopes]) disposeScopeTree(scope, errors);
+  } else if (scopes !== undefined) disposeScopeTree(scopes, errors);
 
   const cleanups = node[cleanupsKey];
   if (cleanups instanceof Set) {

@@ -1,12 +1,12 @@
 package saba_auth
 
-import core "shared:auth/core"
+import auth "shared:auth/core"
 import db "shared:kakunou"
 
 // A request that reauthenticated before a concurrent reset/revocation must not
 // regain authority afterward. Re-check its session and password snapshot under
 // the mutation transaction's database lock.
-check_proof :: proc(database: ^db.SQLite_DB, proof: core.Account_Proof, now: i64) -> Outcome {
+check_proof :: proc(database: ^db.SQLite_DB, proof: auth.Account_Proof, now: i64) -> Outcome {
 	if proof.reauth_until < 0 || (proof.reauth_until > 0 && now > proof.reauth_until) {
 		return {kind = .Not_Found}
 	}
@@ -37,10 +37,10 @@ check_proof :: proc(database: ^db.SQLite_DB, proof: core.Account_Proof, now: i64
 
 mutate_account :: proc(
 	database: ^db.SQLite_DB,
-	proof: core.Account_Proof,
+	proof: auth.Account_Proof,
 	action, value: string,
 	initial_now: i64,
-	clock := core.Clock{},
+	clock := auth.Clock{},
 ) -> (
 	outcome: Outcome,
 ) {
@@ -143,7 +143,7 @@ create_password_account :: proc(
 	database: ^db.SQLite_DB,
 	email, password_hash: string,
 	initial_now: i64,
-	clock := core.Clock{},
+	clock := auth.Clock{},
 ) -> (
 	account_id, user_id: i64,
 	outcome: Outcome,
@@ -325,7 +325,7 @@ account_providers :: proc(database: ^db.SQLite_DB, id: i64) -> (result: [Provide
 	}
 
 	for name in names {
-		provider, known := core.provider_from_name(name)
+		provider, known := auth.provider_from_name(name)
 
 		if known {
 			result[provider] = true
@@ -341,7 +341,7 @@ decode_provider_name :: proc(statement: ^db.SQLite_Statement, name: ^string) -> 
 
 	return error
 }
-list_sessions :: proc(database: ^db.SQLite_DB, input: core.List_Sessions_Input) -> ([]Active_Session, Outcome) {
+list_sessions :: proc(database: ^db.SQLite_DB, input: auth.List_Sessions_Input) -> ([]Active_Session, Outcome) {
 	rows, error := db.query_many(
 		database,
 		"SELECT id,created_at,last_seen_at,expires_at,id=? FROM sessions WHERE account_id=? AND expires_at>? AND last_seen_at>? ORDER BY last_seen_at DESC LIMIT 100;",
@@ -366,8 +366,8 @@ issue_email_token :: proc(
 	account_id: i64,
 	email, purpose: string,
 	initial_now: i64,
-	proof := core.Account_Proof{},
-	clock := core.Clock{},
+	proof := auth.Account_Proof{},
+	clock := auth.Clock{},
 ) -> (
 	token: string,
 	outcome: Outcome,
@@ -483,7 +483,7 @@ redeem_email_token :: proc(
 	database: ^db.SQLite_DB,
 	raw, purpose, password_hash: string,
 	initial_now: i64,
-	clock := core.Clock{},
+	clock := auth.Clock{},
 ) -> (
 	session: Session_Record,
 	token: string,

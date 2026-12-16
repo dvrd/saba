@@ -1,6 +1,6 @@
 package saba_auth
 
-import core "shared:auth/core"
+import auth "shared:auth/core"
 import db "shared:kakunou"
 
 insert_identity :: proc(database: ^db.SQLite_DB, account_id: i64, provider, subject, email: string) -> Outcome {
@@ -306,7 +306,7 @@ complete_provider_login :: proc(
 	client_id: string,
 	cookie_hash: string,
 	initial_now: i64,
-	clock := core.Clock{},
+	clock := auth.Clock{},
 ) -> (
 	result: Login_Result,
 	outcome: Outcome,
@@ -444,7 +444,7 @@ redeem_authorization :: proc(
 	database: ^db.SQLite_DB,
 	code_hash, client_id, redirect_uri, challenge: string,
 	initial_now: i64,
-	clock := core.Clock{},
+	clock := auth.Clock{},
 ) -> (
 	session: Session_Record,
 	token: string,
@@ -522,8 +522,8 @@ attach_identity :: proc(
 	provider, subject, state_hash, cookie_hash: string,
 	initial_now: i64,
 	open_session: bool,
-	proof: core.Account_Proof,
-	clock := core.Clock{},
+	proof: auth.Account_Proof,
+	clock := auth.Clock{},
 ) -> (
 	result: Attach_Result,
 	outcome: Outcome,

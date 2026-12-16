@@ -1,6 +1,6 @@
 package saba_auth
-import core "shared:auth/core"
-import mapping "shared:auth/http"
+import auth "shared:auth/core"
+import auth_http "shared:auth/http"
 import "core:mem"
 import "core:strings"
 import "core:testing"
@@ -11,9 +11,9 @@ clock :: proc(_: rawptr) -> i64 {
 }
 @(test)
 all_twenty_seven_routes_match_without_server_dependencies :: proc(t: ^testing.T) {
-	testing.expect_value(t, len(mapping.ROUTES), 27)
+	testing.expect_value(t, len(auth_http.ROUTES), 27)
 
-	for expected in mapping.ROUTES {
+	for expected in auth_http.ROUTES {
 		path := expected.pattern
 
 		if strings.contains(path, ":id") {
@@ -24,11 +24,11 @@ all_twenty_seven_routes_match_without_server_dependencies :: proc(t: ^testing.T)
 			path, _ = strings.replace_all(path, ":provider", "github", context.temp_allocator)
 		}
 
-		route, found := mapping.match(expected.method, path)
+		route, found := auth_http.match(expected.method, path)
 		testing.expect(t, found && route.id == expected.id && route.pattern == expected.pattern)
 	}
 
-	_, found := mapping.match("POST", "/api/v1/not-a-route")
+	_, found := auth_http.match("POST", "/api/v1/not-a-route")
 	testing.expect(t, !found)
 }
 @(test)
@@ -36,14 +36,14 @@ malformed_json_is_charged_before_parsing_and_only_once :: proc(t: ^testing.T) {
 	database: ^db.SQLite_DB
 	assert(db.open(&database, ":memory:").kind == .None)
 	defer db.close(database); assert(init_schema(database).kind == .None)
-	config := core.Config {
+	config := auth.Config {
 		public_origin = "https://app.example.test",
-	}; service := core.Service {
+	}; service := auth.Service {
 		config = &config,
 		store = store(database),
 		clock = {now_unix = clock},
 	}
-	assert(core.service_init(&service))
+	assert(auth.service_init(&service))
 
 	arena: mem.Dynamic_Arena
 	mem.dynamic_arena_init(&arena)
@@ -52,7 +52,7 @@ malformed_json_is_charged_before_parsing_and_only_once :: proc(t: ^testing.T) {
 	now := time.tick_now()
 
 	for index in 0 ..< 31 {
-		request := mapping.Request {
+		request := auth_http.Request {
 			allocator          = allocator,
 			method             = "POST",
 			path               = "/api/v1/accounts",
@@ -61,7 +61,7 @@ malformed_json_is_charged_before_parsing_and_only_once :: proc(t: ^testing.T) {
 			has_content_length = true,
 		}
 
-		response := mapping.handle(
+		response := auth_http.handle(
 			&service,
 			{allocator = allocator, peer_identity = "peer", now_unix = clock(nil), now_tick = now},
 			&request,
@@ -74,24 +74,24 @@ json_and_form_media_policies_are_preserved :: proc(t: ^testing.T) {
 	database: ^db.SQLite_DB
 	assert(db.open(&database, ":memory:").kind == .None)
 	defer db.close(database); assert(init_schema(database).kind == .None)
-	config := core.Config {
+	config := auth.Config {
 		public_origin = "https://app.example.test",
-	}; service := core.Service {
+	}; service := auth.Service {
 		config = &config,
 		store = store(database),
 		clock = {now_unix = clock},
 	}
-	assert(core.service_init(&service))
+	assert(auth.service_init(&service))
 
 	allocator := context.temp_allocator
-	call := core.Call {
+	call := auth.Call {
 		allocator     = allocator,
 		peer_identity = "peer",
 		now_unix      = clock(nil),
 		now_tick      = time.tick_now(),
 	}
 
-	request := mapping.Request {
+	request := auth_http.Request {
 		allocator          = allocator,
 		method             = "POST",
 		path               = "/api/v1/accounts",
@@ -99,14 +99,14 @@ json_and_form_media_policies_are_preserved :: proc(t: ^testing.T) {
 		has_content_length = true,
 	}
 
-	testing.expect_value(t, mapping.handle(&service, call, &request).status, .Unsupported_Media_Type)
+	testing.expect_value(t, auth_http.handle(&service, call, &request).status, .Unsupported_Media_Type)
 	request.headers = {{"Content-Type", "application/json"}}
 	request.has_content_length = false
-	testing.expect_value(t, mapping.handle(&service, call, &request).status, .Length_Required)
+	testing.expect_value(t, auth_http.handle(&service, call, &request).status, .Length_Required)
 	request.path = "/api/v1/oauth/token"
 	request.has_content_length = true
-	testing.expect_value(t, mapping.handle(&service, call, &request).status, .Bad_Request)
-	params, _, ok := mapping.parse_params("code=one&code=two", allocator)
+	testing.expect_value(t, auth_http.handle(&service, call, &request).status, .Bad_Request)
+	params, _, ok := auth_http.parse_params("code=one&code=two", allocator)
 	_ = params
 	testing.expect(t, !ok)
 }
@@ -116,7 +116,7 @@ authorize_validation_distinguishes_missing_parameters_from_unsupported_response 
 	database: ^db.SQLite_DB
 	assert(db.open(&database, ":memory:").kind == .None)
 	defer db.close(database); assert(init_schema(database).kind == .None)
-	config := core.Config {
+	config := auth.Config {
 		public_origin  = "https://app.example.test",
 		client_id      = "client",
 		redirect_count = 1,
@@ -128,35 +128,35 @@ authorize_validation_distinguishes_missing_parameters_from_unsupported_response 
 		client_secret = "fixture",
 	}
 
-	service := core.Service {
+	service := auth.Service {
 		config = &config,
 		store = store(database),
 		clock = {now_unix = clock},
-		http = {exchange = proc(_: rawptr, _: core.HTTP_Request, _: mem.Allocator) -> (int, []u8, bool) {
+		http = {exchange = proc(_: rawptr, _: auth.HTTP_Request, _: mem.Allocator) -> (int, []u8, bool) {
 				assert(false, "invalid authorize input must not call provider")
 				return 0, nil, false
 			}},
 	}
-	assert(core.service_init(&service))
+	assert(auth.service_init(&service))
 
 	allocator := context.temp_allocator
-	call := core.Call {
+	call := auth.Call {
 		allocator     = allocator,
 		peer_identity = "peer",
 		now_unix      = clock(nil),
 		now_tick      = time.tick_now(),
 	}
 
-	request := mapping.Request {
+	request := auth_http.Request {
 		allocator = allocator,
 		method    = "GET",
 		path      = "/api/v1/oauth/authorize",
 	}
 
-	response := mapping.handle(&service, call, &request)
+	response := auth_http.handle(&service, call, &request)
 	testing.expect(t, response.status == .Bad_Request && strings.contains(string(response.body), "invalid_request"))
 	request.query = "response_type=token"
-	response = mapping.handle(&service, call, &request)
+	response = auth_http.handle(&service, call, &request)
 	testing.expect(
 		t,
 		response.status == .Bad_Request && strings.contains(string(response.body), "unsupported_response_type"),

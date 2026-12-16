@@ -1,38 +1,38 @@
 package saba_auth
 
-import core "shared:auth/core"
-import mapping "shared:auth/http"
+import auth "shared:auth/core"
+import auth_http "shared:auth/http"
 import "core:fmt"
 import "core:mem"
 import "core:net"
 import "core:strings"
 import "core:time"
-import server "../core"
+import core "../core"
 
-system_clock :: proc() -> core.Clock {
+system_clock :: proc() -> auth.Clock {
 	return {now_unix = proc(_: rawptr) -> i64 {return time.to_unix_seconds(time.now())}}
 }
-handles :: proc(request: ^server.Request) -> bool {
+handles :: proc(request: ^core.Request) -> bool {
 	if request == nil {
 		return false
 	}
 
-	_, ok := mapping.match(request.method, request.path)
+	_, ok := auth_http.match(request.method, request.path)
 
 	return ok
 }
 // Service and all of its host-owned dependencies outlive active requests.
-handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request) -> server.Response {
-	return handle(cast(^core.Service)data, conn, request)
+handler :: proc(data: rawptr, conn: ^core.Connection, request: ^core.Request) -> core.Response {
+	return handle(cast(^auth.Service)data, conn, request)
 }
 
-// Adapter is an optional host-owned service/resolver bundle for server.handler_data.
+// Adapter is an optional host-owned service/resolver bundle for core.handler_data.
 Adapter :: struct {
-	service:  ^core.Service,
+	service:  ^auth.Service,
 	identity: Identity_Resolver,
 }
 
-adapter_handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request) -> server.Response {
+adapter_handler :: proc(data: rawptr, conn: ^core.Connection, request: ^core.Request) -> core.Response {
 	adapter := cast(^Adapter)data
 	if adapter == nil {
 		return {status = .Internal_Server_Error}
@@ -44,11 +44,11 @@ adapter_handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server
 // The peer identity is the socket address unless resolver says otherwise. Never
 // derive it from forwarded headers without a trusted-proxy policy.
 handle :: proc(
-	service: ^core.Service,
-	conn: ^server.Connection,
-	request: ^server.Request,
+	service: ^auth.Service,
+	conn: ^core.Connection,
+	request: ^core.Request,
 	resolver := Identity_Resolver{},
-) -> server.Response {
+) -> core.Response {
 	if service == nil || conn == nil || request == nil || service.clock.now_unix == nil {
 		return {status = .Internal_Server_Error}
 	}
@@ -56,13 +56,13 @@ handle :: proc(
 	if status != .None {
 		return {status = status}
 	}
-	call := core.Call {
+	call := auth.Call {
 		allocator     = request.allocator,
 		peer_identity = identity,
 		now_unix      = service.clock.now_unix(service.clock.data),
 		now_tick      = time.tick_now(),
 	}
-	mapped := mapping.Request {
+	mapped := auth_http.Request {
 		allocator          = request.allocator,
 		method             = request.method,
 		path               = request.path,
@@ -71,7 +71,7 @@ handle :: proc(
 		body               = request.body,
 		has_content_length = request.has_content_length || request.chunked,
 	}
-	response := mapping.handle(service, call, &mapped)
+	response := auth_http.handle(service, call, &mapped)
 	if mapped.route.pattern != "" {
 		request.route = mapped.route.pattern
 	}
@@ -81,13 +81,13 @@ handle :: proc(
 // Resolve on the connection owner and copy out of socket/stack/request storage.
 // allocator must belong to the caller; an offload job supplies its own arena.
 resolve_identity :: proc(
-	conn: ^server.Connection,
-	request: ^server.Request,
+	conn: ^core.Connection,
+	request: ^core.Request,
 	resolver: Identity_Resolver,
 	allocator: mem.Allocator,
 ) -> (
 	string,
-	server.HTTP_Status,
+	core.HTTP_Status,
 ) {
 	if conn == nil || request == nil {
 		return "", .Internal_Server_Error
@@ -118,7 +118,7 @@ resolve_identity :: proc(
 // A nil callback selects the socket peer. False rejects the request before auth.
 Identity_Resolver :: struct {
 	data:    rawptr,
-	resolve: proc(data: rawptr, peer: net.Address, headers: []server.Header) -> (net.Address, bool),
+	resolve: proc(data: rawptr, peer: net.Address, headers: []core.Header) -> (net.Address, bool),
 }
 
 Proxy_Range :: struct {
@@ -348,7 +348,7 @@ trusted_proxy_resolver :: proc(policy: ^Trusted_Proxy_Policy) -> (Identity_Resol
 // fields as one bounded list, then walk right-to-left across explicitly trusted
 // hops. An untrusted socket peer bypasses headers entirely. Missing XFF falls
 // back to that peer; malformed/oversized XFF from trusted peers fails closed.
-resolve_trusted_proxy :: proc(data: rawptr, peer: net.Address, headers: []server.Header) -> (net.Address, bool) {
+resolve_trusted_proxy :: proc(data: rawptr, peer: net.Address, headers: []core.Header) -> (net.Address, bool) {
 	policy := cast(^Trusted_Proxy_Policy)data
 	if policy == nil {
 		return nil, false

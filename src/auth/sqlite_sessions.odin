@@ -1,14 +1,14 @@
 package saba_auth
 
-import core "shared:auth/core"
+import auth "shared:auth/core"
 import "core:fmt"
 import db "shared:kakunou"
 
 revoke_owned_session :: proc(
 	database: ^db.SQLite_DB,
-	proof: core.Account_Proof,
+	proof: auth.Account_Proof,
 	id, initial_now: i64,
-	clock := core.Clock{},
+	clock := auth.Clock{},
 ) -> (
 	outcome: Outcome,
 ) {
@@ -72,7 +72,7 @@ create_session :: proc(
 	database: ^db.SQLite_DB,
 	account_id, initial_now: i64,
 	password_snapshot := "",
-	clock := core.Clock{},
+	clock := auth.Clock{},
 ) -> (
 	session: Session_Record,
 	token: string,
@@ -126,7 +126,7 @@ find_session :: proc(
 	database: ^db.SQLite_DB,
 	token_hash: string,
 	initial_now: i64,
-	clock := core.Clock{},
+	clock := auth.Clock{},
 ) -> (
 	session: Session_Record,
 	found: bool,
@@ -177,7 +177,7 @@ find_session_writing :: proc(
 	database: ^db.SQLite_DB,
 	token_hash: string,
 	initial_now: i64,
-	clock: core.Clock,
+	clock: auth.Clock,
 ) -> (
 	session: Session_Record,
 	found: bool,
@@ -225,7 +225,7 @@ delete_session :: proc(
 	database: ^db.SQLite_DB,
 	id, initial_now: i64,
 	token_hash: string,
-	clock := core.Clock{},
+	clock := auth.Clock{},
 ) -> (
 	outcome: Outcome,
 ) {

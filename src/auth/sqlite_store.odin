@@ -1,21 +1,21 @@
 package saba_auth
 
-import core "shared:auth/core"
+import auth "shared:auth/core"
 import strings "core:strings"
 import "core:time"
 import db "shared:kakunou"
 
-store :: proc(database: ^db.SQLite_DB) -> core.Store {
+store :: proc(database: ^db.SQLite_DB) -> auth.Store {
 	if database == nil {
 		return {}
 	}
 
 	return {data = database, ops = &STORE_OPS}
 }
-convert_outcome :: proc(o: Outcome) -> core.Store_Outcome {
+convert_outcome :: proc(o: Outcome) -> auth.Store_Outcome {
 	return {kind = o.kind, driver_code = i32(o.err.sqlite_code)}
 }
-STORE_OPS := core.Store_Ops {
+STORE_OPS := auth.Store_Ops {
 	create_password_account = port_create_password_account,
 	find_account_by_email   = port_find_account_by_email,
 	find_account_by_id      = port_find_account_by_id,
@@ -40,18 +40,18 @@ STORE_OPS := core.Store_Ops {
 // Every port fails closed on a missing database, allocator or clock, points
 // context.temp_allocator (which the row decoders allocate from) at the caller's
 // allocator, and returns empty outputs on any failure.
-port_ready :: proc(data: rawptr, scope: core.Store_Context) -> bool {
+port_ready :: proc(data: rawptr, scope: auth.Store_Context) -> bool {
 	return data != nil && scope.allocator.procedure != nil && scope.clock.now_unix != nil
 }
 
 port_create_password_account :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Create_Account_Input,
+	scope: auth.Store_Context,
+	input: auth.Create_Account_Input,
 ) -> (
 	i64,
 	i64,
-	core.Store_Outcome,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return 0, 0, {kind = .Failed}
@@ -72,12 +72,12 @@ port_create_password_account :: proc(
 
 port_find_account_by_email :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
+	scope: auth.Store_Context,
 	email: string,
 ) -> (
-	core.Account_Row,
+	auth.Account_Row,
 	bool,
-	core.Store_Outcome,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return {}, false, {kind = .Failed}
@@ -92,12 +92,12 @@ port_find_account_by_email :: proc(
 
 port_find_account_by_id :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
+	scope: auth.Store_Context,
 	id: i64,
 ) -> (
-	core.Account_Row,
+	auth.Account_Row,
 	bool,
-	core.Store_Outcome,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return {}, false, {kind = .Failed}
@@ -112,11 +112,11 @@ port_find_account_by_id :: proc(
 
 port_account_providers :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
+	scope: auth.Store_Context,
 	id: i64,
 ) -> (
-	[core.Provider]bool,
-	core.Store_Outcome,
+	[auth.Provider]bool,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return {}, {kind = .Failed}
@@ -131,10 +131,10 @@ port_account_providers :: proc(
 
 port_mutate_account :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Mutate_Account_Input,
-) -> core.Store_Outcome {
-	action := core.account_action_text(input.action)
+	scope: auth.Store_Context,
+	input: auth.Mutate_Account_Input,
+) -> auth.Store_Outcome {
+	action := auth.account_action_text(input.action)
 	if !port_ready(data, scope) || action == "" {
 		return {kind = .Failed}
 	}
@@ -146,12 +146,12 @@ port_mutate_account :: proc(
 
 port_create_session :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Create_Session_Input,
+	scope: auth.Store_Context,
+	input: auth.Create_Session_Input,
 ) -> (
-	core.Session_Record,
+	auth.Session_Record,
 	string,
-	core.Store_Outcome,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return {}, "", {kind = .Failed}
@@ -172,12 +172,12 @@ port_create_session :: proc(
 
 port_find_session :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Find_Session_Input,
+	scope: auth.Store_Context,
+	input: auth.Find_Session_Input,
 ) -> (
-	core.Session_Record,
+	auth.Session_Record,
 	bool,
-	core.Store_Outcome,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return {}, false, {kind = .Failed}
@@ -192,9 +192,9 @@ port_find_session :: proc(
 
 port_delete_session :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Delete_Session_Input,
-) -> core.Store_Outcome {
+	scope: auth.Store_Context,
+	input: auth.Delete_Session_Input,
+) -> auth.Store_Outcome {
 	if !port_ready(data, scope) {
 		return {kind = .Failed}
 	}
@@ -204,11 +204,11 @@ port_delete_session :: proc(
 
 port_list_sessions :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.List_Sessions_Input,
+	scope: auth.Store_Context,
+	input: auth.List_Sessions_Input,
 ) -> (
-	[]core.Active_Session,
-	core.Store_Outcome,
+	[]auth.Active_Session,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return nil, {kind = .Failed}
@@ -223,9 +223,9 @@ port_list_sessions :: proc(
 
 port_revoke_owned_session :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Revoke_Session_Input,
-) -> core.Store_Outcome {
+	scope: auth.Store_Context,
+	input: auth.Revoke_Session_Input,
+) -> auth.Store_Outcome {
 	if !port_ready(data, scope) {
 		return {kind = .Failed}
 	}
@@ -237,13 +237,13 @@ port_revoke_owned_session :: proc(
 
 port_issue_email_token :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Issue_Token_Input,
+	scope: auth.Store_Context,
+	input: auth.Issue_Token_Input,
 ) -> (
 	string,
-	core.Store_Outcome,
+	auth.Store_Outcome,
 ) {
-	purpose := core.token_purpose_text(input.purpose)
+	purpose := auth.token_purpose_text(input.purpose)
 	if !port_ready(data, scope) || purpose == "" {
 		return "", {kind = .Failed}
 	}
@@ -265,14 +265,14 @@ port_issue_email_token :: proc(
 
 port_redeem_email_token :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Redeem_Token_Input,
+	scope: auth.Store_Context,
+	input: auth.Redeem_Token_Input,
 ) -> (
-	core.Session_Record,
+	auth.Session_Record,
 	string,
-	core.Store_Outcome,
+	auth.Store_Outcome,
 ) {
-	purpose := core.token_purpose_text(input.purpose)
+	purpose := auth.token_purpose_text(input.purpose)
 	if !port_ready(data, scope) || purpose == "" {
 		return {}, "", {kind = .Failed}
 	}
@@ -293,9 +293,9 @@ port_redeem_email_token :: proc(
 
 port_save_transaction :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Save_Transaction_Input,
-) -> core.Store_Outcome {
+	scope: auth.Store_Context,
+	input: auth.Save_Transaction_Input,
+) -> auth.Store_Outcome {
 	if !port_ready(data, scope) {
 		return {kind = .Failed}
 	}
@@ -316,12 +316,12 @@ port_save_transaction :: proc(
 
 port_load_transaction :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
+	scope: auth.Store_Context,
 	state_hash: string,
 ) -> (
-	core.Transaction_Row,
+	auth.Transaction_Row,
 	bool,
-	core.Store_Outcome,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return {}, false, {kind = .Failed}
@@ -334,7 +334,7 @@ port_load_transaction :: proc(
 	return row, found, convert_outcome(outcome)
 }
 
-port_delete_transaction :: proc(data: rawptr, scope: core.Store_Context, state_hash: string) -> core.Store_Outcome {
+port_delete_transaction :: proc(data: rawptr, scope: auth.Store_Context, state_hash: string) -> auth.Store_Outcome {
 	if !port_ready(data, scope) {
 		return {kind = .Failed}
 	}
@@ -345,11 +345,11 @@ port_delete_transaction :: proc(data: rawptr, scope: core.Store_Context, state_h
 
 port_complete_provider_login :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Provider_Login_Input,
+	scope: auth.Store_Context,
+	input: auth.Provider_Login_Input,
 ) -> (
-	core.Login_Result,
-	core.Store_Outcome,
+	auth.Login_Result,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return {}, {kind = .Failed}
@@ -375,12 +375,12 @@ port_complete_provider_login :: proc(
 
 port_redeem_authorization :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Redeem_Authorization_Input,
+	scope: auth.Store_Context,
+	input: auth.Redeem_Authorization_Input,
 ) -> (
-	core.Session_Record,
+	auth.Session_Record,
 	string,
-	core.Store_Outcome,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return {}, "", {kind = .Failed}
@@ -403,11 +403,11 @@ port_redeem_authorization :: proc(
 
 port_attach_identity :: proc(
 	data: rawptr,
-	scope: core.Store_Context,
-	input: core.Attach_Identity_Input,
+	scope: auth.Store_Context,
+	input: auth.Attach_Identity_Input,
 ) -> (
-	core.Attach_Result,
-	core.Store_Outcome,
+	auth.Attach_Result,
+	auth.Store_Outcome,
 ) {
 	if !port_ready(data, scope) {
 		return {}, {kind = .Failed}
@@ -431,7 +431,7 @@ port_attach_identity :: proc(
 	return attached, convert_outcome(outcome)
 }
 
-port_cleanup_expired :: proc(data: rawptr, scope: core.Store_Context, now: i64) -> core.Store_Outcome {
+port_cleanup_expired :: proc(data: rawptr, scope: auth.Store_Context, now: i64) -> auth.Store_Outcome {
 	if !port_ready(data, scope) {
 		return {kind = .Failed}
 	}
@@ -465,19 +465,19 @@ rollback :: proc(database: ^db.SQLite_DB) {
 // Takes the write lock, then reads the clock: a caller that waited for the lock
 // must not act on the timestamp it captured before waiting. Without a clock the
 // caller's time stands. On failure no transaction is left open.
-begin_at :: proc(database: ^db.SQLite_DB, initial_now: i64, clock: core.Clock) -> (now: i64, outcome: Outcome) {
+begin_at :: proc(database: ^db.SQLite_DB, initial_now: i64, clock: auth.Clock) -> (now: i64, outcome: Outcome) {
 	return begin_with(database, initial_now, clock, db.begin_immediate(database))
 }
 
 // Same clock contract as begin_at, in a plain read transaction: no write lock.
-begin_read_at :: proc(database: ^db.SQLite_DB, initial_now: i64, clock: core.Clock) -> (now: i64, outcome: Outcome) {
+begin_read_at :: proc(database: ^db.SQLite_DB, initial_now: i64, clock: auth.Clock) -> (now: i64, outcome: Outcome) {
 	return begin_with(database, initial_now, clock, db.begin_read(database))
 }
 
 begin_with :: proc(
 	database: ^db.SQLite_DB,
 	initial_now: i64,
-	clock: core.Clock,
+	clock: auth.Clock,
 	err: db.Database_Error,
 ) -> (
 	now: i64,
@@ -638,26 +638,26 @@ constraint_text :: proc(outcome: Outcome, text: string) -> bool {
 	)
 }
 
-Provider :: core.Provider
-Account_Row :: core.Account_Row
-Session_Record :: core.Session_Record
-Transaction_Row :: core.Transaction_Row
-Login_Result :: core.Login_Result
-Attach_Result :: core.Attach_Result
-Code_Row :: core.Code_Row
-Pending_Row :: core.Pending_Row
-Identity_Account :: core.Identity_Account
-Active_Session :: core.Active_Session
-Store_Kind :: core.Store_Kind
-OAUTH_SECONDS :: core.OAUTH_SECONDS
-SESSION_SECONDS :: core.SESSION_SECONDS
-SESSION_IDLE_SECONDS :: core.SESSION_IDLE_SECONDS
-bytes_equal :: core.bytes_equal
+Provider :: auth.Provider
+Account_Row :: auth.Account_Row
+Session_Record :: auth.Session_Record
+Transaction_Row :: auth.Transaction_Row
+Login_Result :: auth.Login_Result
+Attach_Result :: auth.Attach_Result
+Code_Row :: auth.Code_Row
+Pending_Row :: auth.Pending_Row
+Identity_Account :: auth.Identity_Account
+Active_Session :: auth.Active_Session
+Store_Kind :: auth.Store_Kind
+OAUTH_SECONDS :: auth.OAUTH_SECONDS
+SESSION_SECONDS :: auth.SESSION_SECONDS
+SESSION_IDLE_SECONDS :: auth.SESSION_IDLE_SECONDS
+bytes_equal :: auth.bytes_equal
 random_token :: proc() -> (string, bool) {
-	return core.random_token(context.temp_allocator)
+	return auth.random_token(context.temp_allocator)
 }
 token_hash :: proc(token: string) -> string {
-	return core.token_hash(token, context.temp_allocator)
+	return auth.token_hash(token, context.temp_allocator)
 }
 unix_now :: proc() -> i64 {
 	return time.to_unix_seconds(time.now())
@@ -954,7 +954,7 @@ migrate :: proc(database: ^db.SQLite_DB) -> db.Database_Error {
 	return err
 }
 
-cleanup_expired :: proc(database: ^db.SQLite_DB, initial_now: i64, clock := core.Clock{}) -> (outcome: Outcome) {
+cleanup_expired :: proc(database: ^db.SQLite_DB, initial_now: i64, clock := auth.Clock{}) -> (outcome: Outcome) {
 	now: i64
 	now, outcome = begin_at(database, initial_now, clock)
 	if outcome.kind != .Ok {

@@ -1,5 +1,5 @@
 package saba_auth
-import core "shared:auth/core"
+import auth "shared:auth/core"
 import "core:mem"
 import "core:strings"
 import "shared:async"
@@ -8,10 +8,10 @@ import "shared:surf"
 Exchange :: struct {
 	config: surf.Config,
 }
-exchange_client :: proc(adapter: ^Exchange) -> core.HTTP_Client {
+exchange_client :: proc(adapter: ^Exchange) -> auth.HTTP_Client {
 	return {data = adapter, exchange = exchange}
 }
-exchange :: proc(data: rawptr, input: core.HTTP_Request, allocator: mem.Allocator) -> (int, []byte, bool) {
+exchange :: proc(data: rawptr, input: auth.HTTP_Request, allocator: mem.Allocator) -> (int, []byte, bool) {
 	if data == nil ||
 	   allocator.procedure == nil ||
 	   !strings.has_prefix(input.url, "https://") ||

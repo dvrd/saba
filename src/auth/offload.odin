@@ -1,14 +1,14 @@
 package saba_auth
 
-import core "shared:auth/core"
-import mapping "shared:auth/http"
+import auth "shared:auth/core"
+import auth_http "shared:auth/http"
 import rt "base:runtime"
 import "core:mem"
 import "core:strings"
 import "core:time"
 import "shared:async"
-import server "../core"
-import adapter "../offload"
+import core "../core"
+import offload "../offload"
 
 // Host-owned service and lanes outlive every job, including detached late jobs.
 // Ports/allocators must be safe for concurrent calls. Configure distinct bounded
@@ -16,7 +16,7 @@ import adapter "../offload"
 // A use case runs once on its selected lane, including its synchronous store,
 // mail and HTTP calls. Cancellation is not transaction rollback or replay.
 Offload_Adapter :: struct {
-	service:                      ^core.Service,
+	service:                      ^auth.Service,
 	password, database, provider: ^async.Offload_Pool,
 	identity:                     Identity_Resolver,
 	timeout:                      time.Duration,
@@ -25,21 +25,21 @@ Job :: struct {
 	arena:        mem.Dynamic_Arena,
 	allocator:    mem.Allocator,
 	binding:      async.Budget_Binding,
-	service:      ^core.Service,
-	request:      mapping.Request,
+	service:      ^auth.Service,
+	request:      auth_http.Request,
 	peer:         string,
-	cancellation: server.Request_Context,
-	response:     mapping.Response,
+	cancellation: core.Request_Context,
+	response:     auth_http.Response,
 }
 
-offload_handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server.Request) -> server.Response {
+offload_handler :: proc(data: rawptr, conn: ^core.Connection, request: ^core.Request) -> core.Response {
 	config := cast(^Offload_Adapter)data
 
 	if config == nil || config.service == nil || request == nil || config.service.clock.now_unix == nil {
 		return {status = .Internal_Server_Error}
 	}
 
-	route, matched := mapping.match(request.method, request.path)
+	route, matched := auth_http.match(request.method, request.path)
 	if !matched {
 		return {status = .Not_Found}
 	}
@@ -68,7 +68,7 @@ offload_handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server
 	}
 
 	work := async.Offload_Work{data = job, run = run, drop = drop}
-	response, ok := adapter.response(lane, &work, build, config.timeout)
+	response, ok := offload.response(lane, &work, build, config.timeout)
 
 	if !ok {
 		drop(job)
@@ -78,7 +78,7 @@ offload_handler :: proc(data: rawptr, conn: ^server.Connection, request: ^server
 	return response
 }
 
-select_lane :: proc(config: ^Offload_Adapter, route: mapping.Route_ID) -> ^async.Offload_Pool {
+select_lane :: proc(config: ^Offload_Adapter, route: auth_http.Route_ID) -> ^async.Offload_Pool {
 	#partial switch route {
 	case .handle_authorize, .handle_callback, .handle_token, .handle_link, .handle_email_request:
 		return config.provider
@@ -95,7 +95,7 @@ select_lane :: proc(config: ^Offload_Adapter, route: mapping.Route_ID) -> ^async
 	return config.database
 }
 
-new_job :: proc(service: ^core.Service, scope: async.Budget_Scope) -> ^Job {
+new_job :: proc(service: ^auth.Service, scope: async.Budget_Scope) -> ^Job {
 	allocator := rt.heap_allocator()
 	binding: async.Budget_Binding
 
@@ -127,7 +127,7 @@ new_job :: proc(service: ^core.Service, scope: async.Budget_Scope) -> ^Job {
 	return job
 }
 
-allocation_failure :: proc(request: ^server.Request) -> server.Response {
+allocation_failure :: proc(request: ^core.Request) -> core.Response {
 	if async.budget_managed(request.resources) {
 		return {status = .Service_Unavailable, close_connection = true}
 	}
@@ -135,8 +135,8 @@ allocation_failure :: proc(request: ^server.Request) -> server.Response {
 	return {status = .Internal_Server_Error}
 }
 
-clone_headers :: proc(source: []server.Header, allocator: mem.Allocator) -> ([]server.Header, bool) {
-	headers, error := make([]server.Header, len(source), allocator)
+clone_headers :: proc(source: []core.Header, allocator: mem.Allocator) -> ([]core.Header, bool) {
+	headers, error := make([]core.Header, len(source), allocator)
 
 	if error != nil {
 		return nil, false
@@ -156,7 +156,7 @@ clone_headers :: proc(source: []server.Header, allocator: mem.Allocator) -> ([]s
 	return headers, true
 }
 
-snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
+snapshot :: proc(job: ^Job, request: ^core.Request) -> bool {
 	allocator := mem.dynamic_arena_allocator(&job.arena)
 	job.request.allocator = allocator
 	method, e1 := strings.clone(request.method, allocator)
@@ -178,7 +178,7 @@ snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
 	job.request.method, job.request.path, job.request.query = method, path, query
 	job.request.headers, job.request.body = headers, body
 	job.request.has_content_length = request.has_content_length || request.chunked
-	retained, ok := server.retain_request_context(request.cancellation)
+	retained, ok := core.retain_request_context(request.cancellation)
 	if !ok {
 		return false
 	}
@@ -189,22 +189,22 @@ snapshot :: proc(job: ^Job, request: ^server.Request) -> bool {
 
 run :: proc(data: rawptr, ctx: async.Offload_Work_Context) -> bool {
 	job := cast(^Job)data
-	if async.offload_cancelled(ctx) || server.request_cancelled(job.cancellation) {
+	if async.offload_cancelled(ctx) || core.request_cancelled(job.cancellation) {
 		return false
 	}
-	call := core.Call {
+	call := auth.Call {
 		allocator     = job.request.allocator,
 		peer_identity = job.peer,
 		now_unix      = job.service.clock.now_unix(job.service.clock.data),
 		now_tick      = time.tick_now(),
 	}
 
-	job.response = mapping.handle(job.service, call, &job.request)
+	job.response = auth_http.handle(job.service, call, &job.request)
 
 	return true
 }
 
-build :: proc(data: rawptr, allocator: mem.Allocator) -> (server.Response, bool) {
+build :: proc(data: rawptr, allocator: mem.Allocator) -> (core.Response, bool) {
 	job := cast(^Job)data
 	body, error := make([]u8, len(job.response.body), allocator)
 
@@ -227,7 +227,7 @@ drop :: proc(data: rawptr) {
 	job := cast(^Job)data
 	allocator, binding := job.allocator, job.binding
 	job.binding = {}
-	server.release_request_context(&job.cancellation)
+	core.release_request_context(&job.cancellation)
 	mem.dynamic_arena_destroy(&job.arena)
 	free(job, allocator)
 	async.budget_binding_release(&binding)

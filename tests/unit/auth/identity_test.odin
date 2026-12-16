@@ -5,7 +5,7 @@ import "core:mem"
 import "core:net"
 import "core:strings"
 import "core:testing"
-import server "../core"
+import core "../core"
 
 fixture_ip :: proc(text: string) -> net.Address {
 	address, ok := ip_literal(text)
@@ -104,7 +104,7 @@ proxy_chain_trust_and_strict_repeated_header_policy :: proc(t: ^testing.T) {
 	peer := fixture_ip("10.0.0.9")
 
 	for item in ([]struct {
-			headers:  []server.Header,
+			headers:  []core.Header,
 			expected: string,
 			ok:       bool,
 		} {
@@ -179,7 +179,7 @@ proxy_resource_limits_and_no_allocator_dependency :: proc(t: ^testing.T) {
 	policy.ranges = {fixture_range("10.0.0.0/8")}
 	policy.max_hops = 0
 	policy.max_bytes = 0
-	headers := []server.Header{{"X-Forwarded-For", "192.0.2.1"}, {"X-Forwarded-For", "2001:db8:ffff::1"}}
+	headers := []core.Header{{"X-Forwarded-For", "192.0.2.1"}, {"X-Forwarded-For", "2001:db8:ffff::1"}}
 	policy.ranges = {fixture_range("10.0.0.0/8"), fixture_range("2001:db8:ffff::/48")}
 	old := context
 	context.allocator = mem.panic_allocator()
@@ -205,7 +205,7 @@ proxy_resource_limits_and_no_allocator_dependency :: proc(t: ^testing.T) {
 	testing.expect(t, ok, "exactly 2048 value bytes")
 	_, ok = resolver.resolve(resolver.data, peer, {{"X-Forwarded-For", exact_bytes}, {"X-Forwarded-For", "1"}})
 	testing.expect(t, !ok, "aggregate bytes exceed cap before parsing excess field")
-	many_headers: [129]server.Header
+	many_headers: [129]core.Header
 
 	for &field in many_headers {
 		field = {"X-Other", "ignored"}

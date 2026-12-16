@@ -417,6 +417,14 @@ below.
   resolves with the first state that is not waiting for an answer and never
   rejects. `cache.reloadGroup(name)` reloads a group and
   `cache.publishSaved(key, value)` shows what a save returned.
+- **Kept and refreshed data.** An answer stays in the cache for
+  `keepUnwatchedFor` (30 s) after its last watch ends, so a view that comes
+  back soon shows it at once, as `reloading`, while it loads again; a key
+  still loading when nobody watches it is cancelled. When the page becomes
+  visible again or the browser comes back online, every watch whose answer
+  is `refreshAfter` (30 s) old, or failed, loads again with its value kept on
+  screen. `keepUnwatchedFor: 0` and `refreshAfter: Infinity` turn them off.
+  A group reload drops the group's unwatched answers instead of loading them.
 - **Template components.** `<Status of={watch}>` shows its `<Loading>`,
   `<Ready>`, `<Failed>` or `<Denied>` branch (`paused` shows `<Loading>`,
   `reloading` keeps `<Ready>` mounted, `stopped` shows nothing). A state

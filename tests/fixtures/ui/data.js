@@ -78,6 +78,8 @@ export async function observeData() {
   const versioned = createDataCache({
     load: async () => ({revision: replicaRevision}),
     revisionOf: (_key, value) => value.revision,
+    // Reopened below as a key nobody watched, with no answer kept.
+    keepUnwatchedFor: 0,
   });
   const detail = versioned.watch(["item", 42], {owner: signal});
   await detail.reload();

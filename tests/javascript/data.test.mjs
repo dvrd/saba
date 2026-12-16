@@ -660,3 +660,94 @@ test('watch options are checked by name', () => {
   assert.throws(() => cache.watch(['item', 1.5], { owner: owner.signal }), /Data key parts/);
   cache.close();
 });
+
+test('an answer nobody watches is kept for a while, shown at once and loaded again', async () => {
+  const { requests, loader } = heldLoader();
+  const cache = createDataCache({ load: loader, keepUnwatchedFor: 30 });
+  let owner = new AbortController();
+  cache.watch(['user', 1], { owner: owner.signal });
+  await tick();
+  requests[0].resolve({ name: 'Ada' });
+  await tick();
+  owner.abort();
+
+  owner = new AbortController();
+  const again = cache.watch(['user', 1], { owner: owner.signal });
+  assert.equal(again.state().status, 'reloading', 'the kept answer was not shown at once');
+  assert.deepEqual(again.state().value, { name: 'Ada' });
+  await tick();
+  assert.equal(requests.length, 2, 'the kept answer was not loaded again');
+  requests[1].resolve({ name: 'Ada L.' });
+  await tick();
+  assert.deepEqual(again.state().value, { name: 'Ada L.' });
+  owner.abort();
+
+  await new Promise(resolve => setTimeout(resolve, 60));
+  owner = new AbortController();
+  const later = cache.watch(['user', 1], { owner: owner.signal });
+  assert.equal(later.state().status, 'loading', 'an expired answer was shown');
+
+  // A group reload drops the answers nobody watches instead of loading them.
+  const other = new AbortController();
+  cache.watch(['user', 2], { owner: other.signal });
+  await tick();
+  requests.at(-1).resolve({ name: 'Grace' });
+  await tick();
+  other.abort();
+  const before = requests.length;
+  void cache.reloadGroup('user');
+  await tick();
+  assert.equal(requests.length, before + 1, 'only the watched key loads again');
+  const back = cache.watch(['user', 2], { owner: new AbortController().signal });
+  assert.equal(back.state().status, 'loading', 'a group reload kept an unwatched answer');
+  cache.close();
+});
+
+test('the page coming back loads old and failed answers again, keeping them on screen', async () => {
+  const listening = page.count('visibilitychange') + page.count('online');
+  const { requests, loader } = heldLoader();
+  const cache = createDataCache({ load: loader, refreshAfter: 0 });
+  const owner = new AbortController();
+  const ready = cache.watch(['user', 1], { owner: owner.signal });
+  const failing = cache.watch(['user', 2], { owner: owner.signal });
+  const waiting = cache.watch(['user', 3], { owner: owner.signal });
+  await tick();
+  requests[0].resolve({ name: 'Ada' });
+  requests[1].reject(new Error('offline'));
+  await tick();
+  assert.equal(failing.state().status, 'failed');
+
+  page.dispatch('visibilitychange');
+  await tick();
+  assert.equal(requests.length, 5, 'the ready and failed keys load again; the waiting one is not asked twice');
+  assert.equal(ready.state().status, 'reloading');
+  assert.deepEqual(ready.state().value, { name: 'Ada' });
+  assert.equal(waiting.state().status, 'loading');
+
+  requests[3].resolve({ name: 'Ada' });
+  requests[4].resolve({ name: 'Grace' });
+  requests[2].resolve({ name: 'Linus' });
+  await tick();
+  page.dispatch('online');
+  await tick();
+  assert.equal(requests.length, 8, 'coming back online loads again too');
+  cache.close();
+  assert.equal(page.count('visibilitychange') + page.count('online'), listening, 'a closed cache still listens');
+
+  // A fresh answer, or refreshAfter: Infinity, is left alone.
+  const quiet = heldLoader();
+  const fresh = createDataCache({ load: quiet.loader });
+  const never = createDataCache({ load: quiet.loader, refreshAfter: Infinity });
+  fresh.watch(['a'], { owner: owner.signal });
+  never.watch(['b'], { owner: owner.signal });
+  await tick();
+  quiet.requests[0].resolve(1);
+  quiet.requests[1].resolve(2);
+  await tick();
+  page.dispatch('visibilitychange');
+  await tick();
+  assert.equal(quiet.requests.length, 2);
+  fresh.close();
+  never.close();
+  assert.throws(() => createDataCache({ load: quiet.loader, keepUnwatchedFor: -1 }), TypeError);
+});

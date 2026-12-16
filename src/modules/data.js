@@ -22,6 +22,12 @@ const stopped = Object.freeze({status: "stopped"});
 const loading = Object.freeze({status: "loading"});
 const paused = Object.freeze({status: "paused"});
 const REVISION_LIMIT = 1024;
+// How long an answer nobody watches stays, so a view that comes back soon,
+// such as a tab or a dialog opened again, shows it at once while it reloads.
+const KEEP_UNWATCHED_MS = 30_000;
+// How old an answer must be before the page coming back into view, or the
+// network coming back, loads it again.
+const REFRESH_AFTER_MS = 30_000;
 
 // A state is busy while an answer it is waiting for has not arrived.
 const busy = state => state.status === "loading" || state.status === "reloading"
@@ -72,12 +78,26 @@ function report(error) {
 //
 // identity and verifyIdentity cover the back/forward cache: a restored page
 // shows nothing until the current session has been checked against identity.
+//
+// keepUnwatchedFor (ms) keeps a key's settled answer after its last watch
+// ends; one still loading is cancelled. A watch of the key within that time
+// shows the answer at once, as reloading, and loads it again. 0 forgets it
+// at once.
+//
+// refreshAfter (ms): when the page becomes visible again, or the browser
+// comes back online, every watch whose answer is at least this old, or
+// failed, loads again, keeping its value on screen. Infinity turns it off.
 export function createDataCache({
   load, groupOf, revisionOf, onSessionLost, identity, verifyIdentity, onIdentityChanged,
-  revisionLimit = REVISION_LIMIT,
+  revisionLimit = REVISION_LIMIT, keepUnwatchedFor = KEEP_UNWATCHED_MS, refreshAfter = REFRESH_AFTER_MS,
 } = {}) {
   if (typeof load !== "function") throw new TypeError("createDataCache needs load(key, signal).");
+  if (!(keepUnwatchedFor >= 0) || !(refreshAfter >= 0)) {
+    throw new TypeError("keepUnwatchedFor and refreshAfter are milliseconds, 0 or more.");
+  }
   const entries = new Map();
+  // Every live watch, for loading again when the page comes back.
+  const live = new Set();
   const revisions = new Map();
   const isPaused = signal(false);
   const sharedFamilies = typeof groupOf === "function";
@@ -156,15 +176,30 @@ export function createDataCache({
     previous?.abort();
   }
 
+  // Drop an entry nobody watches.
+  function forget(entry) {
+    clearTimeout(entry.expiry);
+    entry.expiry = 0;
+    if (entry.subscribers === 0 && entries.get(entry.id) === entry) {
+      entries.delete(entry.id);
+      cancel(entry);
+    }
+  }
+  const unwatched = entry => entry.subscribers === 0;
+
   function dispose() {
     if (disposed) return;
     disposed = true;
     if (page) {
       removeEventListener("pagehide", hide);
       removeEventListener("pageshow", show);
+      removeEventListener("visibilitychange", visible);
+      removeEventListener("online", refresh);
     }
     const retired = Array.from(entries.values());
+    for (const entry of retired) clearTimeout(entry.expiry);
     entries.clear();
+    live.clear();
     revisions.clear();
     try {
       batch(() => {
@@ -236,6 +271,7 @@ export function createDataCache({
       if (!current()) return;
       entry.controller = null;
       entry.confirmed = Object.freeze({status: "ready", value});
+      entry.answeredAt = Date.now();
       publish(entry, entry.confirmed);
     });
   }
@@ -252,19 +288,28 @@ export function createDataCache({
     const fresh = !entry;
     if (fresh) {
       entry = {id, key, family: family(key), state: signal(loading), subscribers: 0,
-        controller: null, confirmed: undefined, settles: 0};
+        controller: null, confirmed: undefined, settles: 0, expiry: 0, answeredAt: 0};
       entries.set(id, entry);
     }
+    // A kept answer shows at once and loads again behind it.
+    const revived = !fresh && entry.subscribers === 0;
+    clearTimeout(entry.expiry);
+    entry.expiry = 0;
     entry.subscribers++;
     const active = signal(true);
-    function release() {
+    // keep: false forgets the answer at once, for a page a reload dropped.
+    function release(keep = true) {
       if (!entry) return;
       const retired = entry;
       entry = null;
       owner.removeEventListener("abort", release);
       if (--retired.subscribers === 0 && entries.get(id) === retired) {
-        entries.delete(id);
-        cancel(retired);
+        // Only a settled answer is kept: a load nobody waits for is cancelled.
+        if (keep !== false && keepUnwatchedFor > 0 && !disposed && !busy(untrack(retired.state))) {
+          retired.expiry = setTimeout(() => forget(retired), keepUnwatchedFor);
+        } else {
+          forget(retired);
+        }
       }
       try { active.set(false); } catch (error) { report(error); }
       wake();
@@ -275,7 +320,7 @@ export function createDataCache({
       return value !== stopped && isPaused() ? paused : value;
     }
     owner.addEventListener("abort", release, {once: true});
-    if (fresh) issue(entry);
+    if (fresh || (revived && !busy(untrack(entry.state)))) issue(entry);
     const handle = {
       state,
       refresh: () => !disposed && entry ? issue(entry) : undefined,
@@ -391,6 +436,7 @@ export function createDataCache({
     function release() {
       if (released) return;
       released = true;
+      live.delete(registration);
       owner.removeEventListener("abort", release);
       hush(() => {
         previous = null;
@@ -402,7 +448,7 @@ export function createDataCache({
     owner.addEventListener("abort", release, {once: true});
 
     const untilSettled = () => waitFor(state);
-    return {
+    const view = {
       state,
       // Readers of state(), each reactive.
       value: () => state().value,
@@ -435,7 +481,7 @@ export function createDataCache({
         if (released || disposed || untrack(isPaused)) return untilSettled();
         hush(() => {
           const kept = capture(true);
-          for (const page of pages.splice(0)) page.handle.release();
+          for (const page of pages.splice(0)) page.handle.release(false);
           base.refresh();
           keepUntilSettled(kept);
           reshape();
@@ -463,13 +509,28 @@ export function createDataCache({
       },
       stop: release,
     };
+    // Loaded again when the page comes back, if its answer is old or failed.
+    const registration = {
+      due(now) {
+        const entry = entryOf(base);
+        if (!entry || busy(untrack(base.state))) return false;
+        const status = untrack(entry.state).status;
+        return status === "failed" || (status === "ready" && now - entry.answeredAt >= refreshAfter);
+      },
+      reload: () => view.reload(),
+    };
+    live.add(registration);
+    return view;
   }
 
   // Load every watched key of a group again. Resolves when they have answered.
   function reloadGroup(name, skipId = null) {
-    return batch(() => Promise.all(Array.from(entries.values())
-      .filter(entry => entry.family === name && entry.id !== skipId)
-      .map(issue)));
+    return batch(() => {
+      const group = Array.from(entries.values()).filter(entry => entry.family === name && entry.id !== skipId);
+      // An answer nobody watches is dropped rather than loaded again.
+      for (const entry of group.filter(unwatched)) forget(entry);
+      return Promise.all(group.filter(entry => !unwatched(entry)).map(issue));
+    });
   }
 
   // Remember the newest revision of recently confirmed keys, including keys
@@ -503,6 +564,7 @@ export function createDataCache({
       const published = acceptRevision(id, key, value) && entry;
       if (published) {
         entry.confirmed = Object.freeze({status: "ready", value});
+        entry.answeredAt = Date.now();
         publish(entry, entry.confirmed);
       }
       return reloadGroup(family(key), published ? id : null);
@@ -546,7 +608,10 @@ export function createDataCache({
       try {
         batch(() => {
           isPaused.set(false);
-          for (const entry of entries.values()) issue(entry);
+          for (const entry of Array.from(entries.values())) {
+            if (unwatched(entry)) forget(entry);
+            else issue(entry);
+          }
         });
       } catch (error) { report(error); }
       wake();
@@ -558,9 +623,20 @@ export function createDataCache({
 
   function hide(event) { if (event.persisted) pause(); }
   function show(event) { if (event.persisted) void resume(); }
+
+  // The page came back into view, or the network came back.
+  function refresh() {
+    if (disposed || untrack(isPaused) || refreshAfter === Infinity) return;
+    const now = Date.now();
+    const due = Array.from(live).filter(view => view.due(now));
+    if (due.length) hush(() => { for (const view of due) view.reload(); });
+  }
+  function visible() { if (globalThis.document?.visibilityState !== "hidden") refresh(); }
   if (page) {
     addEventListener("pagehide", hide);
     addEventListener("pageshow", show);
+    addEventListener("visibilitychange", visible);
+    addEventListener("online", refresh);
   }
 
   return {watch, reloadGroup, publishSaved, pause, resume, close: dispose};

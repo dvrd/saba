@@ -200,7 +200,8 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 			cache:        pages.Page_Cache,
 		}{{old.build.id, "release A", old}, {current.build.id, "release B", current}}) {
 		current := version.cache
-		request.headers = nil
+		// The only page is behind authorize, so its files go to a signed-in request.
+		request.headers = {{"Cookie", "a"}}
 		// The lazily imported module is a file of its own, with what only it uses.
 		request.path = fmt.tprintf("/__saba/build/%s/chunk-later.mjs", version.id)
 		asset, owned := pages.serve_build_asset(&request, current)
@@ -221,13 +222,13 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 		testing.expect(t, imports_later, "no file imports the lazy file by its name in the generation")
 		// The largest file of each generation, which holds the runtime.
 		request.path = largest
-		request.headers = {{"Accept-Encoding", "gzip"}}
+		request.headers = {{"Accept-Encoding", "gzip"}, {"Cookie", "a"}}
 		encoded, hit := pages.serve_build_asset(&request, current)
 		testing.expect(t, hit && encoded.uncoded && encoded.status == .OK)
 		testing.expect_value(
 			t,
 			field(encoded, "Cache-Control"),
-			"public, max-age=31536000, immutable",
+			"private, max-age=31536000, immutable",
 		)
 		testing.expect_value(t, field(encoded, "Vary"), "Accept-Encoding")
 		testing.expect_value(t, field(encoded, "Content-Encoding"), "gzip")
@@ -238,7 +239,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 		)
 		gzip_tag := field(encoded, "ETag")
 		testing.expect(t, strings.has_suffix(gzip_tag, "-gzip\""))
-		request.headers = {{"Accept-Encoding", "gzip"}, {"If-None-Match", gzip_tag}}
+		request.headers = {{"Accept-Encoding", "gzip"}, {"If-None-Match", gzip_tag}, {"Cookie", "a"}}
 		validated, _ := pages.serve_build_asset(&request, current)
 		testing.expect(t, validated.status == .Not_Modified && len(validated.body) == 0)
 		testing.expect_value(t, field(validated, "ETag"), gzip_tag)

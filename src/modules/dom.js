@@ -6,7 +6,9 @@ const nodeRefs = new WeakMap();
 const references = new WeakMap();
 const styles = new Map();
 
-const nodeCleanups = new WeakMap();
+// Work that ends when its node is removed: one item, or a Set of several,
+// kept on the node itself. An item is a function or has stop().
+const cleanupsKey = Symbol("saba.cleanups");
 const emptyTextChildren = new WeakMap();
 const rangeEnds = new WeakMap();
 const bindingType = Symbol("binding");
@@ -123,37 +125,95 @@ function own(dispose, scope, node) {
     if (!live) return;
     live = false;
     scope?.owned?.delete(stop);
-    nodeCleanups.get(node)?.delete(stop);
+    if (node) removeCleanup(node, stop);
     dispose();
   };
-  if (scope) (scope.owned ||= new Set()).add(stop);
-  if (node) {
-    if (!scope?.slotBinding) slotOwnerWatches.get(node)?.();
-    let cleanups = nodeCleanups.get(node);
-    if (!cleanups) nodeCleanups.set(node, cleanups = new Set());
-    cleanups.add(stop);
-  }
+  adopt(stop, scope, node);
   return stop;
 }
 
+// Register owned work with its scope and node.
+function adopt(item, scope, node) {
+  if (scope) (scope.owned ||= new Set()).add(item);
+  if (node) {
+    if (!scope?.slotBinding) slotOwnerWatches.get(node)?.();
+    const cleanups = node[cleanupsKey];
+    if (cleanups === undefined) node[cleanupsKey] = item;
+    else if (cleanups instanceof Set) cleanups.add(item);
+    else node[cleanupsKey] = new Set([cleanups, item]);
+  }
+}
+
+function removeCleanup(node, item) {
+  const cleanups = node[cleanupsKey];
+  if (cleanups === item) node[cleanupsKey] = undefined;
+  else if (cleanups instanceof Set) cleanups.delete(item);
+}
+
+function stopOwned(item) {
+  if (typeof item === "function") item();
+  else item.stop();
+}
+
+// A source is a signal or a computation. Its readers (sinks) are a Set made on
+// first use. A computation keeps what it read in two arrays, in read order, and
+// reuses them: an evaluation that reads the same sources in the same order, as
+// almost every one does, allocates nothing for them.
+let evaluations = 0;
+
 function observe(source) {
-  if (!tracking || tracking.disposed) return;
-  tracking.reads.set(source, source.version);
-  if (tracking.effect || tracking.sinks.size) connect(source, tracking);
+  const node = tracking;
+  if (!node || node.disposed) return;
+  // Read before in this evaluation. A nested evaluation can take the mark;
+  // the source is then listed twice, which changes nothing.
+  if (source.mark === node.mark) return;
+  source.mark = node.mark;
+  const index = node.depCount++;
+  const deps = node.deps;
+  if (index < deps.length) {
+    if (deps[index] === source) {
+      node.depVersions[index] = source.version;
+      return;
+    }
+    (node.replaced ||= []).push(deps[index]);
+    deps[index] = source;
+    node.depVersions[index] = source.version;
+  } else {
+    deps.push(source);
+    node.depVersions.push(source.version);
+  }
+  if (node.effect || node.sinks?.size) connect(source, node);
+}
+
+// Drop what the last evaluation no longer read.
+function settleDeps(node) {
+  const deps = node.deps, count = node.depCount;
+  let removed = node.replaced;
+  node.replaced = null;
+  if (deps.length > count) {
+    removed = removed ? removed.concat(deps.slice(count)) : deps.slice(count);
+    deps.length = count;
+    node.depVersions.length = count;
+  }
+  if (removed) for (const source of removed) {
+    if (!deps.includes(source)) disconnect(source, node);
+  }
 }
 
 function connect(source, sink) {
-  if (source.sinks.has(sink)) return;
-  const wake = source.sinks.size === 0 && source.sources && !source.disposed;
-  source.sinks.add(sink);
+  const sinks = source.sinks ||= new Set();
+  if (sinks.has(sink)) return;
+  const wake = sinks.size === 0 && source.deps !== undefined && !source.disposed;
+  sinks.add(sink);
   if (wake) {
-    for (const input of source.sources.keys()) connect(input, source);
+    for (const input of source.deps) connect(input, source);
   }
 }
 
 function disconnect(source, sink) {
-  if (source.sinks.delete(sink) && !source.sinks.size && source.sources) {
-    for (const input of source.sources.keys()) disconnect(input, source);
+  const sinks = source.sinks;
+  if (sinks && sinks.delete(sink) && !sinks.size && source.deps !== undefined) {
+    for (const input of source.deps) disconnect(input, source);
   }
 }
 
@@ -161,7 +221,7 @@ function invalidate(node, level) {
   if (node.disposed || node.state >= level) return;
   node.state = level;
   if (node.effect) pendingEffects.add(node);
-  else for (const sink of node.sinks) invalidate(sink, CHECK);
+  else if (node.sinks) for (const sink of node.sinks) invalidate(sink, CHECK);
 }
 
 function evaluate(node) {
@@ -171,17 +231,14 @@ function evaluate(node) {
   tracking = node;
   if (node.effect) runningEffect = node;
   runningComputed = node.effect ? null : node;
-  node.reads = new Map();
+  node.mark = ++evaluations;
+  node.depCount = 0;
   node.running = true;
   node.state = CLEAN;
   try {
     return withContext(node.owner, node.position, node.callback);
   } finally {
-    for (const input of node.sources.keys()) {
-      if (!node.reads.has(input)) disconnect(input, node);
-    }
-    node.sources = node.reads;
-    node.reads = null;
+    settleDeps(node);
     node.running = false;
     tracking = previous;
     runningEffect = previousEffect;
@@ -192,14 +249,16 @@ function evaluate(node) {
 function refresh(node) {
   if (node.running) throw new Error("Reactive dependency cycle.");
   if (node.disposed) return;
-  if (node.state === CLEAN && (node.sinks.size || node.epoch === revision)) return;
+  if (node.state === CLEAN && (node.sinks?.size || node.epoch === revision)) return;
   if (node.state !== DIRTY) {
     node.state = CLEAN;
     node.epoch = revision;
     let changed = false;
-    for (const [input, version] of node.sources) {
-      if (input.sources) refresh(input);
-      if (input.version !== version) {
+    const deps = node.deps, versions = node.depVersions;
+    for (let i = 0; i < deps.length; i++) {
+      const input = deps[i];
+      if (input.deps !== undefined) refresh(input);
+      if (input.version !== versions[i]) {
         changed = true;
         break;
       }
@@ -326,12 +385,12 @@ function changed(source) {
     runningEffect.wroteFlush = flushId;
     runningEffect.wrotePass = flushPass;
   }
-  for (const sink of source.sinks) invalidate(sink, DIRTY);
+  if (source.sinks) for (const sink of source.sinks) invalidate(sink, DIRTY);
   flush();
 }
 
 export function signal(value) {
-  const source = { version: 0, sinks: new Set() };
+  const source = { version: 0, sinks: null, mark: 0 };
   const read = () => {
     observe(source);
     return value;
@@ -349,7 +408,7 @@ export function signal(value) {
 // source, such as a row's local edit of a record the server may replace.
 export function linkedSignal(compute) {
   const node = computation(compute, false, scopeHere());
-  const local = { version: 0, sinks: new Set() };
+  const local = { version: 0, sinks: null, mark: 0 };
   let override = null;
   const current = () => {
     refresh(node);
@@ -380,10 +439,10 @@ export function selector(source) {
   const wake = (key) => {
     const entry = keys.get(key);
     if (!entry) return;
-    if (entry.sinks.size) changed(entry);
+    if (entry.sinks?.size) changed(entry);
     else keys.delete(key);
   };
-  subscribe(() => {
+  track(() => {
     const next = source();
     if (started && Object.is(next, current)) return;
     const previous = current;
@@ -392,47 +451,70 @@ export function selector(source) {
     wake(previous);
     wake(next);
     if (keys.size > swept) {
-      for (const [key, entry] of keys) if (!entry.sinks.size) keys.delete(key);
+      for (const [key, entry] of keys) if (!entry.sinks?.size) keys.delete(key);
       swept = Math.max(64, keys.size * 2);
     }
   });
   return (key) => {
     let entry = keys.get(key);
-    if (!entry) keys.set(key, entry = { version: 0, sinks: new Set() });
+    if (!entry) keys.set(key, entry = { version: 0, sinks: null, mark: 0 });
     observe(entry);
     return Object.is(key, untrack(source));
   };
 }
 
+// A computed or an effect. It registers itself with its scope and node, so
+// stopping it needs no closure of its own.
+class Computation {
+  constructor(callback, effect, owner, target) {
+    this.callback = callback;
+    this.effect = effect;
+    this.owner = owner;
+    this.scope = owner;
+    this.target = target;
+    this.position = position;
+    this.deps = [];
+    this.depVersions = [];
+    this.depCount = 0;
+    this.replaced = null;
+    this.mark = 0;
+    this.sinks = null;
+    this.state = DIRTY;
+    this.version = 0;
+    this.epoch = -1;
+    this.ready = false;
+    this.disposed = false;
+    this.running = false;
+    this.user = false;
+    this.value = undefined;
+    this.failed = false;
+    this.error = undefined;
+    this.wroteFlush = 0;
+    this.wrotePass = 0;
+    adopt(this, owner, target);
+  }
+
+  stop() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.scope?.owned?.delete(this);
+    if (this.target) removeCleanup(this.target, this);
+    pendingEffects.delete(this);
+    for (const input of this.deps) disconnect(input, this);
+    if (this.replaced) for (const input of this.replaced) disconnect(input, this);
+    this.deps.length = 0;
+    this.depVersions.length = 0;
+    this.replaced = null;
+    this.callback = null;
+    this.owner = null;
+    this.scope = null;
+    this.target = null;
+    this.position = null;
+  }
+}
+
 function computation(callback, effect, owner, target) {
-  const node = {
-    callback,
-    effect,
-    owner,
-    position,
-    sources: new Map(),
-    sinks: new Set(),
-    state: DIRTY,
-    version: 0,
-    epoch: -1,
-    ready: false,
-    disposed: false,
-  };
-  node.stop = own(
-    () => {
-      node.disposed = true;
-      pendingEffects.delete(node);
-      for (const input of node.sources.keys()) disconnect(input, node);
-      if (node.reads) { for (const input of node.reads.keys()) disconnect(input, node); }
-      node.sources.clear();
-      node.callback = null;
-      node.owner = null;
-      node.position = null;
-    },
-    owner,
-    target,
-  );
-  return node;
+  return new Computation(callback, effect, owner, target);
 }
 
 export function computed(callback) {
@@ -446,15 +528,30 @@ export function computed(callback) {
 }
 
 function subscribe(callback, target, user = false) {
-  const node = computation(callback, true, scopeHere(), target);
+  const node = track(callback, target, user);
+  return () => node.stop();
+}
+
+// subscribe() for the runtime's own bindings, which never stop one by hand.
+function track(callback, target, user = false) {
+  const node = new Computation(callback, true, scopeHere(), target);
   node.user = user;
+  batchDepth++;
+  let threw = false;
   try {
-    batch(() => refresh(node));
+    refresh(node);
   } catch (error) {
+    threw = true;
     node.stop();
     throw error;
+  } finally {
+    batchDepth--;
+    if (!threw) flush();
+    else {
+      try { flush(); } catch (error) { report(error); }
+    }
   }
-  return node.stop;
+  return node;
 }
 
 // Each evaluation of an authored effect owns what it creates: cleanups,
@@ -725,7 +822,7 @@ export function cloneInsertFn(parent, text, read) {
   anchor = null;
   try {
     if (text) appendText(parent, read);
-    else appendRange(parent, read);
+    else appendRange(parent, read, undefined, undefined, true);
   } finally {
     position = savedPosition;
     anchor = savedAnchor;
@@ -824,7 +921,7 @@ function appendText(parent, read, claimedText = null) {
   const owner = scopeHere();
   let releaseBranch;
   let indexed = false;
-  subscribe(() => {
+  track(() => {
     let staged, value;
     try {
       value = withContext(() => staged ||= createScope(owner), position, read);
@@ -873,14 +970,20 @@ function clearRange(start, end, errors) {
   }
 }
 
-function appendRange(parent, read, start, end) {
-  const claimed = start !== undefined;
-  if (!claimed) {
+// A range of children that follows read(). sole: the range is all of parent's
+// children, which the compiler proves nothing else writes, so it needs no
+// boundary comments. The functions it uses are made once per range, so an
+// update that writes text allocates nothing.
+function appendRange(parent, read, start, end, sole = false) {
+  const claimed = start !== undefined && !sole;
+  if (sole) {
+    start = end = null;
+  } else if (!claimed) {
     start = document.createComment("saba");
     end = document.createComment("/saba");
     put(parent, start, end);
   }
-  rangeEnds.set(start, end);
+  if (!sole) rangeEnds.set(start, end);
   const owner = scopeHere();
   const insertion = position;
   const transaction = claimed ? activation : null;
@@ -891,82 +994,121 @@ function appendRange(parent, read, start, end) {
       ? start.nextSibling
       : null;
   let list = null;
+  const errors = [];
+  const fail = () => {
+    if (errors.length) {
+      const failures = errors.splice(0);
+      throw new AggregateError(failures, "Child cleanup failed.");
+    }
+  };
+  const clear = () => {
+    if (sole) {
+      for (let node = parent.firstChild; node;) {
+        const next = node.nextSibling;
+        disposeNodes([node], errors);
+        node.remove();
+        node = next;
+      }
+    } else clearRange(start, end, errors);
+  };
+  const insert = (node) => {
+    if (sole) parent.append(node);
+    else end.before(node);
+  };
+  const connected = () => sole ? parent.isConnected : end.isConnected;
+  // A sole range's nodes leave with its parent element, and whoever removes
+  // that element releases what is attached to them, so disposal only ends
+  // the branch.
   own(
     () => {
-      const errors = [];
       if (branch) disposeScope(branch, errors);
-      if (committed) clearRange(start, end, errors);
-      if (errors.length) throw new AggregateError(errors, "Child cleanup failed.");
+      if (committed && !sole) clear();
+      fail();
     },
     owner,
-    start,
+    sole ? parent : start,
   );
-  subscribe(() => {
-    let staged = null;
-    // Primitive reads need no branch scope. Components and effects allocate
-    // one on demand while preparing a possible structural replacement.
-    const stage = () => staged ||= createScope(owner);
-    const errors = [];
-    let fragment, value, nextList, freshText = null;
+  // One evaluation's state. Evaluations of one range never overlap.
+  let staged = null, fragment, value, nextList, freshText;
+  const stage = () => staged ||= createScope(owner);
+  const build = () => {
+    fragment = document.createDocumentFragment();
+    nextList = untrack(() => append(fragment, value));
+  };
+  const evaluateRead = () => {
+    value = read();
+    if (isText(value) && text && !staged) return;
+    if (list && value?.type === keyedType && !staged) return;
+    // Text needs no fragment, branch or activation.
+    if (isText(value) && !staged) {
+      freshText = document.createTextNode(String(value));
+      return;
+    }
+    build();
+  };
+  const write = (planned, plannedValue, plannedFragment, plannedList, plannedText) => {
+    committed = true;
+    if (plannedText) {
+      if (branch) disposeScope(branch, errors);
+      clear();
+      branch = null;
+      list = null;
+      text = plannedText;
+      insert(plannedText);
+      fail();
+      return;
+    }
+    if (!plannedFragment) {
+      if (list && plannedValue?.type === keyedType) {
+        list.set(plannedValue);
+        return;
+      }
+      if (text && isText(plannedValue)) {
+        const next = String(plannedValue);
+        if (text.data !== next) text.data = next;
+        return;
+      }
+      // An earlier staged write replaced the text or list this one was
+      // planned against. Build the content it would have built.
+      staged = planned;
+      value = plannedValue;
+      withContext(stage, insertion, build);
+      planned = staged;
+      plannedFragment = fragment;
+      plannedList = nextList;
+    }
+    if (branch) disposeScope(branch, errors);
+    clear();
+    branch = planned;
+    list = plannedList;
+    text = isText(plannedValue) ? plannedFragment.firstChild : null;
+    const nodes = waitingScopes ? [...plannedFragment.childNodes] : null;
+    insert(plannedFragment);
+    if (nodes && connected()) activate(nodes);
+    fail();
+  };
+  track(() => {
+    staged = null;
+    fragment = undefined;
+    value = undefined;
+    nextList = undefined;
+    freshText = null;
     try {
-      withContext(stage, insertion, () => {
-        value = read();
-        if (isText(value) && text && !staged) return;
-        if (list && value?.type === keyedType && !staged) return;
-        // Text needs no fragment, branch or activation.
-        if (isText(value) && !staged) {
-          freshText = document.createTextNode(String(value));
-          return;
-        }
-        fragment = document.createDocumentFragment();
-        nextList = untrack(() => append(fragment, value));
-      });
+      withContext(stage, insertion, evaluateRead);
     } catch (error) {
       if (staged) disposeScope(staged, errors);
       if (fragment) disposeNodes([...fragment.childNodes], errors);
+      errors.length = 0;
       throw error;
     }
-    const write = () => {
-      committed = true;
-      if (freshText) {
-        if (branch) disposeScope(branch, errors);
-        clearRange(start, end, errors);
-        branch = null;
-        list = null;
-        text = freshText;
-        end.before(freshText);
-        if (errors.length) throw new AggregateError(errors, "Child cleanup failed.");
-        return;
-      }
-      if (!fragment) {
-        if (list && value?.type === keyedType) {
-          list.set(value);
-          return;
-        }
-        if (text && isText(value)) {
-          const next = String(value);
-          if (text.data !== next) text.data = next;
-          return;
-        }
-        // An earlier staged write replaced the text or list this one was
-        // planned against. Build the content it would have built.
-        withContext(stage, insertion, () => {
-          fragment = document.createDocumentFragment();
-          nextList = untrack(() => append(fragment, value));
-        });
-      }
-      if (branch) disposeScope(branch, errors);
-      clearRange(start, end, errors);
-      branch = staged;
-      list = nextList;
-      text = isText(value) ? fragment.firstChild : null;
-      const nodes = [...fragment.childNodes];
-      end.before(fragment);
-      if (end.isConnected) activate(nodes);
-      if (errors.length) throw new AggregateError(errors, "Child cleanup failed.");
-    };
-    stageWrite(transaction, owner, write);
-  }, start);
+    const planned = staged, plannedValue = value, plannedFragment = fragment;
+    const plannedList = nextList, plannedText = freshText;
+    if (!transaction || transaction.committed) {
+      write(planned, plannedValue, plannedFragment, plannedList, plannedText);
+    } else {
+      stageWrite(transaction, owner, () => write(planned, plannedValue, plannedFragment, plannedList, plannedText));
+    }
+  }, sole ? parent : start);
 }
 
 export function keyed(items, keyOf, renderRow) {
@@ -1140,6 +1282,45 @@ function prepareRow(record, renderRow, owner) {
   }
 }
 
+// A row's scope and node owners are released; its nodes stay where they are.
+function releaseRow(row, errors) {
+  disposeScope(row.scope, errors);
+  const nodes = [];
+  for (let node = row.first; node;) {
+    nodes.push(node);
+    if (node === row.last) break;
+    node = node.nextSibling;
+  }
+  disposeNodes(nodes, errors);
+}
+
+// Every node between two boundaries, removed in one operation. When the
+// parent holds little else, such as the boundaries of enclosing ranges, the
+// parent is emptied and those few nodes put back, which is the fastest way.
+function removeBetween(first, last) {
+  const parent = first.parentNode;
+  if (first.nextSibling === last) return;
+  const before = [], after = [];
+  let few = true;
+  for (let node = parent.firstChild; node !== first; node = node.nextSibling) {
+    if (before.push(node) > 8) { few = false; break; }
+  }
+  if (few) {
+    for (let node = last.nextSibling; node; node = node.nextSibling) {
+      if (after.push(node) > 8) { few = false; break; }
+    }
+  }
+  if (few) {
+    parent.textContent = "";
+    parent.append(...before, first, last, ...after);
+    return;
+  }
+  const range = document.createRange();
+  range.setStartAfter(first);
+  range.setEndBefore(last);
+  range.deleteContents();
+}
+
 function removeRow(row, errors) {
   disposeScope(row.scope, errors);
   if (row.first === row.last) {
@@ -1217,7 +1398,7 @@ function appendKeyed(parent, descriptor) {
     owner,
     first,
   );
-  subscribe(() => {
+  track(() => {
     const { items, keyOf, renderRow } = configuration();
     const records = Array.from(typeof items === "function" ? items() : items);
     const keys = records.map(keyOf);
@@ -1256,7 +1437,13 @@ function appendKeyed(parent, descriptor) {
       for (const key of rows.keys()) if (next.has(key)) previous.set(key, previous.size);
       const settled = stableRows(keys.map(key => previous.has(key) ? previous.get(key) : -1));
       batch(() => {
-        for (const [key, row] of rows) if (!next.has(key)) removeRow(row, errors);
+        if (previous.size === 0 && rows.size > 0) {
+          // No row stays: release them all, then take their nodes out at once.
+          for (const row of rows.values()) releaseRow(row, errors);
+          removeBetween(first, last);
+        } else {
+          for (const [key, row] of rows) if (!next.has(key)) removeRow(row, errors);
+        }
         // Consecutive new rows go in as one fragment and are activated once.
         let before = last, run = null, runBefore = null;
         const placeRun = () => {
@@ -1466,7 +1653,7 @@ function attachAttribute(node, name, value, claimed) {
       // Only passive HTML attributes reach this path. Coercion may execute
       // user code, read signals or throw, so finish it in the subscription.
       const stringValue = name.startsWith("aria-") || name.startsWith("data-");
-      subscribe(() => {
+      track(() => {
         const text = attributeText(value.read(), stringValue);
         slotWrite(() => {
           if (text === null) node.removeAttribute(name);
@@ -1483,7 +1670,7 @@ function attachAttribute(node, name, value, claimed) {
 function bindAttribute(node, name, read, transaction) {
   let previous;
   const owner = scopeHere();
-  subscribe(() => {
+  track(() => {
     const next = read();
     const write = () => {
       writeAttribute(node, name, next, previous);
@@ -1635,6 +1822,18 @@ function attachListener(node, name, listener, claimed) {
   // it returns. It still reads its own writes: values change at once.
   // Once its scope is disposed the handler does nothing, so it needs no
   // removal of its own; a node built outside any scope removes it.
+  //
+  // The listener and its scope are kept on the node, read by one native
+  // listener per event type, so no function is made per element. A second
+  // handler of the same type on one node gets its own function.
+  const key = eventKey(event);
+  if (node[key.listener] === undefined) {
+    node[key.listener] = listener;
+    node[key.owner] = owner;
+    if (claimed) afterSetup("listeners", () => listen(node, event, key.handler, owner, key));
+    else listen(node, event, key.handler, owner, key);
+    return;
+  }
   const handler = owner
     ? function (event) {
       if (owner.disposed) return;
@@ -1648,9 +1847,35 @@ function attachListener(node, name, listener, claimed) {
   } else listen(node, event, handler, owner);
 }
 
-function listen(node, event, handler, owner) {
+function listen(node, event, handler, owner, key) {
   node.addEventListener(event, handler);
-  if (!owner) own(() => node.removeEventListener(event, handler), owner, node);
+  if (!owner) {
+    own(() => {
+      node.removeEventListener(event, handler);
+      if (key) node[key.listener] = node[key.owner] = undefined;
+    }, owner, node);
+  }
+}
+
+const eventKeys = new Map();
+
+function eventKey(type) {
+  let key = eventKeys.get(type);
+  if (!key) {
+    const listener = Symbol(`saba.on.${type}`), owner = Symbol(`saba.scope.${type}`);
+    key = {
+      listener,
+      owner,
+      handler(event) {
+        const scope = this[owner];
+        if (scope?.disposed) return;
+        const run = this[listener];
+        return batch(() => run.call(this, event));
+      },
+    };
+    eventKeys.set(type, key);
+  }
+  return key;
 }
 
 // The template entry preflights all markers before invoking these bridges.
@@ -1842,12 +2067,18 @@ function startAnchor(scope) {
   return anchor;
 }
 
+// Scopes holding callbacks that wait for their nodes to be connected. While
+// there are none, inserted nodes need no activation walk.
+let waitingScopes = 0;
+
 function enqueue(scope, callback) {
   if (scope.disposed) return;
+  if (!scope.pending?.length) waitingScopes++;
   (scope.pending ||= []).push(callback);
 
+  // Nodes already in the document start at once; others when inserted.
   const anchor = startAnchor(scope);
-  if (anchor?.mounted) {
+  if (anchor && (anchor.mounted || anchor.roots.some((node) => node.isConnected))) {
     queueMicrotask(() => start(anchor));
   }
 }
@@ -1861,6 +2092,7 @@ function start(scope) {
 function startPending(scope, parent) {
   scope.mounted = true;
 
+  if (scope.pending?.length) waitingScopes--;
   if (scope.pending) for (const callback of scope.pending.splice(0)) {
     Promise.resolve()
       .then(() => {
@@ -1884,6 +2116,7 @@ function startPending(scope, parent) {
 }
 
 function activate(nodes) {
+  if (waitingScopes === 0) return;
   for (const node of nodes) activateNode(node);
 }
 
@@ -1923,12 +2156,15 @@ function disposeScopeTree(scope, errors) {
   if (scope.disposed) return;
   scope.disposed = true;
   scope.controller?.abort();
-  if (scope.pending) scope.pending.length = 0;
+  if (scope.pending?.length) {
+    waitingScopes--;
+    scope.pending.length = 0;
+  }
 
   if (scope.children) for (const child of [...scope.children]) disposeScopeTree(child, errors);
 
-  if (scope.owned) for (const stop of scope.owned) {
-    try { stop(); } catch (error) { errors.push(error); }
+  if (scope.owned) for (const item of scope.owned) {
+    try { stopOwned(item); } catch (error) { errors.push(error); }
   }
 
   if (scope.cleanup) for (const callback of scope.cleanup.splice(0).reverse()) {
@@ -1954,7 +2190,8 @@ function disposeNodes(nodes, errors) {
 }
 
 function childrenToDispose(parent) {
-  const children = [...parent.childNodes];
+  const children = [];
+  for (let child = parent.firstChild; child; child = child.nextSibling) children.push(child);
   const emptyText = emptyTextChildren.get(parent);
   if (emptyText) {
     emptyTextChildren.delete(parent);
@@ -1981,9 +2218,13 @@ function disposeNodeOwners(node, errors) {
   const scopes = nodeScopes.get(node);
   if (scopes?.size) for (const scope of [...scopes]) disposeScopeTree(scope, errors);
 
-  const cleanups = nodeCleanups.get(node);
-  if (cleanups) for (const stop of cleanups) {
-    try { stop(); } catch (error) { errors.push(error); }
+  const cleanups = node[cleanupsKey];
+  if (cleanups instanceof Set) {
+    for (const item of [...cleanups]) {
+      try { stopOwned(item); } catch (error) { errors.push(error); }
+    }
+  } else if (cleanups !== undefined) {
+    try { stopOwned(cleanups); } catch (error) { errors.push(error); }
   }
 
   const refs = nodeRefs.get(node);

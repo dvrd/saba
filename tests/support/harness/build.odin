@@ -10,7 +10,7 @@ import "core:testing"
 
 // Vet Saba's packages and the test program, not the dependencies: async, surf
 // and the rest are vetted in their own repositories.
-VET_PACKAGES :: "-vet-packages:main,server,saba_application,saba_assets,saba_core,saba_development,saba_jsx,saba_modules,saba_offload,saba_pages,saba_s3,saba_upstream,saba_websocket"
+VET_PACKAGES :: "-vet-packages:main,server,saba_application,saba_auth,saba_assets,saba_core,saba_development,saba_jsx,saba_modules,saba_offload,saba_pages,saba_s3,saba_upstream,saba_websocket"
 
 // Builds the program in source into directory and returns its path. Strict:
 // -vet on Saba's packages and -warnings-as-errors, as every suite program is.

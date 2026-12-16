@@ -216,7 +216,7 @@ function own(dispose, scope, node) {
   const stop = () => {
     if (!live) return;
     live = false;
-    scope?.owned?.delete(stop);
+    if (scope) disown(scope, stop);
     if (node) removeCleanup(node, stop);
     dispose();
   };
@@ -226,7 +226,18 @@ function own(dispose, scope, node) {
 
 // Register owned work with its scope and node.
 function adopt(item, scope, node) {
-  if (scope) (scope.owned ||= new Set()).add(item);
+  if (scope) {
+    // A scope's owned work: an array while it is short, as a row's is, and a
+    // Set once it is long.
+    // One item is kept as itself.
+    const owned = scope.owned;
+    if (owned === null || owned === undefined) scope.owned = item;
+    else if (Array.isArray(owned)) {
+      if (owned.length < 8) owned.push(item);
+      else scope.owned = new Set([...owned, item]);
+    } else if (owned instanceof Set) owned.add(item);
+    else scope.owned = [owned, item];
+  }
   if (node) {
     if (slotWatching && !scope?.slotBinding) slotOwnerWatches.get(node)?.();
     const cleanups = node[cleanupsKey];
@@ -235,6 +246,15 @@ function adopt(item, scope, node) {
     else if (cleanups instanceof Set) cleanups.add(item);
     else node[cleanupsKey] = new Set([cleanups, item]);
   }
+}
+
+function disown(scope, item) {
+  const owned = scope.owned;
+  if (owned === item) scope.owned = null;
+  else if (Array.isArray(owned)) {
+    const index = owned.indexOf(item);
+    if (index >= 0) owned.splice(index, 1);
+  } else if (owned instanceof Set) owned.delete(item);
 }
 
 function removeCleanup(node, item) {
@@ -264,22 +284,37 @@ function observe(source) {
   if (source.mark === node.mark) return;
   source.mark = node.mark;
   const index = node.depCount++;
-  const deps = node.deps;
-  if (index < deps.length) {
-    if (deps[index] === source) {
-      node.depVersions[index] = source.version;
+  let deps = node.deps;
+  // Most computations read one source. It is kept as deps itself, with its
+  // version as depVersions; a second source turns both into arrays.
+  if (index === 0 && !Array.isArray(deps)) {
+    if (deps === source) {
+      node.depVersions = source.version;
       return;
     }
-    (node.replaced ||= []).push(deps[index]);
-    deps[index] = source;
-    node.depVersions[index] = source.version;
+    (node.replaced ||= []).push(deps);
+    node.deps = source;
+    node.depVersions = source.version;
   } else if (deps === NO_DEPS) {
-    // Most computations read one source: an array of one, not of sixteen.
-    node.deps = [source];
-    node.depVersions = [source.version];
+    node.deps = source;
+    node.depVersions = source.version;
   } else {
-    deps.push(source);
-    node.depVersions.push(source.version);
+    if (!Array.isArray(deps)) {
+      node.deps = deps = [deps];
+      node.depVersions = [node.depVersions];
+    }
+    if (index < deps.length) {
+      if (deps[index] === source) {
+        node.depVersions[index] = source.version;
+        return;
+      }
+      (node.replaced ||= []).push(deps[index]);
+      deps[index] = source;
+      node.depVersions[index] = source.version;
+    } else {
+      deps.push(source);
+      node.depVersions.push(source.version);
+    }
   }
   if (node.effect || node.sinks !== null) connect(source, node);
 }
@@ -289,14 +324,36 @@ function settleDeps(node) {
   const deps = node.deps, count = node.depCount;
   let removed = node.replaced;
   node.replaced = null;
-  if (deps.length > count) {
-    removed = removed ? removed.concat(deps.slice(count)) : deps.slice(count);
-    deps.length = count;
-    node.depVersions.length = count;
+  if (Array.isArray(deps)) {
+    if (deps.length > count) {
+      removed = removed ? removed.concat(deps.slice(count)) : deps.slice(count);
+      deps.length = count;
+      node.depVersions.length = count;
+    }
+  } else if (count === 0) {
+    (removed ||= []).push(deps);
+    node.deps = NO_DEPS;
+    node.depVersions = NO_DEPS;
   }
-  if (removed) for (const source of removed) {
-    if (!deps.includes(source)) disconnect(source, node);
+  if (removed) {
+    const kept = node.deps;
+    for (const source of removed) {
+      if (Array.isArray(kept) ? !kept.includes(source) : kept !== source) disconnect(source, node);
+    }
   }
+}
+
+// Each source a computation read: deps is one source or an array.
+function connectDeps(node) {
+  const deps = node.deps;
+  if (Array.isArray(deps)) for (const input of deps) connect(input, node);
+  else connect(deps, node);
+}
+
+function disconnectDeps(node) {
+  const deps = node.deps;
+  if (Array.isArray(deps)) for (const input of deps) disconnect(input, node);
+  else disconnect(deps, node);
 }
 
 // A source's readers: null, the one reader, or a Set of several. Most
@@ -306,7 +363,7 @@ function connect(source, sink) {
   if (sinks === null) {
     source.sinks = sink;
     if (source.deps !== undefined && !source.disposed) {
-      for (const input of source.deps) connect(input, source);
+      connectDeps(source);
     }
   } else if (sinks instanceof Set) {
     sinks.add(sink);
@@ -322,7 +379,7 @@ function disconnect(source, sink) {
     if (sinks.size === 0) source.sinks = null;
   } else return;
   if (source.sinks === null && source.deps !== undefined) {
-    for (const input of source.deps) disconnect(input, source);
+    disconnectDeps(source);
   }
 }
 
@@ -378,13 +435,18 @@ function refresh(node) {
     node.epoch = revision;
     let changed = false;
     const deps = node.deps, versions = node.depVersions;
-    for (let i = 0; i < deps.length; i++) {
-      const input = deps[i];
-      if (input.deps !== undefined) refresh(input);
-      if (input.version !== versions[i]) {
-        changed = true;
-        break;
+    if (Array.isArray(deps)) {
+      for (let i = 0; i < deps.length; i++) {
+        const input = deps[i];
+        if (input.deps !== undefined) refresh(input);
+        if (input.version !== versions[i]) {
+          changed = true;
+          break;
+        }
       }
+    } else {
+      if (deps.deps !== undefined) refresh(deps);
+      changed = deps.version !== versions;
     }
     if (!changed) return;
   }
@@ -602,15 +664,10 @@ class Computation {
     this.mark = 0;
     this.sinks = null;
     this.state = DIRTY;
-    this.version = 0;
     this.epoch = -1;
-    this.ready = false;
     this.disposed = false;
     this.running = false;
     this.user = false;
-    this.value = undefined;
-    this.failed = false;
-    this.error = undefined;
     this.wroteFlush = 0;
     this.wrotePass = 0;
     adopt(this, owner, target);
@@ -624,10 +681,10 @@ class Computation {
   stop() {
     if (this.disposed) return;
     this.disposed = true;
-    this.owner?.owned?.delete(this);
+    if (this.owner) disown(this.owner, this);
     if (this.target) removeCleanup(this.target, this);
     pendingEffects.delete(this);
-    for (const input of this.deps) disconnect(input, this);
+    disconnectDeps(this);
     if (this.replaced) for (const input of this.replaced) disconnect(input, this);
     this.deps = NO_DEPS;
     this.depVersions = NO_DEPS;
@@ -639,8 +696,21 @@ class Computation {
   }
 }
 
+// A computed is also a source: it keeps its value, and a version its readers
+// compare. An effect has neither.
+class Computed extends Computation {
+  constructor(callback, owner) {
+    super(callback, false, owner, undefined);
+    this.version = 0;
+    this.ready = false;
+    this.value = undefined;
+    this.failed = false;
+    this.error = undefined;
+  }
+}
+
 function computation(callback, effect, owner, target) {
-  return new Computation(callback, effect, owner, target);
+  return effect ? new Computation(callback, true, owner, target) : new Computed(callback, owner);
 }
 
 export function computed(callback) {
@@ -667,6 +737,17 @@ function track(callback, target, user = false) {
 
 // The first evaluation of a new effect, in a batch.
 function runFirst(node) {
+  // Inside a batch or a flush, as a list's new rows are, the enclosing one
+  // runs whatever this evaluation queues.
+  if (batchDepth > 0 || flushing) {
+    try {
+      evaluate(node);
+    } catch (error) {
+      node.stop();
+      throw error;
+    }
+    return node;
+  }
   batchDepth++;
   let threw = false;
   try {
@@ -863,7 +944,8 @@ function siteNode(root, path) {
 export function clone(t, values) {
   if (!t.proto) prepareTemplate(t);
   t.sites ||= specSites(t.spec, [], []);
-  const space = namespaceFor(t.spec[0], position);
+  // A prototype's root is an HTML element, which stays HTML under an HTML parent.
+  const space = position === null || position.namespaceURI === html ? html : namespaceFor(t.spec[0], position);
   const root = space === html ? document.importNode(t.proto, true) : specNode(t.spec, document, space);
   stampRow(root);
   const sites = t.sites;
@@ -887,7 +969,8 @@ export function cloneChild(t, values) {
 // events and holes in source order, through the functions below.
 export function cloneBuilt(t, build) {
   if (!t.proto) prepareTemplate(t);
-  const space = namespaceFor(t.spec[0], position);
+  // A prototype's root is an HTML element, which stays HTML under an HTML parent.
+  const space = position === null || position.namespaceURI === html ? html : namespaceFor(t.spec[0], position);
   const root = space === html ? document.importNode(t.proto, true) : specNode(t.spec, document, space);
   stampRow(root);
   try {
@@ -1471,7 +1554,9 @@ function passiveTextRoot(value, scope, effectsBefore) {
   }
   // The text subscription must be the row's only owned work. An observed
   // lifetime, including a deferred startup/effect, keeps its original range root.
-  return scope.owned?.size === 1 && !scope.lifetime && !scope.children?.size &&
+  const owned = scope.owned;
+  return owned != null && (Array.isArray(owned) ? owned.length === 1 : !(owned instanceof Set) || owned.size === 1) &&
+    !scope.lifetime && !scope.children?.size &&
     !scope.cleanup?.length && !scope.pending?.length && !scope.refs?.size &&
     activation?.effects.length === effectsBefore;
 }
@@ -1483,11 +1568,19 @@ function freshElementRoot(value) {
 // A keyed row. It is also the source its record is read from: the row
 // function gets read(), and a kept row whose record changes is written with
 // setRecord().
+// A keyed row is also its own scope, so a row costs one object. It starts
+// with the scope fields every row uses; the rest (controller, lifetime,
+// children, refs, cleanup, pending, mounted) read as absent until a row needs
+// one. Its list disposes it; its owner does not list it among its children.
 class Row {
-  constructor(record, scope) {
+  constructor(record, owner) {
+    this.parent = owner;
+    this.roots = NO_ROOTS;
+    this.owned = null;
+    this.disposed = false;
+    this.row = this;
     this.first = null;
     this.last = null;
-    this.scope = scope;
     this.key = undefined;
     // The keyed update that last saw this row, and its place among the kept
     // rows of that update's middle.
@@ -1509,9 +1602,8 @@ function setRecord(row, record) {
 }
 
 function prepareRow(record, renderRow, owner) {
-  const scope = createScope(owner);
-  const row = new Row(record, scope);
-  scope.row = row;
+  const row = new Row(record, owner);
+  const scope = row;
   const read = () => {
     observe(row);
     return row.value;
@@ -1564,7 +1656,7 @@ function prepareRow(record, renderRow, owner) {
 
 // A row's scope and node owners are released; its nodes stay where they are.
 function releaseRow(row, errors) {
-  disposeScope(row.scope, errors);
+  disposeScope(row, errors);
   if (!rowNeedsWalk(row)) return;
   if (row.first === row.last) {
     disposeNodes([row.first], errors);
@@ -1607,7 +1699,7 @@ function removeBetween(first, last) {
 }
 
 function removeRow(row, errors) {
-  disposeScope(row.scope, errors);
+  disposeScope(row, errors);
   if (row.first === row.last) {
     if (rowNeedsWalk(row)) disposeNodes([row.first], errors);
     row.first.remove();
@@ -2625,8 +2717,18 @@ function disposeScopeTree(scope, errors) {
 
   if (scope.children) for (const child of [...scope.children]) disposeScopeTree(child, errors);
 
-  if (scope.owned) for (const item of scope.owned) {
-    try { stopOwned(item); } catch (error) { errors.push(error); }
+  // Taken whole, so stopping an item does not change the list being walked.
+  // Work added while stopping is taken in the next round.
+  while (scope.owned) {
+    const owned = scope.owned;
+    scope.owned = null;
+    if (Array.isArray(owned) || owned instanceof Set) {
+      for (const item of owned) {
+        try { stopOwned(item); } catch (error) { errors.push(error); }
+      }
+    } else {
+      try { stopOwned(owned); } catch (error) { errors.push(error); }
+    }
   }
 
   if (scope.cleanup) for (const callback of scope.cleanup.splice(0).reverse()) {

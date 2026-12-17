@@ -1,44 +1,46 @@
 package saba_auth
+import "shared:async"
+import conformance "shared:auth/conformance"
 import auth "shared:auth/core"
 import "core:mem"
+import "core:sync"
 import "core:testing"
 import "core:time"
 import db "shared:kakunou"
 
 Provider_Delay :: struct {
-	now:            i64,
-	delayed, apple: bool,
+	now:     i64,
+	delayed: bool,
 }
 provider_delay_clock :: proc(data: rawptr) -> i64 {
-	return (cast(^Provider_Delay)data).now
+	return sync.atomic_load(&(cast(^Provider_Delay)data).now)
 }
-provider_delay_http :: proc(data: rawptr, input: auth.HTTP_Request, _: mem.Allocator) -> (int, []u8, bool) {
+// Answers as Google or Apple, on the fake provider's thread. A delayed provider
+// moves the clock past the sign-in's expiry before its last answer.
+provider_delay_answer :: proc(data: rawptr, request: ^async.HTTP_Received_Request) -> async.HTTP_Response {
 	p := cast(^Provider_Delay)data
 
-	if p.apple {
-		if input.url == auth.APPLE_KEYS_URL {
-			if p.delayed {
-				p.now = 1_700_000_005
-			}; return 200, transmute([]u8)string(#load("../../tests/fixtures/auth/apple_jwks.json")), true
+	switch request.path {
+	case "/auth/keys":
+		if p.delayed {
+			sync.atomic_store(&p.now, 1_700_000_005)
 		}
-
-		assert(input.url == auth.PROVIDERS[.Apple].token_url)
-		return 200, transmute([]u8)string(#load("../../tests/fixtures/auth/apple_token.json")), true
+		return {status = .OK, body = #load("../../tests/fixtures/auth/apple_jwks.json")}
+	case "/auth/token":
+		return {status = .OK, body = #load("../../tests/fixtures/auth/apple_token.json")}
+	case "/token":
+		return {status = .OK, body = transmute([]u8)string(`{"access_token":"offline-fixture"}`)}
+	case "/oauth2/v3/userinfo":
+		if p.delayed {
+			sync.atomic_add(&p.now, 601)
+		}
+		return {
+			status = .OK,
+			body = transmute([]u8)string(`{"sub":"fixture-subject","email":"fixture@example.test","email_verified":true}`),
+		}
 	}
 
-	if input.url == auth.PROVIDERS[.Google].token_url {
-		return 200, transmute([]u8)string(`{"access_token":"offline-fixture"}`), true
-	}
-
-	assert(input.url == "https://www.googleapis.com/oauth2/v3/userinfo")
-
-	if p.delayed {
-		p.now += 601
-	}
-
-	return 200,
-		transmute([]u8)string(`{"sub":"fixture-subject","email":"fixture@example.test","email_verified":true}`),
-		true
+	return {status = .Not_Found}
 }
 @(test)
 late_provider_work_cannot_create_account_or_code_after_expiry :: proc(t: ^testing.T) {
@@ -53,8 +55,10 @@ late_provider_work_cannot_create_account_or_code_after_expiry :: proc(t: ^testin
 			clock := Provider_Delay {
 				now     = 1_700_000_000,
 				delayed = delayed,
-				apple   = apple,
 			}
+			fake: conformance.Fake_Provider
+			conformance.fake_provider_start(&fake, provider_delay_answer, &clock)
+			defer conformance.fake_provider_stop(&fake)
 
 			provider := auth.Provider.Apple if apple else .Google
 			config := auth.Config {
@@ -73,7 +77,8 @@ late_provider_work_cannot_create_account_or_code_after_expiry :: proc(t: ^testin
 				config = &config,
 				store = store(database),
 				clock = {data = &clock, now_unix = provider_delay_clock},
-				http = {data = &clock, exchange = provider_delay_http},
+				surf_config = conformance.fake_provider_config(&fake),
+				provider_test_origin = conformance.fake_provider_origin(&fake),
 			}
 			assert(auth.service_init(&s))
 

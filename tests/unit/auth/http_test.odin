@@ -3,6 +3,7 @@ import auth "shared:auth/core"
 import auth_http "shared:auth/http"
 import "shared:async"
 import "core:mem"
+import "core:net"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -136,9 +137,8 @@ authorize_validation_distinguishes_missing_parameters_from_unsupported_response 
 		config = &config,
 		store = store(database),
 		clock = {now_unix = clock},
-		http = {exchange = proc(_: rawptr, _: auth.HTTP_Request, _: mem.Allocator) -> (int, []u8, bool) {
-				assert(false, "invalid authorize input must not call provider")
-				return 0, nil, false
+		surf_config = {address_policy = proc(_: string, _: []net.Endpoint, _: rawptr) -> bool {
+				panic("invalid authorize input must not call the provider")
 			}},
 	}
 	assert(auth.service_init(&service))

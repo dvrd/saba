@@ -478,7 +478,8 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 		resources          = task.resource_operation,
 		backing_allocator  = async.budget_allocator(task.resource_binding),
 		allocator          = allocator,
-		method             = wire.method,
+		method             = received_method(wire.method),
+		method_text        = wire.method,
 		path               = wire.target,
 		version            = "HTTP/3",
 		protocol           = wire.protocol,
@@ -523,6 +524,7 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 		}
 
 		task.request.headers = headers[:count]
+		task.request.authority = header_value(&task.request, "Host")
 	}
 
 	trailers, te := make([]Header, len(wire.trailers), allocator)
@@ -713,7 +715,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 
 	status := response.status
 	length_allowed := int(status) >= 200 && status != .No_Content && status != .Not_Modified &&
-		(http.response_body_allowed(status, task.request.method) || task.request.method == "HEAD")
+		(response_body_allowed(status, task.request.method) || task.request.method == .HEAD)
 
 	if representable && length_allowed {
 		length := i64(len(response.body))
@@ -839,7 +841,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		// The stream owner already started its total lifetime and applied inherited
 		// cancellation. Forward the remaining monotonic budget, never restart it.
 		out.response_timeout = max(time.Nanosecond, time.tick_diff(time.tick_now(), task.streaming.expires))
-	} else if http.response_body_allowed(response.status, task.request.method) {
+	} else if response_body_allowed(response.status, task.request.method) {
 		out.body = response.body
 	}
 
@@ -1390,7 +1392,6 @@ http3_coding_prepare_job :: proc(
 		out_band_size = 8 * mem.Kilobyte,
 	)
 	allocator := mem.dynamic_arena_allocator(&prepared.arena)
-	method, method_error := strings.clone(task.request.method, allocator)
 	request_headers, request_ok := clone_headers(task.request.headers, allocator)
 	response_headers, response_ok := clone_headers(response.headers, allocator)
 	trailers, trailers_ok := clone_headers(response.trailers, allocator)
@@ -1406,7 +1407,7 @@ http3_coding_prepare_job :: proc(
 		}
 	}
 
-	if method_error != nil || !request_ok || !response_ok || !trailers_ok || !body_ok {
+	if !request_ok || !response_ok || !trailers_ok || !body_ok {
 		mem.dynamic_arena_destroy(&prepared.arena)
 		free(prepared, heap)
 		return nil, false
@@ -1418,7 +1419,7 @@ http3_coding_prepare_job :: proc(
 	prepared.request = {
 		allocator          = allocator,
 		backing_allocator  = heap,
-		method             = method,
+		method             = task.request.method,
 		headers            = request_headers,
 	}
 	prepared.response = response^

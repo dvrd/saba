@@ -19,8 +19,9 @@ CERTIFICATE :: "tests/fixtures/tls/localhost.pem"
 KEY :: "tests/fixtures/tls/rsa2048.pem"
 
 Seen :: struct {
-	method, path, body, content_type: string,
-	signed:                           bool,
+	method:                   core.HTTP_Method,
+	path, body, content_type: string,
+	signed:                   bool,
 }
 
 Fake_S3 :: struct {
@@ -40,7 +41,7 @@ record :: proc(data: rawptr, _: ^core.Connection, request: ^core.Request) -> cor
 	append(
 		&fake.seen,
 		Seen {
-			method = strings.clone(request.method, fake.seen.allocator),
+			method = request.method,
 			path = strings.clone(request.path, fake.seen.allocator),
 			body = strings.clone(string(request.body), fake.seen.allocator),
 			content_type = strings.clone(core.header_value(request, "Content-Type"), fake.seen.allocator),
@@ -70,7 +71,6 @@ legacy_calls_delegate_to_aws :: proc(t: ^testing.T) {
 	fake.seen.allocator = context.allocator
 	defer {
 		for seen in fake.seen {
-			delete(seen.method)
 			delete(seen.path)
 			delete(seen.body)
 			delete(seen.content_type)
@@ -139,9 +139,9 @@ legacy_calls_delegate_to_aws :: proc(t: ^testing.T) {
 	defer sync.unlock(&fake.mutex)
 	// The content type is part of what was signed and sent, for a body and a file.
 	expected := []Seen {
-		{"PUT", "/object", "payload", "text/plain", true},
-		{"PUT", "/object", "payload", "text/plain", true},
-		{"DELETE", "/object", "", "", true},
+		{.PUT, "/object", "payload", "text/plain", true},
+		{.PUT, "/object", "payload", "text/plain", true},
+		{.DELETE, "/object", "", "", true},
 	}
 	if !testing.expectf(t, len(fake.seen) == len(expected), "S3 saw %v", fake.seen[:]) {
 		return

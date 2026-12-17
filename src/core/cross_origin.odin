@@ -16,8 +16,8 @@ import "core:strings"
 //
 // trusted_origins are exact origins such as "https://admin.example.com".
 cross_origin_refused :: proc(request: ^Request, trusted_origins: []string) -> bool {
-	switch request.method {
-	case "GET", "HEAD", "OPTIONS":
+	#partial switch request.method {
+	case .GET, .HEAD, .OPTIONS:
 		return false
 	}
 	origin := header_value(request, "Origin")

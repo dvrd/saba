@@ -206,7 +206,7 @@ prepare_legacy_pages :: proc(config: Page_Mount, allocator: mem.Allocator) -> (P
 }
 
 serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: bool) -> (Response, bool) {
-	if (request.method != "GET" && request.method != "HEAD") || len(cache.build.documents) == 0 {
+	if (request.method != .GET && request.method != .HEAD) || len(cache.build.documents) == 0 {
 		return {}, false
 	}
 	path, decoded := document_path(request.path, request.allocator)

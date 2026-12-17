@@ -1078,7 +1078,7 @@ serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bo
 	if !strings.has_prefix(request.path, BUILD_PATH) {
 		return {}, false
 	}
-	if request.method != "GET" && request.method != "HEAD" {
+	if request.method != .GET && request.method != .HEAD {
 		return core.not_found(request), true
 	}
 	path, valid := document_path(request.path, request.allocator)

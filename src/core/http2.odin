@@ -1344,12 +1344,15 @@ h2_upgrade_open :: proc(parent: ^Connection_Task, event: h2.Headers_Event) -> bo
 		resources         = task.resource_operation,
 		backing_allocator = connection_storage_allocator(task),
 		allocator         = allocator,
-		method            = method,
+		method            = received_method(method),
+		method_text       = method,
 		path              = target,
 		protocol          = protocol,
 		version           = "HTTP/2",
 		headers           = headers[:count],
 	}
+
+	task.request.authority = header_value(&task.request, "Host")
 
 	if at := strings.index_byte(target, '?'); at >= 0 {
 		task.request.path = target[:at]
@@ -2147,7 +2150,7 @@ h2_request_headers :: proc(request: ^H2_Request, trailers: bool) -> h2.Error {
 	   int(status_code) >= 200 &&
 	   status_code != .No_Content &&
 	   status_code != .Not_Modified &&
-	   (http.response_body_allowed(status_code, request.task.request.method) || request.task.request.method == "HEAD") {
+	   (response_body_allowed(status_code, request.task.request.method) || request.task.request.method == .HEAD) {
 		size := i64(len(request.response.body))
 
 		if request.task.streaming != nil {
@@ -2251,7 +2254,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 	}
 
 	source: []u8
-	done := !http.response_body_allowed(request.response.status, task.request.method)
+	done := !response_body_allowed(request.response.status, task.request.method)
 
 	if !done && task.streaming != nil {
 		stream := task.streaming
@@ -2555,7 +2558,8 @@ h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, en
 		resources         = task.resource_operation,
 		backing_allocator = h2_request_allocator(task),
 		allocator         = allocator,
-		method            = method,
+		method            = received_method(method),
+		method_text       = method,
 		path              = path,
 		query             = query,
 		version           = "HTTP/2",
@@ -2565,6 +2569,7 @@ h2_request_decode :: proc(task: ^Connection_Task, summary: h2.Header_Summary, en
 	}
 
 	task.request = request
+	task.request.authority = header_value(&task.request, "Host")
 
 	if task.runtime.config.request_body_limit != nil {
 		limit = task.runtime.config.request_body_limit(&task.request)

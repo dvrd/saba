@@ -797,14 +797,14 @@ Reload_Session :: struct {
 // This adapter owns WebSocket framing/session storage; core drives only the
 // optional continuation on its existing task and destroys it exactly once.
 handle :: proc(state: ^Reload_State, request: ^Request) -> (Response, bool) {
-	if core.match_route(request, "GET", "/__reload/client.js") {
+	if core.match_route(request, .GET, "/__reload/client.js") {
 		return reload_client_response(request), true
 	}
 	// A browser that already holds an HTTP/2 or HTTP/3 connection opens the
 	// socket as Extended CONNECT (RFC 8441, RFC 9220): no Upgrade handshake
 	// fields, and a 200 instead of a 101.
-	extended := request.method == "CONNECT" && request.protocol == "websocket" && request.path == "/__reload"
-	if !extended && !core.match_route(request, "GET", "/__reload") {
+	extended := request.method == .CONNECT && request.protocol == "websocket" && request.path == "/__reload"
+	if !extended && !core.match_route(request, .GET, "/__reload") {
 		return {}, false
 	}
 	if !reload_origin_allowed(header_value(request, "Origin"), header_value(request, "Host")) {

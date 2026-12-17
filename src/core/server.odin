@@ -1117,7 +1117,7 @@ queue_response :: proc(task: ^Connection_Task, response: Response) -> bool {
 	}
 
 	task.output = {headers, prepared.body, nil}
-	if task.request.method == "HEAD" {
+	if task.request.method == .HEAD {
 		task.output[1] = nil
 	}
 	task.output_index = 0
@@ -1900,7 +1900,7 @@ resource_copy_response :: proc(task: ^Connection_Task, response: ^Response) -> b
 	allocator := mem.dynamic_arena_allocator(&task.arena)
 	body := response.body
 	// HEAD only needs the representation length while encoding its head.
-	if task.request.method != "HEAD" && !request_keeps_body(task, body) {
+	if task.request.method != .HEAD && !request_keeps_body(task, body) {
 		storage, error := make([]u8, len(body), allocator)
 		if error != nil {
 			return false
@@ -2075,13 +2075,14 @@ observe_io_error :: proc(task: ^Connection_Task, error: async.Error) {
 	observe_failure(task, outcome)
 }
 
-event_method :: proc(method: string) -> string {
-	switch method {
-	case "GET", "POST", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS", "CONNECT", "TRACE":
-		return method
+// A bounded label: a registered method's name, or OTHER for a token nobody
+// registered and for a request whose method never arrived.
+event_method :: proc(request: ^Request) -> string {
+	if request.method_text == "" || request.method == .Unknown {
+		return "OTHER"
 	}
 
-	return "OTHER"
+	return async.http_method_text(request.method)
 }
 
 observe_finish :: proc(task: ^Connection_Task) {
@@ -2090,7 +2091,7 @@ observe_finish :: proc(task: ^Connection_Task) {
 	}
 	task.observation_finished = true
 	event := task.event
-	event.method = event_method(task.request.method)
+	event.method = event_method(&task.request)
 	if len(task.request.route) <= MAX_EVENT_ROUTE_BYTES {
 		event.route = task.request.route
 	}

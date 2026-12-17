@@ -28,19 +28,19 @@ route :: proc(data: rawptr, _: ^core.Connection, request: ^core.Request) -> core
 	sync.atomic_add(&state.calls, 1)
 
 	if request.path == "/head204" {
-		assert(request.method == "HEAD")
+		assert(request.method == .HEAD)
 		return {status = .No_Content}
 	}
 
 	if request.path == "/head304" {
-		assert(request.method == "HEAD" && core.header_value(request, "if-none-match") == "\"asset-v1\"")
+		assert(request.method == .HEAD && core.header_value(request, "if-none-match") == "\"asset-v1\"")
 		headers := make([]core.Header, 1, request.allocator)
 		headers[0] = {"etag", "\"asset-v1\""}
 		return {status = .Not_Modified, headers = headers}
 	}
 
 	if request.path == "/head200" {
-		assert(request.method == "HEAD")
+		assert(request.method == .HEAD)
 		return {status = .OK, body = transmute([]u8)string("hello")}
 	}
 

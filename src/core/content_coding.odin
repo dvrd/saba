@@ -809,7 +809,7 @@ content_coding_prepare :: proc(request: ^Request, response: ^Response, limit: ^a
 	coding := negotiate_coding(choice)
 	encoded: []u8
 	attached := false
-	head := streaming && strings.equal_fold(request.method, "HEAD")
+	head := streaming && request.method == .HEAD
 
 	if coding != .Identity && streaming && !head {
 		attached = coding_stream_attach(request, response, coding, limit)

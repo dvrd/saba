@@ -415,7 +415,7 @@ saba_http3_tcp :: proc(t: ^testing.T) {
 	}
 
 	request := Request {
-		method  = "GET",
+		method  = .GET,
 		path    = "/saba",
 		version = "HTTP/1.1",
 	}

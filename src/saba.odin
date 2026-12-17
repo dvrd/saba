@@ -87,7 +87,7 @@ write_connection :: proc(conn: ^Connection, buffer: []u8) -> (int, net.TCP_Send_
 	return core.write_connection(io, buffer)
 }
 
-send_response :: proc(conn: ^Connection, response: Response, request_method: string = "") -> bool {
+send_response :: proc(conn: ^Connection, response: Response, request_method: HTTP_Method = .GET) -> bool {
 	prepared := response
 	injected: []u8
 
@@ -124,6 +124,7 @@ Request :: core.Request
 Response :: core.Response
 Header :: core.Header
 HTTP_Status :: core.HTTP_Status
+HTTP_Method :: core.HTTP_Method
 Upgrade_IO :: core.Upgrade_IO
 Connection_Task :: core.Connection_Task
 Server_Runtime :: core.Server_Runtime

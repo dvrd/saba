@@ -13,7 +13,7 @@ representation_validators_and_conditional_fields :: proc(t: ^testing.T) {
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
 		allocator = mem.dynamic_arena_allocator(&arena),
-		method    = "GET",
+		method    = .GET,
 	}
 
 	body := transmute([]u8)string("abc")
@@ -23,7 +23,7 @@ representation_validators_and_conditional_fields :: proc(t: ^testing.T) {
 	testing.expect_value(t, tag, `"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"`)
 	testing.expect_value(t, initial.headers[1].value, "no-cache")
 
-	for method in ([]string{"GET", "HEAD"}) {
+	for method in ([]core.HTTP_Method{.GET, .HEAD}) {
 		request.method = method
 
 		for item in ([]struct {
@@ -90,13 +90,13 @@ asset_get_head_and_conditional_snapshot_preserve_path_checks :: proc(t: ^testing
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
 		allocator = mem.dynamic_arena_allocator(&arena),
-		method    = "GET",
+		method    = .GET,
 		path      = "/assets/ok.txt",
 	}
 
 	get, matched := serve_assets(&request, caches)
 	assert(matched)
-	request.method = "HEAD"
+	request.method = .HEAD
 	head, ok := serve_assets(&request, caches)
 	testing.expect(t, ok)
 	testing.expect_value(t, head.headers[2].value, get.headers[2].value)
@@ -127,7 +127,7 @@ prepared_metadata_is_inline_and_response_validator_is_owned :: proc(t: ^testing.
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
 		allocator = mem.dynamic_arena_allocator(&arena),
-		method    = "POST",
+		method    = .POST,
 	}
 
 	prepared := prepare_representation(transmute([]u8)string("abc"), "text/plain")
@@ -141,7 +141,7 @@ prepared_metadata_is_inline_and_response_validator_is_owned :: proc(t: ^testing.
 		`"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"`,
 	)
 	prepared = prepare_representation(nil, "text/plain")
-	request.method = "HEAD"
+	request.method = .HEAD
 	request.headers = nil
 	empty := prepared_representation_response(&request, &prepared)
 	testing.expect_value(
@@ -159,12 +159,12 @@ not_modified_omits_content_metadata :: proc(t: ^testing.T) {
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
 		allocator = mem.dynamic_arena_allocator(&arena),
-		method    = "GET",
+		method    = .GET,
 	}
 	prepared := prepare_representation(transmute([]u8)string("abc"), "text/plain")
 	tag := string(prepared.tag[:])
 
-	for method in ([]string{"GET", "HEAD"}) {
+	for method in ([]core.HTTP_Method{.GET, .HEAD}) {
 		request.method = method
 		request.headers = {{"If-None-Match", tag}}
 		unchanged := prepared_representation_response(&request, &prepared)

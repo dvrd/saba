@@ -24,10 +24,9 @@ trailer_field_forbidden :: proc(lower: string) -> bool {
 // Header values and body must survive until the server finishes sending.
 // Use request.allocator for dynamic response data.
 Response :: struct {
-	trailers:         []Header,
-	status:           HTTP_Status,
-	headers:          []Header,
-	body:             []u8,
+	// status, headers, trailers and body, as async's shared type: a handler
+	// that has an async.HTTP_Response returns {http = it}.
+	using http:       async.HTTP_Response,
 	// Force close even when bounded keep-alive is enabled.
 	close_connection: bool,
 	// Owned optional HTTP/1 upgrade continuation, transferred on handler return.
@@ -37,6 +36,10 @@ Response :: struct {
 	// The body is already the final representation (a prepared, possibly
 	// precompressed one): content coding is not applied after the handler.
 	uncoded:          bool,
+}
+
+response_body_allowed :: proc(status: HTTP_Status, method: HTTP_Method) -> bool {
+	return method != .HEAD && http.response_body_allowed(status)
 }
 
 // Copies the header list out of the caller's stack into the request arena.
@@ -164,7 +167,7 @@ response_header_fault :: proc(
 
 // Deprecated blocking send; see write_connection. A handler should return its
 // Response instead, which is written without holding a worker.
-send_response :: proc(conn: ^Connection, response: Response, request_method: string = "") -> bool {
+send_response :: proc(conn: ^Connection, response: Response, request_method: HTTP_Method = .GET) -> bool {
 	prepared := response
 
 	if stream_present(prepared.stream) || deferred_present(prepared.deferred) {
@@ -188,7 +191,7 @@ send_response :: proc(conn: ^Connection, response: Response, request_method: str
 		return false
 	}
 
-	if request_method == "HEAD" {
+	if request_method == .HEAD {
 		return true
 	}
 
@@ -429,7 +432,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 
 	state.deadline = async.deadline_after(&task.runtime.executor, remaining)
 	method: http.Method = .GET
-	if task.request.method == "HEAD" {
+	if task.request.method == .HEAD {
 		method = .HEAD
 	}
 	if initialized := async.exchange_init(
@@ -554,7 +557,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 
 	state.chunked = producer.content_length < 0 && !legacy
 
-	if !http.response_body_allowed(status, task.request.method) {
+	if !response_body_allowed(status, task.request.method) {
 		if async.exchange_finish(&state.exchange) != nil {
 			return false
 		}

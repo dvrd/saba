@@ -868,7 +868,7 @@ Upgrade_Fields :: struct {
 extended_connect :: proc(request: ^core.Request) -> bool {
 	return(
 		(request.version == "HTTP/2" || request.version == "HTTP/3") &&
-		request.method == "CONNECT" &&
+		request.method == .CONNECT &&
 		request.protocol == "websocket" \
 	)
 }
@@ -877,7 +877,7 @@ request_fields :: proc(request: ^core.Request) -> (Upgrade_Fields, Error) {
 	fields: Upgrade_Fields
 	extended := request != nil && extended_connect(request)
 	if request == nil ||
-	   (!extended && (request.method != "GET" || request.version != "HTTP/1.1")) ||
+	   (!extended && (request.method != .GET || request.version != "HTTP/1.1")) ||
 	   len(request.headers) > core.REQUEST_HEADER_COUNT_LIMIT ||
 	   request.content_length != 0 ||
 	   request.chunked ||

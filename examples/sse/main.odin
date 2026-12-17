@@ -61,7 +61,7 @@ drop_events :: proc(data: rawptr) {
 }
 
 route :: proc(_: rawptr, _: ^server.Connection, request: ^server.Request) -> server.Response {
-	if request.path != "/events" || (request.method != "GET" && request.method != "HEAD") {
+	if request.path != "/events" || (request.method != .GET && request.method != .HEAD) {
 		return server.not_found(request)
 	}
 	events, error := new(Events, rt.heap_allocator())

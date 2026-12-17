@@ -64,7 +64,7 @@ handler_reservations_cover_encoded_paths :: proc(t: ^testing.T) {
 		return
 	}
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		allocator = allocator,
 	}
 	for path in ([]string {
@@ -122,7 +122,7 @@ framework_modules_have_no_url_of_their_own :: proc(t: ^testing.T) {
 	defer mem.dynamic_arena_destroy(&arena)
 	state: State
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		allocator = mem.dynamic_arena_allocator(&arena),
 	}
 	for module in modules_api.BUILTIN_MODULES {
@@ -152,12 +152,12 @@ reserved_namespace_treats_methods_alike :: proc(t: ^testing.T) {
 	}
 	for path in paths {
 		request.path = path
-		for method in ([]string{"GET", "HEAD"}) {
+		for method in ([]core.HTTP_Method{.GET, .HEAD}) {
 			request.method = method
 			_, owned := builtin_response(&state, &request)
 			testing.expectf(t, owned, "%s %s reached the application", method, path)
 		}
-		for method in ([]string{"POST", "PUT", "DELETE", "OPTIONS"}) {
+		for method in ([]core.HTTP_Method{.POST, .PUT, .DELETE, .OPTIONS}) {
 			request.method = method
 			response, owned := builtin_response(&state, &request)
 			testing.expectf(t, !owned, "%s %s was answered with %v", method, path, response.status)
@@ -169,7 +169,7 @@ reserved_namespace_treats_methods_alike :: proc(t: ^testing.T) {
 @(test)
 a_root_reservation_leaves_other_paths_to_saba :: proc(t: ^testing.T) {
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/",
 		allocator = context.temp_allocator,
 	}
@@ -223,7 +223,7 @@ response_headers_reach_every_builtin_response :: proc(t: ^testing.T) {
 		return
 	}
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		allocator = allocator,
 	}
 	// A file of the page's bundle.
@@ -302,7 +302,7 @@ response_headers_are_checked_before_serving :: proc(t: ^testing.T) {
 	}
 	// ...and the largest head Saba then sends still encodes within the limit.
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/a/app.js",
 		headers   = {{"Accept-Encoding", "br"}},
 		allocator = mem.dynamic_arena_allocator(&arena),
@@ -383,7 +383,7 @@ cross_site_writes_stop_before_the_handler :: proc(t: ^testing.T) {
 	if !testing.expect(t, prepare(&state, mem.dynamic_arena_allocator(&arena))) {
 		return
 	}
-	send :: proc(state: ^State, method, site, origin: string, allocator: mem.Allocator) -> core.Response {
+	send :: proc(state: ^State, method: core.HTTP_Method, site, origin: string, allocator: mem.Allocator) -> core.Response {
 		request := core.Request {
 			method    = method,
 			path      = "/items/1",
@@ -393,18 +393,18 @@ cross_site_writes_stop_before_the_handler :: proc(t: ^testing.T) {
 		return handle_request(state, nil, &request)
 	}
 	allocator := mem.dynamic_arena_allocator(&arena)
-	forged := send(&state, "POST", "cross-site", "https://evil.example", allocator)
+	forged := send(&state, .POST, "cross-site", "https://evil.example", allocator)
 	testing.expect_value(t, forged.status, core.HTTP_Status.Forbidden)
 	testing.expect_value(t, calls, 0)
 	policy := ""
 	for header in forged.headers {if header.name == "X-Policy" {policy = header.value}}
 	testing.expect_value(t, policy, "kept")
-	testing.expect_value(t, send(&state, "POST", "same-origin", "https://app.example.com", allocator).status, core.HTTP_Status.OK)
-	testing.expect_value(t, send(&state, "PATCH", "same-site", "https://admin.example.com", allocator).status, core.HTTP_Status.OK)
-	testing.expect_value(t, send(&state, "GET", "cross-site", "https://evil.example", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, send(&state, .POST, "same-origin", "https://app.example.com", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, send(&state, .PATCH, "same-site", "https://admin.example.com", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, send(&state, .GET, "cross-site", "https://evil.example", allocator).status, core.HTTP_Status.OK)
 	testing.expect_value(t, calls, 3)
 	// An application that checks for itself turns the default off.
 	state.config.cross_origin_writes = true
-	testing.expect_value(t, send(&state, "DELETE", "cross-site", "https://evil.example", allocator).status, core.HTTP_Status.OK)
+	testing.expect_value(t, send(&state, .DELETE, "cross-site", "https://evil.example", allocator).status, core.HTTP_Status.OK)
 	testing.expect_value(t, calls, 4)
 }

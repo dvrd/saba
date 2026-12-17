@@ -14,7 +14,7 @@ import pages "shared:saba/pages"
 @(private = "file")
 document :: proc(cache: pages.Page_Cache, pattern: string, allocator: mem.Allocator) -> core.Response {
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = pattern,
 		allocator = allocator,
 	}
@@ -336,7 +336,7 @@ catch_all_pages_share_one_document :: proc(t: ^testing.T) {
 		{"/", "", "", ""},
 	}) {
 		request := core.Request {
-			method    = "GET",
+			method    = .GET,
 			path      = c.path,
 			allocator = allocator,
 		}
@@ -418,7 +418,7 @@ a_broken_page_answers_503_on_its_own :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, document(cache, "/", allocator).status, core.HTTP_Status.OK)
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/broken",
 		allocator = allocator,
 	}

@@ -26,10 +26,10 @@ Job :: struct {
 	allocator:    mem.Allocator,
 	binding:      async.Budget_Binding,
 	service:      ^auth.Service,
-	request:      auth_http.Request,
+	request:      async.HTTP_Received_Request,
 	peer:         string,
 	cancellation: core.Request_Context,
-	response:     auth_http.Response,
+	response:     async.HTTP_Response,
 }
 
 offload_handler :: proc(data: rawptr, conn: ^core.Connection, request: ^core.Request) -> core.Response {
@@ -158,8 +158,7 @@ clone_headers :: proc(source: []core.Header, allocator: mem.Allocator) -> ([]cor
 
 snapshot :: proc(job: ^Job, request: ^core.Request) -> bool {
 	allocator := mem.dynamic_arena_allocator(&job.arena)
-	job.request.allocator = allocator
-	method, e1 := strings.clone(request.method, allocator)
+	method_text, e1 := strings.clone(request.method_text, allocator)
 	path, e2 := strings.clone(request.path, allocator)
 	query, e3 := strings.clone(request.query, allocator)
 	body, e4 := make([]u8, len(request.body), allocator)
@@ -175,9 +174,14 @@ snapshot :: proc(job: ^Job, request: ^core.Request) -> bool {
 	}
 
 	copy(body, request.body)
-	job.request.method, job.request.path, job.request.query = method, path, query
-	job.request.headers, job.request.body = headers, body
-	job.request.has_content_length = request.has_content_length || request.chunked
+	job.request = {
+		method      = request.method,
+		method_text = method_text,
+		path        = path,
+		query       = query,
+		headers     = headers,
+		body        = body,
+	}
 	retained, ok := core.retain_request_context(request.cancellation)
 	if !ok {
 		return false
@@ -193,13 +197,13 @@ run :: proc(data: rawptr, ctx: async.Offload_Work_Context) -> bool {
 		return false
 	}
 	call := auth.Call {
-		allocator     = job.request.allocator,
+		allocator     = mem.dynamic_arena_allocator(&job.arena),
 		peer_identity = job.peer,
 		now_unix      = job.service.clock.now_unix(job.service.clock.data),
 		now_tick      = time.tick_now(),
 	}
 
-	job.response = auth_http.handle(job.service, call, &job.request)
+	job.response, _ = auth_http.handle(job.service, call, &job.request)
 
 	return true
 }

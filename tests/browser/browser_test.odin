@@ -67,7 +67,7 @@ fixture_document :: proc(
 			payload,
 		)
 	}
-	if state.development && request.method == "POST" {
+	if state.development && request.method == .POST {
 		switch request.path {
 		case "/test-publish":
 			sync.atomic_store(&state.publish, true)
@@ -77,7 +77,7 @@ fixture_document :: proc(
 			return {status = .No_Content}
 		}
 	}
-	if request.path == "/history-result" && request.method == "POST" {
+	if request.path == "/history-result" && request.method == .POST {
 		sync.mutex_lock(&state.lock)
 		defer sync.mutex_unlock(&state.lock)
 		if state.history_size == 0 {

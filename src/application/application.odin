@@ -329,7 +329,7 @@ builtin_response :: proc(state: ^State, request: ^core.Request) -> (core.Respons
 	}
 
 	// Compiled pages report their errors here; see Template_Build.client_errors.
-	if request.method == "POST" && request.path == pages_api.ERROR_REPORT_PATH &&
+	if request.method == .POST && request.path == pages_api.ERROR_REPORT_PATH &&
 	   has_pages(state.config) && !state.config.pages.templates.client_errors.disabled {
 		_ = core.match_route(request, request.method, request.path)
 		reloadable := state.config.development
@@ -340,7 +340,7 @@ builtin_response :: proc(state: ^State, request: ^core.Request) -> (core.Respons
 	// Saba owns GET and HEAD under /__saba/, and the error reports above. Every
 	// other method there belongs to the application handler.
 	if request.path == "/__saba" || strings.has_prefix(request.path, "/__saba/") {
-		if request.method != "GET" && request.method != "HEAD" {
+		if request.method != .GET && request.method != .HEAD {
 			return {}, false
 		}
 		if strings.has_prefix(request.path, pages_api.BUILD_PATH) { return page_response(state, request, true) }

@@ -32,7 +32,7 @@ asset_fifo_served_promptly :: proc(t: ^testing.T, fifo: string, request: ^Fifo_R
 		context.allocator = context.temp_allocator
 		served := Request {
 			allocator = context.temp_allocator,
-			method    = "GET",
+			method    = .GET,
 			path      = fmt.tprintf("/%s", r.relative),
 		}
 		response: Response

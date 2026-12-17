@@ -34,7 +34,7 @@ facade_handler_view_preserves_typed_database_and_io_without_allocation :: proc(t
 	mem.tracking_allocator_init(&tracker, context.allocator)
 	defer mem.tracking_allocator_destroy(&tracker)
 	request := Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/plain",
 		allocator = mem.tracking_allocator(&tracker),
 	}

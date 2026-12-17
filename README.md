@@ -94,6 +94,14 @@ dependencies, not sibling working copies. `--shared PATH` (or
   an answer comes while the client is still uploading: the connection reads
   and discards the rest for up to 30 s before it closes, so the client finds
   the answer and not a reset connection.
+- **Requests and responses are async's HTTP types.** A `Request` holds an
+  `async.HTTP_Received_Request` and a `Response` an `async.HTTP_Response`, each
+  as its `http` field, and their fields read directly: `request.path`,
+  `response.status`. So a request goes to `shared:auth/http` as
+  `&request.http`, and its answer comes back as `{http = answer}`, uncopied.
+  `request.method` is an `HTTP_Method`: compare it with `.GET`, and match a
+  route with `match_route(request, .GET, "/items/:id")`. A token nobody
+  registered is `.Unknown`, and `request.method_text` has it as sent.
 - **Response bodies.** A body allocated with the request's heap or arena, and
   the request's own body handed back, are sent from where they are. Any other
   body is copied into the request first. All of it counts against the

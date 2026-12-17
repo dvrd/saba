@@ -16,7 +16,7 @@ EMBEDDED_PAGE :: "export default () => null;"
 embedded_page_get :: proc(cache: pages.Page_Cache, path: string, development: bool, allocator: mem.Allocator) -> (core.Response, bool) {
 	request := core.Request {
 		allocator = allocator,
-		method    = "GET",
+		method    = .GET,
 		path      = path,
 	}
 	return pages.serve_prepared_pages(&request, cache, development)

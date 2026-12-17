@@ -65,7 +65,7 @@ legacy_pages_are_bundled_once_at_prepare :: proc(t: ^testing.T) {
 	defer mem.dynamic_arena_destroy(&request_arena)
 	request := core.Request {
 		allocator = mem.dynamic_arena_allocator(&request_arena),
-		method    = "GET",
+		method    = .GET,
 		path      = "/about",
 	}
 
@@ -116,7 +116,7 @@ development_rebuilds_see_new_legacy_pages :: proc(t: ^testing.T) {
 
 	request := core.Request {
 		allocator = allocator,
-		method    = "GET",
+		method    = .GET,
 		path      = "/extra",
 	}
 	_, missing := pages.serve_prepared_pages(&request, cache, true)
@@ -147,7 +147,7 @@ parameterized_page_routes :: proc(t: ^testing.T) {
 	for development in ([]bool{false, true}) {
 		cache, ok := legacy_build(mount, development, allocator)
 		if !testing.expect(t, ok) { return }
-		request := core.Request{method = "GET", path = "/items/%E5%B1%B1", allocator = allocator}
+		request := core.Request{method = .GET, path = "/items/%E5%B1%B1", allocator = allocator}
 		result, matched := pages.serve_prepared_pages(&request, cache, development)
 		testing.expect(t, matched && strings.contains(string(result.body), `data-route="/items/:id"`))
 		testing.expect_value(t, core.path_value(&request, "id"), "山")
@@ -199,7 +199,7 @@ page_route_precedence_is_independent_of_listing_order :: proc(t: ^testing.T) {
 			return
 		}
 		request := core.Request {
-			method    = "GET",
+			method    = .GET,
 			allocator = allocator,
 		}
 		for name in names {

@@ -21,7 +21,7 @@ import compress "shared:async/compress"
 // Configured mounts own their URL prefix. Development reads current files so
 // edits and additions work with hot reload; production serves only preloaded data.
 serve_assets :: proc(request: ^Request, caches: []Asset_Cache, development := false) -> (Response, bool) {
-	if request.method != "GET" && request.method != "HEAD" {
+	if request.method != .GET && request.method != .HEAD {
 		return {}, false
 	}
 
@@ -463,7 +463,7 @@ prepared_representation_response :: proc(
 		err: mem.Allocator_Error
 		tag, err = strings.clone(string(tag_bytes), request.allocator)
 		if err != nil { return {status = .Internal_Server_Error} }
-		if (request.method == "GET" || request.method == "HEAD") && not_modified(request, tag) {
+		if (request.method == .GET || request.method == .HEAD) && not_modified(request, tag) {
 			body = nil
 			status = .Not_Modified
 		}
@@ -527,7 +527,7 @@ File_Stream_Config :: struct {
 // relative is decoded once here; private/dot paths and .jsx remain inaccessible.
 // Returning a stream transfers its descriptor/buffer owner to core.serve.
 serve_file_stream :: proc(request: ^Request, root, relative: string, config := File_Stream_Config{}) -> Response {
-	if request.method != "GET" && request.method != "HEAD" {
+	if request.method != .GET && request.method != .HEAD {
 		return make_response(request, .Method_Not_Allowed, {{"Allow", "GET, HEAD"}})
 	}
 
@@ -810,7 +810,7 @@ not_modified :: proc(request: ^Request, tag: string) -> bool {
 }
 
 file_request_range :: proc(request: ^Request, size: i64, tag: string) -> http.Byte_Range {
-	if request.method != "GET" {
+	if request.method != .GET {
 		return {}
 	}
 	ranges, conditions := 0, 0

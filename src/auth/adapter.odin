@@ -62,20 +62,11 @@ handle :: proc(
 		now_unix      = service.clock.now_unix(service.clock.data),
 		now_tick      = time.tick_now(),
 	}
-	mapped := auth_http.Request {
-		allocator          = request.allocator,
-		method             = request.method,
-		path               = request.path,
-		query              = request.query,
-		headers            = request.headers,
-		body               = request.body,
-		has_content_length = request.has_content_length || request.chunked,
+	response, route := auth_http.handle(service, call, &request.http)
+	if route.pattern != "" {
+		request.route = route.pattern
 	}
-	response := auth_http.handle(service, call, &mapped)
-	if mapped.route.pattern != "" {
-		request.route = mapped.route.pattern
-	}
-	return {status = response.status, headers = response.headers, body = response.body}
+	return {http = response}
 }
 
 // Resolve on the connection owner and copy out of socket/stack/request storage.

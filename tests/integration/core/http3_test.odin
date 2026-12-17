@@ -30,7 +30,7 @@ h3_probe_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> 
 		sync.atomic_store(
 			&probe.valid,
 			sync.atomic_load(&probe.valid) &&
-			request.method == "POST" &&
+			request.method == .POST &&
 			request.query == "one=two" &&
 			header_value(request, "authorization") == "Bearer test" &&
 			string(request.body) == "payload",

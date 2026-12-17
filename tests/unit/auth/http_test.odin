@@ -1,6 +1,7 @@
 package saba_auth
 import auth "shared:auth/core"
 import auth_http "shared:auth/http"
+import "shared:async"
 import "core:mem"
 import "core:strings"
 import "core:testing"
@@ -28,7 +29,7 @@ all_twenty_seven_routes_match_without_server_dependencies :: proc(t: ^testing.T)
 		testing.expect(t, found && route.id == expected.id && route.pattern == expected.pattern)
 	}
 
-	_, found := auth_http.match("POST", "/api/v1/not-a-route")
+	_, found := auth_http.match(.POST, "/api/v1/not-a-route")
 	testing.expect(t, !found)
 }
 @(test)
@@ -52,16 +53,14 @@ malformed_json_is_charged_before_parsing_and_only_once :: proc(t: ^testing.T) {
 	now := time.tick_now()
 
 	for index in 0 ..< 31 {
-		request := auth_http.Request {
-			allocator          = allocator,
-			method             = "POST",
+		request := async.HTTP_Received_Request {
+			method             = .POST,
 			path               = "/api/v1/accounts",
 			headers            = {{"Content-Type", "application/json"}},
 			body               = transmute([]u8)string("{"),
-			has_content_length = true,
 		}
 
-		response := auth_http.handle(
+		response, _ := auth_http.handle(
 			&service,
 			{allocator = allocator, peer_identity = "peer", now_unix = clock(nil), now_tick = now},
 			&request,
@@ -91,21 +90,26 @@ json_and_form_media_policies_are_preserved :: proc(t: ^testing.T) {
 		now_tick      = time.tick_now(),
 	}
 
-	request := auth_http.Request {
-		allocator          = allocator,
-		method             = "POST",
+	request := async.HTTP_Received_Request {
+		method             = .POST,
 		path               = "/api/v1/accounts",
 		headers            = {{"Content-Type", "text/plain"}},
-		has_content_length = true,
 	}
 
-	testing.expect_value(t, auth_http.handle(&service, call, &request).status, .Unsupported_Media_Type)
+	response, _ := auth_http.handle(&service, call, &request)
+	testing.expect_value(t, response.status, .Unsupported_Media_Type)
 	request.headers = {{"Content-Type", "application/json"}}
-	request.has_content_length = false
-	testing.expect_value(t, auth_http.handle(&service, call, &request).status, .Length_Required)
+	response, _ = auth_http.handle(&service, call, &request)
+	testing.expect_value(t, response.status, .Length_Required)
+	// HTTP/2 and HTTP/3 need not announce the body they send.
+	request.body = transmute([]u8)string("{")
+	response, _ = auth_http.handle(&service, call, &request)
+	testing.expect_value(t, response.status, .Bad_Request)
+	request.body = nil
+	request.headers = {{"Content-Type", "application/json"}, {"Content-Length", "0"}}
 	request.path = "/api/v1/oauth/token"
-	request.has_content_length = true
-	testing.expect_value(t, auth_http.handle(&service, call, &request).status, .Bad_Request)
+	response, _ = auth_http.handle(&service, call, &request)
+	testing.expect_value(t, response.status, .Bad_Request)
 	params, _, ok := auth_http.parse_params("code=one&code=two", allocator)
 	_ = params
 	testing.expect(t, !ok)
@@ -147,16 +151,15 @@ authorize_validation_distinguishes_missing_parameters_from_unsupported_response 
 		now_tick      = time.tick_now(),
 	}
 
-	request := auth_http.Request {
-		allocator = allocator,
-		method    = "GET",
+	request := async.HTTP_Received_Request {
+		method    = .GET,
 		path      = "/api/v1/oauth/authorize",
 	}
 
-	response := auth_http.handle(&service, call, &request)
+	response, _ := auth_http.handle(&service, call, &request)
 	testing.expect(t, response.status == .Bad_Request && strings.contains(string(response.body), "invalid_request"))
 	request.query = "response_type=token"
-	response = auth_http.handle(&service, call, &request)
+	response, _ = auth_http.handle(&service, call, &request)
 	testing.expect(
 		t,
 		response.status == .Bad_Request && strings.contains(string(response.body), "unsupported_response_type"),

@@ -95,7 +95,7 @@ delivery_get :: proc(
 	headers: []core.Header = nil,
 ) -> core.Response {
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = path,
 		allocator = allocator,
 		headers   = headers,
@@ -212,7 +212,7 @@ build_responses_declare_type_and_cache_policy :: proc(t: ^testing.T) {
 	testing.expect_value(t, field(hit, "Content-Type"), "text/javascript; charset=utf-8")
 	// HEAD describes the same representation without a body to send.
 	head_request := core.Request {
-		method    = "HEAD",
+		method    = .HEAD,
 		path      = fmt.tprintf("/__saba/build/%s/entry-0-0.mjs", cache.build.id),
 		allocator = allocator,
 	}
@@ -232,7 +232,7 @@ build_responses_declare_type_and_cache_policy :: proc(t: ^testing.T) {
 		testing.expect_value(t, field(miss, "X-Content-Type-Options"), "nosniff")
 	}
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/",
 		allocator = allocator,
 	}

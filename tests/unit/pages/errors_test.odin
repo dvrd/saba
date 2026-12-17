@@ -17,7 +17,7 @@ report_request :: proc(body: string, allocator: mem.Allocator) -> core.Request {
 	headers := make([]core.Header, 1, allocator)
 	headers[0] = {"User-Agent", "Test\nBrowser"}
 	return {
-		method = "POST",
+		method = .POST,
 		path = pages.ERROR_REPORT_PATH,
 		body = transmute([]u8)body,
 		headers = headers,

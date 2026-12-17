@@ -58,7 +58,7 @@ development_keeps_active_and_prior_compiled_generations :: proc(t: ^testing.T) {
 		return
 	}
 	req := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/api/users.js",
 		allocator = allocator,
 	}
@@ -69,7 +69,7 @@ development_keeps_active_and_prior_compiled_generations :: proc(t: ^testing.T) {
 	testing.expect(t, reserved && missing.status == .Not_Found)
 	// Compiled pages report their errors to Saba; other methods under /__saba/
 	// stay the application's.
-	req.method = "POST"
+	req.method = .POST
 	req.path = pages.ERROR_REPORT_PATH
 	req.body = transmute([]u8)string(`{"generation":"elsewhere","message":"from a test"}`)
 	{
@@ -85,7 +85,7 @@ development_keeps_active_and_prior_compiled_generations :: proc(t: ^testing.T) {
 	_, disabled := builtin_response(&state, &req)
 	testing.expect(t, !disabled, "disabled error reports still took the path")
 	state.config.pages.templates.client_errors.disabled = false
-	req.method = "GET"
+	req.method = .GET
 	req.body = nil
 	req.path = "/first"
 	a, _ := builtin_response(&state, &req)

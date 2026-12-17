@@ -253,11 +253,11 @@ build :: proc(data: rawptr, allocator: mem.Allocator) -> (server.Response, bool)
 }
 route :: proc(data: rawptr, _: ^server.Connection, req: ^server.Request) -> server.Response {
 	state := cast(^State)data
-	if req.path == "/__bench/stop" && req.method == "POST" {
+	if req.path == "/__bench/stop" && req.method == .POST {
 		_ = server.drain_server(&state.control, time.Second)
 		return {status = .OK}
 	}
-	if req.method == "GET" {
+	if req.method == .GET {
 		if req.path == "/__bench/ready" {
 			return {status = .OK}
 		}
@@ -300,20 +300,20 @@ route :: proc(data: rawptr, _: ^server.Connection, req: ^server.Request) -> serv
 	}
 	switch api_path {
 	case "/items/42":
-		if req.method != "GET" && req.method != "PATCH" {
+		if req.method != .GET && req.method != .PATCH {
 			return {status = .Method_Not_Allowed}
 		}
-		operation = .Save if req.method == "PATCH" else .Detail
+		operation = .Save if req.method == .PATCH else .Detail
 	case "/__bench/reset":
 		if req.path != "/__bench/reset" {
 			return {status = .Not_Found}
 		}
-		if req.method != "POST" {
+		if req.method != .POST {
 			return {status = .Method_Not_Allowed}
 		}
 		operation = .Reset
 	case "/lists/all", "/lists/open", "/lists/marked":
-		if req.method != "GET" {
+		if req.method != .GET {
 			return {status = .Method_Not_Allowed}
 		}
 		switch api_path {
@@ -383,7 +383,7 @@ main :: proc() {
 	load_assets(&state)
 	if len(os.args) == 5 {
 		mounts, mounted := modules.prepare_module_mounts(
-			{{directory = "benchmarks/mesa/lists", prefix = "/bench/"}}, false, context.allocator)
+			{{directory = "benchmarks/mesa/lists", prefix = "/bench/"}}, context.allocator)
 		assert(mounted, "Could not compile the benchmark list modules")
 		// Both variants compile the same editor. Its relative list import resolves
 		// beside the selected module URL to choose dense or windowed rendering.
@@ -405,7 +405,7 @@ main :: proc() {
 	)
 	defer db.close(state.database)
 	assert(db.execute_sql(state.database, SCHEMA).kind == .None)
-	assert(async.offload_init(&state.lane, {workers = 4, capacity = 32}) == .None)
+	assert(async.offload_init(&state.lane, {workers = 4, capacity = 32}) == nil)
 	defer {async.offload_shutdown(&state.lane); _ = async.offload_join(&state.lane); _ = async.offload_destroy(&state.lane)}
 	worker := thread.create_and_start_with_poly_data(&state, proc(s: ^State) {
 		s.served = server.serve(

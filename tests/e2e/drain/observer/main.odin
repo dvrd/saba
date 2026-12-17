@@ -36,7 +36,7 @@ main :: proc() {
 		control = &state.control,
 		observability = {on_complete = completed, data = &state},
 		handler = proc(_: ^server.Connection, request: ^server.Request) -> server.Response {
-			assert(server.match_route(request, "GET", "/ok"))
+			assert(server.match_route(request, .GET, "/ok"))
 			return {status = .OK, body = transmute([]u8)string("ok")}
 		},
 	}

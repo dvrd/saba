@@ -49,7 +49,7 @@ deferred_head_waits_for_ready_and_copies_survive_source_disposal :: proc(t: ^tes
 	defer async.destroy(&runtime.executor)
 	task := Connection_Task {
 		runtime = &runtime,
-		request = {method = "GET"},
+		request = {method = .GET},
 	}
 
 	init_connection_arena(&task)
@@ -98,7 +98,7 @@ late_deferred_result_does_not_commit_its_status_and_drops_once :: proc(t: ^testi
 	defer async.destroy(&runtime.executor)
 	task := Connection_Task {
 		runtime = &runtime,
-		request = {method = "GET"},
+		request = {method = .GET},
 	}
 
 	init_connection_arena(&task)

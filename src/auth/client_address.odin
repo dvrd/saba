@@ -1,89 +1,26 @@
 package saba_auth
 
-import auth "shared:auth/core"
-import auth_http "shared:auth/http"
 import "core:fmt"
 import "core:mem"
 import "core:net"
 import "core:strings"
-import "core:time"
 import core "../core"
-
-system_clock :: proc() -> auth.Clock {
-	return {now_unix = proc(_: rawptr) -> i64 {return time.to_unix_seconds(time.now())}}
-}
-handles :: proc(request: ^core.Request) -> bool {
-	if request == nil {
-		return false
-	}
-
-	_, ok := auth_http.match(request.method, request.path)
-
-	return ok
-}
-// Service and all of its host-owned dependencies outlive active requests.
-handler :: proc(data: rawptr, conn: ^core.Connection, request: ^core.Request) -> core.Response {
-	return handle(cast(^auth.Service)data, conn, request)
-}
-
-// Adapter is an optional host-owned service/resolver bundle for core.handler_data.
-Adapter :: struct {
-	service:  ^auth.Service,
-	identity: Identity_Resolver,
-}
-
-adapter_handler :: proc(data: rawptr, conn: ^core.Connection, request: ^core.Request) -> core.Response {
-	adapter := cast(^Adapter)data
-	if adapter == nil {
-		return {status = .Internal_Server_Error}
-	}
-
-	return handle(adapter.service, conn, request, adapter.identity)
-}
-
-// The peer identity is the socket address unless resolver says otherwise. Never
-// derive it from forwarded headers without a trusted-proxy policy.
-handle :: proc(
-	service: ^auth.Service,
-	conn: ^core.Connection,
-	request: ^core.Request,
-	resolver := Identity_Resolver{},
-) -> core.Response {
-	if service == nil || conn == nil || request == nil || service.clock.now_unix == nil {
-		return {status = .Internal_Server_Error}
-	}
-	identity, status := resolve_identity(conn, request, resolver, request.allocator)
-	if status != .None {
-		return {status = status}
-	}
-	call := auth.Call {
-		allocator     = request.allocator,
-		peer_identity = identity,
-		now_unix      = service.clock.now_unix(service.clock.data),
-		now_tick      = time.tick_now(),
-	}
-	response, route := auth_http.handle(service, call, &request.http)
-	if route.pattern != "" {
-		request.route = route.pattern
-	}
-	return {http = response}
-}
 
 // Resolve on the connection owner and copy out of socket/stack/request storage.
 // allocator must belong to the caller; an offload job supplies its own arena.
-resolve_identity :: proc(
-	conn: ^core.Connection,
+resolve_client_address :: proc(
+	connection: ^core.Connection,
 	request: ^core.Request,
-	resolver: Identity_Resolver,
+	resolver: Client_Address_Resolver,
 	allocator: mem.Allocator,
 ) -> (
 	string,
 	core.HTTP_Status,
 ) {
-	if conn == nil || request == nil {
+	if connection == nil || request == nil {
 		return "", .Internal_Server_Error
 	}
-	peer, error := net.peer_endpoint(conn.socket)
+	peer, error := net.peer_endpoint(connection.socket)
 	if error != .None {
 		return "", .Internal_Server_Error
 	}
@@ -107,7 +44,7 @@ resolve_identity :: proc(
 // Resolvers and callback data are host-owned, immutable and valid until every
 // synchronous handler returns. Callbacks must be bounded and concurrency-safe.
 // A nil callback selects the socket peer. False rejects the request before auth.
-Identity_Resolver :: struct {
+Client_Address_Resolver :: struct {
 	data:    rawptr,
 	resolve: proc(data: rawptr, peer: net.Address, headers: []core.Header) -> (net.Address, bool),
 }
@@ -116,10 +53,10 @@ Proxy_Range :: struct {
 	address: net.Address,
 	bits:    int,
 }
-// The policy is host-owned and immutable after trusted_proxy_resolver
+// The list is host-owned and immutable after trusted_proxies_resolver
 // validated it: the resolver keeps the pointer and does not re-validate per
 // request. Build a new resolver after any change.
-Trusted_Proxy_Policy :: struct {
+Trusted_Proxies :: struct {
 	ranges:              []Proxy_Range,
 	// Zero selects the hard ceilings below; smaller positive limits are allowed.
 	max_hops, max_bytes: int,
@@ -128,15 +65,18 @@ MAX_PROXY_RANGES :: 64
 MAX_FORWARDED_HOPS :: 32
 MAX_FORWARDED_BYTES :: 2048
 
+@(private)
 is_digit :: proc(c: rune) -> bool {
 	return c >= '0' && c <= '9'
 }
 
+@(private)
 is_hex_digit :: proc(c: rune) -> bool {
 	return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 // One to three decimal digits with no leading zero: an IPv4 octet or CIDR width.
+@(private)
 short_decimal :: proc(text: string) -> (value: int, ok: bool) {
 	if len(text) == 0 || len(text) > 3 || (len(text) > 1 && text[0] == '0') {
 		return
@@ -154,6 +94,7 @@ short_decimal :: proc(text: string) -> (value: int, ok: bool) {
 
 // Only bare IP literals are accepted: no port, brackets, zone, hostname,
 // abbreviated IPv4, leading-zero IPv4 octets, quoting or obfuscated identifiers.
+@(private)
 ip_literal :: proc(text: string) -> (net.Address, bool) {
 	if len(text) == 0 || len(text) > 45 {
 		return nil, false
@@ -202,6 +143,7 @@ ip_literal :: proc(text: string) -> (net.Address, bool) {
 	return address, true
 }
 
+@(private)
 canonical_address :: proc(address: net.Address) -> net.Address {
 	if v6, ok := address.(net.IP6_Address);
 	   ok && v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff {
@@ -246,17 +188,18 @@ parse_proxy_range :: proc(cidr: string) -> (Proxy_Range, bool) {
 	return {normalized, bits}, true
 }
 
-proxy_policy_valid :: proc(policy: ^Trusted_Proxy_Policy) -> bool {
-	if policy == nil ||
-	   len(policy.ranges) > MAX_PROXY_RANGES ||
-	   policy.max_hops < 0 ||
-	   policy.max_hops > MAX_FORWARDED_HOPS ||
-	   policy.max_bytes < 0 ||
-	   policy.max_bytes > MAX_FORWARDED_BYTES {
+@(private)
+trusted_proxies_valid :: proc(proxies: ^Trusted_Proxies) -> bool {
+	if proxies == nil ||
+	   len(proxies.ranges) > MAX_PROXY_RANGES ||
+	   proxies.max_hops < 0 ||
+	   proxies.max_hops > MAX_FORWARDED_HOPS ||
+	   proxies.max_bytes < 0 ||
+	   proxies.max_bytes > MAX_FORWARDED_BYTES {
 		return false
 	}
 
-	for item in policy.ranges {
+	for item in proxies.ranges {
 		maximum := 0
 
 		switch _ in item.address {
@@ -280,7 +223,8 @@ proxy_policy_valid :: proc(policy: ^Trusted_Proxy_Policy) -> bool {
 	return true
 }
 
-proxy_contains :: proc(item: Proxy_Range, address: net.Address) -> bool {
+@(private)
+proxy_range_contains :: proc(item: Proxy_Range, address: net.Address) -> bool {
 	switch network in item.address {
 	case net.IP4_Address:
 		candidate, ok := address.(net.IP4_Address)
@@ -316,9 +260,10 @@ proxy_contains :: proc(item: Proxy_Range, address: net.Address) -> bool {
 	return true
 }
 
-is_trusted_proxy :: proc(policy: ^Trusted_Proxy_Policy, address: net.Address) -> bool {
-	for item in policy.ranges {
-		if proxy_contains(item, address) {
+@(private)
+is_trusted_proxy :: proc(proxies: ^Trusted_Proxies, address: net.Address) -> bool {
+	for item in proxies.ranges {
+		if proxy_range_contains(item, address) {
 			return true
 		}
 	}
@@ -326,34 +271,35 @@ is_trusted_proxy :: proc(policy: ^Trusted_Proxy_Policy, address: net.Address) ->
 	return false
 }
 
-// Validates policy once. The returned resolver points at it; see Trusted_Proxy_Policy.
-trusted_proxy_resolver :: proc(policy: ^Trusted_Proxy_Policy) -> (Identity_Resolver, bool) {
-	if !proxy_policy_valid(policy) {
+// Validates proxies once. The returned resolver points at it; see Trusted_Proxies.
+trusted_proxies_resolver :: proc(proxies: ^Trusted_Proxies) -> (Client_Address_Resolver, bool) {
+	if !trusted_proxies_valid(proxies) {
 		return {}, false
 	}
 
-	return {policy, resolve_trusted_proxy}, true
+	return {proxies, resolve_through_proxies}, true
 }
 
 // X-Forwarded-For is the only supported forwarding format. Parse all repeated
 // fields as one bounded list, then walk right-to-left across explicitly trusted
 // hops. An untrusted socket peer bypasses headers entirely. Missing XFF falls
 // back to that peer; malformed/oversized XFF from trusted peers fails closed.
-resolve_trusted_proxy :: proc(data: rawptr, peer: net.Address, headers: []core.Header) -> (net.Address, bool) {
-	policy := cast(^Trusted_Proxy_Policy)data
-	if policy == nil {
+@(private)
+resolve_through_proxies :: proc(data: rawptr, peer: net.Address, headers: []core.Header) -> (net.Address, bool) {
+	proxies := cast(^Trusted_Proxies)data
+	if proxies == nil {
 		return nil, false
 	}
 	selected := canonical_address(peer)
 	if selected == nil {
 		return nil, false
 	}
-	if !is_trusted_proxy(policy, selected) {
+	if !is_trusted_proxy(proxies, selected) {
 		return selected, true
 	}
-	// The policy was validated by trusted_proxy_resolver. The clamp only keeps
+	// The list was validated by trusted_proxies_resolver. The clamp only keeps
 	// the fixed hop array in bounds should a host break the immutability rule.
-	max_hops, max_bytes := policy.max_hops, policy.max_bytes
+	max_hops, max_bytes := proxies.max_hops, proxies.max_bytes
 	if max_hops <= 0 || max_hops > MAX_FORWARDED_HOPS {
 		max_hops = MAX_FORWARDED_HOPS
 	}
@@ -399,7 +345,7 @@ resolve_trusted_proxy :: proc(data: rawptr, peer: net.Address, headers: []core.H
 	}
 
 	for i := count - 1; i >= 0; i -= 1 {
-		if !is_trusted_proxy(policy, selected) {
+		if !is_trusted_proxy(proxies, selected) {
 			break
 		}
 		selected = addresses[i]

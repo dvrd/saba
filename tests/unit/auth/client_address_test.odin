@@ -85,21 +85,21 @@ strict_ip_and_cidr_inputs :: proc(t: ^testing.T) {
 			{"::ffff:192.0.2.0/120", "192.0.2.9", "192.0.3.9"},
 		}) {
 		range := fixture_range(item.cidr)
-		testing.expect(t, proxy_contains(range, fixture_ip(item.inside)))
-		testing.expect(t, !proxy_contains(range, fixture_ip(item.outside)))
+		testing.expect(t, proxy_range_contains(range, fixture_ip(item.inside)))
+		testing.expect(t, !proxy_range_contains(range, fixture_ip(item.outside)))
 	}
 
-	testing.expect(t, !proxy_contains(fixture_range("0.0.0.0/0"), fixture_ip("::1")))
-	testing.expect(t, !proxy_contains(fixture_range("::/0"), fixture_ip("1.2.3.4")))
+	testing.expect(t, !proxy_range_contains(fixture_range("0.0.0.0/0"), fixture_ip("::1")))
+	testing.expect(t, !proxy_range_contains(fixture_range("::/0"), fixture_ip("1.2.3.4")))
 }
 
 @(test)
 proxy_chain_trust_and_strict_repeated_header_policy :: proc(t: ^testing.T) {
-	policy := Trusted_Proxy_Policy {
+	proxies := Trusted_Proxies {
 		ranges = {fixture_range("10.0.0.0/8"), fixture_range("2001:db8:ffff::/48")},
 	}
 
-	resolver, valid := trusted_proxy_resolver(&policy)
+	resolver, valid := trusted_proxies_resolver(&proxies)
 	assert(valid)
 	peer := fixture_ip("10.0.0.9")
 
@@ -137,13 +137,13 @@ proxy_chain_trust_and_strict_repeated_header_policy :: proc(t: ^testing.T) {
 
 @(test)
 proxy_resource_limits_and_no_allocator_dependency :: proc(t: ^testing.T) {
-	policy := Trusted_Proxy_Policy {
+	proxies := Trusted_Proxies {
 		ranges    = {fixture_range("10.0.0.0/8")},
 		max_hops  = 2,
 		max_bytes = 32,
 	}
 
-	resolver, valid := trusted_proxy_resolver(&policy)
+	resolver, valid := trusted_proxies_resolver(&proxies)
 	assert(valid)
 	peer := fixture_ip("10.0.0.9")
 
@@ -160,7 +160,7 @@ proxy_resource_limits_and_no_allocator_dependency :: proc(t: ^testing.T) {
 		testing.expect_value(t, ok, item.ok)
 	}
 
-	for &invalid in ([]Trusted_Proxy_Policy {
+	for &invalid in ([]Trusted_Proxies {
 			{max_hops = -1},
 			{max_hops = 33},
 			{max_bytes = -1},
@@ -169,18 +169,18 @@ proxy_resource_limits_and_no_allocator_dependency :: proc(t: ^testing.T) {
 			{ranges = {{net.IP4_Any, 33}}},
 			{ranges = {{net.IP6_Any, -1}}},
 		}) {
-		_, ok := trusted_proxy_resolver(&invalid)
+		_, ok := trusted_proxies_resolver(&invalid)
 		testing.expect(t, !ok)
 	}
 
 	ranges: [65]Proxy_Range
-	policy.ranges = ranges[:]
-	testing.expect(t, !proxy_policy_valid(&policy))
-	policy.ranges = {fixture_range("10.0.0.0/8")}
-	policy.max_hops = 0
-	policy.max_bytes = 0
+	proxies.ranges = ranges[:]
+	testing.expect(t, !trusted_proxies_valid(&proxies))
+	proxies.ranges = {fixture_range("10.0.0.0/8")}
+	proxies.max_hops = 0
+	proxies.max_bytes = 0
 	headers := []core.Header{{"X-Forwarded-For", "192.0.2.1"}, {"X-Forwarded-For", "2001:db8:ffff::1"}}
-	policy.ranges = {fixture_range("10.0.0.0/8"), fixture_range("2001:db8:ffff::/48")}
+	proxies.ranges = {fixture_range("10.0.0.0/8"), fixture_range("2001:db8:ffff::/48")}
 	old := context
 	context.allocator = mem.panic_allocator()
 	context.temp_allocator = mem.panic_allocator()
@@ -222,8 +222,8 @@ proxy_resource_limits_and_no_allocator_dependency :: proc(t: ^testing.T) {
 		item = fixture_range("10.0.0.0/8")
 	}
 
-	policy.ranges = exact_ranges[:]
-	testing.expect(t, proxy_policy_valid(&policy))
+	proxies.ranges = exact_ranges[:]
+	testing.expect(t, trusted_proxies_valid(&proxies))
 
 	long_list := fmt.aprintf(
 		"%s192.0.2.1",
@@ -236,26 +236,26 @@ proxy_resource_limits_and_no_allocator_dependency :: proc(t: ^testing.T) {
 
 @(test)
 resolver_validates_the_policy_at_construction_not_per_request :: proc(t: ^testing.T) {
-	policy := Trusted_Proxy_Policy {
+	proxies := Trusted_Proxies {
 		ranges = {fixture_range("10.0.0.0/8")},
 	}
 
-	resolver, valid := trusted_proxy_resolver(&policy)
+	resolver, valid := trusted_proxies_resolver(&proxies)
 	assert(valid)
-	_, nil_ok := resolve_trusted_proxy(nil, fixture_ip("10.0.0.9"), nil)
-	testing.expect(t, !nil_ok, "missing policy fails closed")
+	_, nil_ok := resolve_through_proxies(nil, fixture_ip("10.0.0.9"), nil)
+	testing.expect(t, !nil_ok, "missing proxies fails closed")
 
 	// Breaking the immutability rule is the host's bug: it is not re-detected on
 	// each request, but it can never index past the fixed hop array.
-	policy.max_hops = 1000
+	proxies.max_hops = 1000
 	hops := fmt.aprintf("%s192.0.2.1", strings.repeat("10.0.0.1,", 40, context.temp_allocator), allocator = context.temp_allocator)
 	_, ok := resolver.resolve(resolver.data, fixture_ip("10.0.0.9"), {{"X-Forwarded-For", hops}})
 	testing.expect(t, !ok, "hop count stays bounded by the hard ceiling")
-	policy.max_hops = 0
-	policy.ranges = {fixture_range("10.0.0.0/8"), fixture_range("172.16.0.0/12")}
+	proxies.max_hops = 0
+	proxies.ranges = {fixture_range("10.0.0.0/8"), fixture_range("172.16.0.0/12")}
 	address, resolved := resolver.resolve(resolver.data, fixture_ip("10.0.0.9"), {{"X-Forwarded-For", "192.0.2.1"}})
 	testing.expect(t, resolved)
 	testing.expect_value(t, address, fixture_ip("192.0.2.1"))
-	_, valid_again := trusted_proxy_resolver(&policy)
+	_, valid_again := trusted_proxies_resolver(&proxies)
 	testing.expect(t, valid_again)
 }

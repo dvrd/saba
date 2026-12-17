@@ -30,7 +30,8 @@ parse_request :: proc(raw: string, storage: []Header) -> (Request, HTTP_Status) 
 	header_storage := storage[:min(len(storage), REQUEST_HEADER_COUNT_LIMIT)]
 	head, status := http1.request_head_decode_framed(raw, header_storage)
 	if status != .None {
-		return {}, status
+		// A bad field does not hide the method: the request's event reports it.
+		return {method = head.method}, status
 	}
 
 	headers := head.headers

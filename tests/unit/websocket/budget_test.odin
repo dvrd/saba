@@ -58,7 +58,9 @@ ws79_constructor_run :: proc(t: ^testing.T, fail_at: int) -> int {
 		view, viewed := budget.snapshot(scope)
 		testing.expect_value(t, viewed, .None)
 		testing.expect(t, view.used.bytes > 0)
-		testing.expect_value(t, view.used.bytes, u64(state.track.current_memory_allocated))
+		// The session's Binding charges in blocks: the rest of the last is its spare.
+		spare := async.budget_stats(session.binding).spare_bytes
+		testing.expect_value(t, view.used.bytes, u64(state.track.current_memory_allocated) + spare)
 		// Closing admission never refunds live backing or invalidates cleanup.
 		assert(budget.close(scope) == .None)
 		closed, closed_error := budget.snapshot(scope)

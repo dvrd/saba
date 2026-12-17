@@ -48,7 +48,7 @@ health :: proc(d: ^Driver, conn: int, label: string = "") -> string {
 	if label != "" {
 		fmt.printf("%s kind=%v status=%d body=%s\n", label, error, g.status, string(g.body[:]))
 	}
-	assert(error == nil && g.status == 200 && string(g.body[:]) == "http-ok")
+	assert(error == nil && g.status == .OK && string(g.body[:]) == "http-ok")
 
 	return string(g.identity[:g.identity_n])
 }

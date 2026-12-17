@@ -73,7 +73,7 @@ open :: proc(s: ^State, path: string, authorize: Authorize, may_write: May_Write
 	s.authorize, s.may_write = authorize, may_write
 	if db.execute_sql(s.database, SCHEMA).kind != .None ||
 	   !recover(s) ||
-	   async.offload_init(&s.lane, {workers = 4, capacity = 32}) != .None {
+	   async.offload_init(&s.lane, {workers = 4, capacity = 32}) != nil {
 		db.close(s.database)
 		s.database = nil
 		return false

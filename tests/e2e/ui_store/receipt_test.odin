@@ -26,7 +26,7 @@ request :: proc(port: string, path: string, payload: string = "", identity := "a
 		{allow_http = true, timeout = 12 * time.Second},
 	)
 	defer surf.response_destroy(&response)
-	if err.kind != .None {
+	if err.cause != nil {
 		return {}
 	}
 	return {int(response.status), strings.clone(string(response.body), context.temp_allocator)}

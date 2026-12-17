@@ -2451,9 +2451,9 @@ start_deferred :: proc(task: ^Connection_Task, response: Response, owner: ^async
 
 	remaining := time.tick_diff(time.tick_now(), task.deferred_expires)
 	task.deferred_deadline = async.deadline_after(&task.runtime.executor, remaining)
-	s, ok := async.signal_create(&task.runtime.executor, owner)
+	s, signal_error := async.signal_create(&task.runtime.executor, owner)
 
-	if !ok {
+	if signal_error != nil {
 		observe_failure(task, .Allocation_Error)
 		return false
 	}

@@ -20,7 +20,13 @@ upgrade_prefetched_bytes_release_their_charged_backing :: proc(t: ^testing.T) {
 	upgrade_resume_finished(&fixture.task)
 	released, release_error := async.budget_snapshot(fixture.task.resource_connection)
 	testing.expect_value(t, release_error, .None)
-	testing.expect_value(t, released.used.bytes, u64(0))
+	// Only what the connection's Binding charged ahead is left: no allocation.
+	binding, binding_error := async.budget_retain_allocator(connection_storage_allocator(&fixture.task))
+	testing.expect_value(t, binding_error, nil)
+	defer async.budget_binding_release(&binding)
+	stats := async.budget_stats(binding)
+	testing.expect_value(t, stats.backing_bytes, u64(0))
+	testing.expect_value(t, released.used.bytes, stats.spare_bytes)
 	testing.expect(t, fixture.task.upgrade_prefetched == nil)
 }
 

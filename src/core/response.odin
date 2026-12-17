@@ -84,7 +84,7 @@ response_headers :: proc(response: Response, buffer: []u8, keep_alive: bool = fa
 		return
 	}
 
-	body_forbidden := !http.response_body_allowed(int(status))
+	body_forbidden := !http.response_body_allowed(status)
 
 	if body_forbidden && len(response.body) != 0 {
 		log.error("HTTP response status does not allow a body:", status)
@@ -109,7 +109,7 @@ response_headers :: proc(response: Response, buffer: []u8, keep_alive: bool = fa
 
 	written, error := http1.response_head_encode_profile(
 		buffer,
-		{status = int(status), headers = fields, content_length = i64(len(response.body))},
+		{status = status, headers = fields, content_length = i64(len(response.body))},
 		profile,
 		max_bytes = RESPONSE_HEADER_LIMIT,
 		date = date_value,
@@ -438,7 +438,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 		{
 			chunk_capacity = 1,
 			max_retained_bytes = limit,
-			max_body_bytes = producer.max_body_bytes,
+			max_response_body_bytes = producer.max_body_bytes,
 			scope = task.resource_operation,
 		},
 		allocator,
@@ -458,7 +458,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 		status = .OK
 	}
 	head := http.Response_Head {
-		status         = int(status),
+		status         = status,
 		headers        = response.headers,
 		content_length = producer.content_length,
 	}
@@ -554,7 +554,7 @@ queue_stream_response :: proc(task: ^Connection_Task, response: Response) -> boo
 
 	state.chunked = producer.content_length < 0 && !legacy
 
-	if !http.response_body_allowed(int(status), task.request.method) {
+	if !http.response_body_allowed(status, task.request.method) {
 		if async.exchange_finish(&state.exchange) != nil {
 			return false
 		}

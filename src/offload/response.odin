@@ -69,8 +69,8 @@ expired_response :: proc() -> server.Response {
 }
 
 // A job the pool would not take: out of time before it started, or no room.
-admission_response :: proc(error: async.Offload_Error) -> server.Response {
-	if error == .Expired {
+admission_response :: proc(error: async.Error) -> server.Response {
+	if async.is_timeout(error) {
 		return {status = .Gateway_Timeout}
 	}
 	return {status = .Service_Unavailable}
@@ -85,16 +85,16 @@ drop_notice :: proc(data: rawptr) {
 	free(notice, rt.heap_allocator())
 }
 
-start :: proc(state: ^State, io: ^server.Deferred_IO) -> async.Offload_Error {
+start :: proc(state: ^State, io: ^server.Deferred_IO) -> async.Error {
 	notice, error := new(Notice, rt.heap_allocator())
-	if error != nil || notice == nil {
-		return .Allocation_Failed
+	if error != nil {
+		return error
 	}
-	retained, ok := async.signal_retain(io.wake)
+	retained, retain_error := async.signal_retain(io.wake)
 
-	if !ok {
+	if retain_error != nil {
 		free(notice, rt.heap_allocator())
-		return .Invalid_Config
+		return retain_error
 	}
 
 	notice.signal = retained
@@ -108,14 +108,14 @@ start :: proc(state: ^State, io: ^server.Deferred_IO) -> async.Offload_Error {
 		state.unmanaged_bytes,
 	)
 
-	if admission != .None {
+	if admission != nil {
 		drop_notice(notice)
 		return admission
 	}
 
 	state.handle, state.started = handle, true
 
-	return .None
+	return nil
 }
 
 poll_result :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {
@@ -124,13 +124,13 @@ poll_result :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, 
 	if !state.started {
 		error := start(state, io)
 
-		if error != .None {
+		if error != nil {
 			return admission_response(error), .Ready
 		}
 	}
 
 	view, error := async.offload_poll(state.handle)
-	if error != .None {
+	if error != nil {
 		return {}, .Failed
 	}
 

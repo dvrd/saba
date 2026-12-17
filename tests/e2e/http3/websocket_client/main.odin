@@ -42,7 +42,7 @@ health :: proc(c: ^Client, label: string = "") {
 	if label != "" {
 		fmt.printf("%s kind=%v status=%d body=%s\n", label, g.error, g.status, string(g.body[:]))
 	}
-	assert(g.error == nil && g.status == 200 && string(g.body[:]) == "http-ok")
+	assert(g.error == nil && g.status == .OK && string(g.body[:]) == "http-ok")
 }
 
 lanes_inserted :: proc(pool: ^h3.Pool, user: rawptr) {
@@ -68,7 +68,7 @@ websocket :: proc(port, cert_path: string) {
 	client_start(c, number, "localhost:8443", &roots, nil)
 	conn, error := socket_open(c)
 	fmt.printf("OPEN error=%v status=%d\n", error, conn.status)
-	assert(error == nil && conn.status == 200)
+	assert(error == nil && conn.status == .OK)
 	assert(socket_protocol(conn) == "chat.v2")
 	conn2, error2 := socket_open(c)
 	assert(error2 == nil && socket_protocol(conn2) == "chat.v2")
@@ -201,7 +201,7 @@ echo :: proc(socket: ^Socket, text: string) {
 expect_ok :: proc(c: ^Client, path: string) {
 	g := get(c, path)
 	defer get_destroy(g)
-	assert(g.error == nil && g.status == 200 && string(g.body[:]) == "http-ok")
+	assert(g.error == nil && g.status == .OK && string(g.body[:]) == "http-ok")
 }
 
 shutdown :: proc(port, cert_path: string) {

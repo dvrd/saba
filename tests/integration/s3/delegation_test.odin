@@ -119,7 +119,7 @@ legacy_calls_delegate_to_aws :: proc(t: ^testing.T) {
 		ca_file  = CERTIFICATE,
 	}
 	keys := s3.AWS_Credentials{"fixture-key", "fixture-secret", ""}
-	refused := s3.S3_Result{403, false}
+	refused := s3.S3_Result{.Forbidden, false}
 
 	testing.expect_value(t, put(config, keys, "object", transmute([]u8)string("payload"), "text/plain"), refused)
 

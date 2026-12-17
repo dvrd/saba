@@ -80,9 +80,10 @@ encode_dynamic :: proc(coding: Content_Coding, src: []u8, allocator: mem.Allocat
 	}
 
 	heap := rt.heap_allocator()
-	encoded := async.coding_encode_smaller(coding, src, heap, limit = limit)
+	encoded, encode_error := async.coding_encode_smaller(coding, src, heap, limit = limit)
 
-	if encoded == nil {
+	// A full limit is refused like any other failure: the body goes unencoded.
+	if encode_error != nil || encoded == nil {
 		return nil
 	}
 
@@ -712,13 +713,13 @@ coding_stream_attach :: proc(request: ^Request, response: ^Response, coding: Con
 	}
 
 	state.wire = wire
-	if async.exchange_init(&state.side, .GET, {chunk_capacity = 1, max_retained_bytes = chunk_cap, max_body_bytes = plain}, allocator) !=
+	if async.exchange_init(&state.side, .GET, {chunk_capacity = 1, max_retained_bytes = chunk_cap, max_response_body_bytes = plain}, allocator) !=
 	   nil {
 		coding_stream_free(state)
 		return false
 	}
 
-	if async.exchange_respond(&state.side, {status = 200, content_length = plain}) != nil {
+	if async.exchange_respond(&state.side, {status = .OK, content_length = plain}) != nil {
 		coding_stream_free(state)
 		return false
 	}

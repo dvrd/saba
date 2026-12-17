@@ -10,7 +10,8 @@ import "core:os"
 import "core:strconv"
 import "core:sync"
 import "core:time"
-import surf "shared:surf"
+import "shared:async"
+import "shared:surf"
 
 // Each operation completes on the client's task; the main thread waits here.
 Waiter :: struct {
@@ -52,7 +53,7 @@ main :: proc() {
 		{
 			origin = "https://allowed.invalid",
 			subprotocols = []string{"chat.v1", "chat.v2"},
-			max_message_size = 4096,
+			max_message_bytes = 4096,
 			handshake_timeout = 3 * time.Second,
 			// The server must answer the client's Pings while messages flow.
 			ping_interval = 50 * time.Millisecond,
@@ -84,7 +85,7 @@ echo :: proc(
 	client: ^surf.Client,
 	session: surf.WebSocket_Handle,
 	op: ^surf.WebSocket_Op,
-	kind: surf.WebSocket_Message_Kind,
+	kind: async.WS_Message_Kind,
 	payload: []u8,
 ) {
 	assert(surf.client_websocket_write(client, session, op, kind, payload).kind == .None)

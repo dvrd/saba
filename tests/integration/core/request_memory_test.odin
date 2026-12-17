@@ -513,7 +513,9 @@ http3_handlers_run_with_the_requests_heap :: proc(t: ^testing.T) {
 		http3.pool_close(pool)
 		free(pool)
 	}
-	result := http3.pool_exchange_request(
+	result: http3.Client_Result
+	http3.pool_exchange_request(
+		&result,
 		pool,
 		{net.IP4_Loopback, port},
 		"127.0.0.1",
@@ -522,6 +524,6 @@ http3_handlers_run_with_the_requests_heap :: proc(t: ^testing.T) {
 		time.time_add(time.now(), 10 * time.Second),
 	)
 	testing.expect(t, result.error == .None, h3_test_error(&result))
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect_value(t, h3_test_body(&result), "request")
 }

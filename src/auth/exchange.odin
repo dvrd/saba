@@ -61,7 +61,7 @@ exchange :: proc(data: rawptr, input: auth.HTTP_Request, allocator: mem.Allocato
 	)
 	defer surf.response_destroy(&response)
 
-	if error.kind != .None {
+	if error.cause != nil {
 		return 0, nil, false
 	}
 
@@ -73,7 +73,7 @@ exchange :: proc(data: rawptr, input: auth.HTTP_Request, allocator: mem.Allocato
 
 	copy(copied, response.body)
 
-	return response.status, copied, true
+	return int(response.status), copied, true
 }
 
 // Auth ports receive a caller-owned allocator. A known Dynamic_Arena is covered

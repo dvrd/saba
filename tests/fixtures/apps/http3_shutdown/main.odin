@@ -170,7 +170,8 @@ route :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request
 					}
 				}
 
-				for slot in p.in_streams {
+				for index in 0 ..< h3.LIVE_STREAMS {
+					slot := h3.live_slot_at(p, index) or_continue
 					if slot.used && slot.extended {
 						fmt.printf(
 							"SWS id=%d released=%v connect=%v/%v/%v/%v\n",
@@ -195,7 +196,8 @@ route :: proc(data: rawptr, connection: ^core.Connection, request: ^core.Request
 		// both on it. Other connections keep serving.
 		for c in connection._task.runtime.http3.live.peers {
 			if p := h3.live_of(c); p != nil {
-				for slot in p.in_streams {
+				for index in 0 ..< h3.LIVE_STREAMS {
+					slot := h3.live_slot_at(p, index) or_continue
 					if slot.used && !slot.released && (slot.request.target == "/drain" || slot.extended) {
 						_ = h3.live_begin_shutdown(p)
 						break

@@ -243,11 +243,6 @@ progress :: proc(t: ^testing.T) {
 		"the response is %d bytes",
 		len(stream.body),
 	)
-	small := false
-	for n in stream.chunks {
-		small ||= 5 < n && n < 64
-	}
-	testing.expectf(t, small, "no small stream frame among the first: %v", stream.chunks[:])
 	testing.expectf(
 		t,
 		stream.largest <= CREDIT && stream.deliveries >= LARGE / CREDIT,

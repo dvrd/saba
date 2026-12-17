@@ -27,7 +27,6 @@ H2_HEADER_SECTIONS :: 2
 H2_FRAME_BYTES :: 16384
 H2_BODY_BUFFER :: 64 * 1024
 H2_BODY_CHUNKS :: 8
-H2_EVENTS :: 16
 H2_CONTROL_FRAMES :: 8
 // What a feed or a lifecycle step may do when it has nothing to parse: one
 // walk over the streams of a connection.
@@ -110,6 +109,8 @@ HTTP2_Session :: struct {
 	// made. A waiting connection takes few turns, a busy one few passes for
 	// each thing it does.
 	turns, passes:                             u64,
+	// Events the engine has delivered: a pass that received one made progress.
+	events:                                    u64,
 	// Set during a pass by a stream producer that yielded: it armed no timer
 	// and asks for another turn.
 	yielded:                                   bool,
@@ -143,7 +144,6 @@ h2_make_limits :: proc(streams: int) -> h2.Limits {
 		hpack_table_bytes = 4096,
 		retained_body_bytes = H2_BODY_BUFFER,
 		body_chunks = H2_BODY_CHUNKS,
-		events = H2_EVENTS,
 		control_frames = H2_CONTROL_FRAMES,
 		pending_settings = 4,
 		pending_pings = 4,
@@ -257,6 +257,11 @@ h2_begin :: proc(task: ^Connection_Task) -> bool {
 		ready =
 			h2.connection_init(&session.engine, {role = .Server, limits = limits, initial_stream_capacity = min(H2_INITIAL_STREAMS, capacity), scope = task.resource_connection}, options, allocator) ==
 			nil
+
+		if ready && h2.connection_sink(&session.engine, h2_event, task) != nil {
+			_ = h2.connection_destroy(&session.engine)
+			ready = false
+		}
 	}
 
 	if !ready {
@@ -294,14 +299,6 @@ h2_destroy :: proc(task: ^Connection_Task) {
 		if session.output_lent {
 			session.output_lent = false
 			_ = h2.connection_output_advance(&session.engine, session.output_token, 0)
-		}
-
-		for _ in 0 ..< H2_EVENTS {
-			event, ok := h2.connection_poll(&session.engine)
-			if !ok {
-				break
-			}
-			_ = h2.connection_event_release(&session.engine, event.token)
 		}
 
 		_ = h2.connection_destroy(&session.engine)
@@ -365,7 +362,6 @@ h2_settle :: proc(task: ^Connection_Task) {
 	}
 
 	for _ in 0 ..< H2_STREAM_SLOTS {
-		h2_pump_events(task)
 		h2_pump_engine(task)
 		if session.failed {
 			return
@@ -407,97 +403,89 @@ h2_clone :: proc(value: string, allocator: mem.Allocator) -> (string, bool) {
 	return copy, error == nil
 }
 
-h2_pump_events :: proc(task: ^Connection_Task) -> bool {
+// The engine calls this from inside connection_feed and connection_lifecycle,
+// as each event happens. An event's fields and strings are valid only during
+// the call: what a request keeps is copied into its arena.
+h2_event :: proc(user: rawptr, event: ^h2.Event_Payload) {
+	task := cast(^Connection_Task)user
 	session := task.http2
-	progress := false
+	session.events += 1
 
-	for _ in 0 ..< H2_EVENTS {
-		event, ok := h2.connection_poll(&session.engine)
-		if !ok {
-			break
-		}
-		progress = true
+	switch value in event {
+	case h2.Ready_Event, h2.Peer_Settings_Event, h2.Ping_Ack_Event:
+	case h2.Headers_Event:
+		if value.kind == .Trailers {
+			request := h2_request_find(task, value.stream)
 
-		switch value in event.payload {
-		case h2.Ready_Event, h2.Peer_Settings_Event, h2.Ping_Ack_Event:
-		case h2.Headers_Event:
-			if value.kind == .Trailers {
-				request := h2_request_find(task, value.stream)
-
-				if request != nil && request.receiving {
-					if value.oversized {
-						// The engine decoded and dropped a trailer section over
-						// the header list limits: the request is answered 431,
-						// not served without them (RFC 9113 section 10.5.1).
-						observe_failure(&request.task, .Protocol_Error)
-						_ = h2_request_emergency(&request.task, .Request_Header_Fields_Too_Large)
-					} else {
-						h2_request_trailers(request, value.summary.fields)
-						h2_request_complete(&request.task)
-					}
-				}
-			} else if value.kind == .Request {
-				opened: bool
-
-				if value.summary.protocol != "" {
-					opened = h2_upgrade_open(task, value)
+			if request != nil && request.receiving {
+				if value.oversized {
+					// The engine decoded and dropped a trailer section over
+					// the header list limits: the request is answered 431,
+					// not served without them (RFC 9113 section 10.5.1).
+					observe_failure(&request.task, .Protocol_Error)
+					_ = h2_request_emergency(&request.task, .Request_Header_Fields_Too_Large)
 				} else {
-					opened = h2_request_open(task, value)
-				}
-
-				if !opened {
-					_ = h2.connection_reset(&session.engine, value.stream, .Refused_Stream)
-					h2_remember(session, value.stream)
+					h2_request_trailers(request, value.summary.fields)
+					h2_request_complete(&request.task)
 				}
 			}
-		case h2.Data_Event:
-			// The octets wait in the stream's buffer in the engine. A tunnel
-			// reads them when its application does, and one nobody reads
-			// holds a window of them, no more. A request takes them into
-			// its body here. Anything else has no reader: its octets are
-			// dropped, and their connection credit comes back at once.
-			if stream := h2_upgrade_find(task, value.stream); stream != nil {
-				if !stream.accepted {
-					_ = h2.connection_read_drop(&session.engine, value.stream)
-				}
-			} else if request := h2_request_find(task, value.stream); request != nil {
-				h2_request_data(request, value)
+		} else if value.kind == .Request {
+			opened: bool
+
+			if value.summary.protocol != "" {
+				opened = h2_upgrade_open(task, value)
 			} else {
+				opened = h2_request_open(task, value)
+			}
+
+			if !opened {
+				_ = h2.connection_reset(&session.engine, value.stream, .Refused_Stream)
+				h2_remember(session, value.stream)
+			}
+		}
+	case h2.Data_Event:
+		// The octets wait in the stream's buffer in the engine. A tunnel
+		// reads them when its application does, and one nobody reads
+		// holds a window of them, no more. A request takes them into
+		// its body here. Anything else has no reader: its octets are
+		// dropped, and their connection credit comes back at once.
+		if stream := h2_upgrade_find(task, value.stream); stream != nil {
+			if !stream.accepted {
 				_ = h2.connection_read_drop(&session.engine, value.stream)
 			}
-		case h2.Stream_End_Event:
-			if stream := h2_upgrade_find(task, value.stream); stream != nil {
-				stream.remote_end = true
-			}
-
-			if request := h2_request_find(task, value.stream); request != nil && request.receiving {
-				h2_request_complete(&request.task)
-			}
-		case h2.Reset_Event:
-			if stream := h2_upgrade_find(task, value.stream); stream != nil {
-				h2_upgrade_reset(stream)
-			}
-
-			if request := h2_request_find(task, value.stream); request != nil {
-				h2_request_release(request, false, .Peer_Closed)
-			}
-
-			h2_remember(session, value.stream)
-		case h2.Promise_Event:
-		// promise_policy is Decline. Releasing the event is enough.
-		case h2.Goaway_Event:
-			session.peer_gone = value.code != .No_Error
-			h2_shutdown(task)
-		case h2.Terminal_Event:
-			session.failed = true
-		case h2.Not_Processed_Event:
-			h2_remember(session, value.stream)
+		} else if request := h2_request_find(task, value.stream); request != nil {
+			h2_request_data(request, value)
+		} else {
+			_ = h2.connection_read_drop(&session.engine, value.stream)
+		}
+	case h2.Stream_End_Event:
+		if stream := h2_upgrade_find(task, value.stream); stream != nil {
+			stream.remote_end = true
 		}
 
-		_ = h2.connection_event_release(&session.engine, event.token)
-	}
+		if request := h2_request_find(task, value.stream); request != nil && request.receiving {
+			h2_request_complete(&request.task)
+		}
+	case h2.Reset_Event:
+		if stream := h2_upgrade_find(task, value.stream); stream != nil {
+			h2_upgrade_reset(stream)
+		}
 
-	return progress
+		if request := h2_request_find(task, value.stream); request != nil {
+			h2_request_release(request, false, .Peer_Closed)
+		}
+
+		h2_remember(session, value.stream)
+	case h2.Promise_Event:
+	// promise_policy is Decline: the engine refuses the promise itself.
+	case h2.Goaway_Event:
+		session.peer_gone = value.code != .No_Error
+		h2_shutdown(task)
+	case h2.Terminal_Event:
+		session.failed = true
+	case h2.Not_Processed_Event:
+		h2_remember(session, value.stream)
+	}
 }
 
 // Rapid reset (CVE-2023-44487) and its relatives: the engine spends one token
@@ -923,7 +911,7 @@ h2_limited :: proc(error: h2.Error) -> bool {
 h2_connection_fatal :: proc(error: h2.Error) -> bool {
 	switch cause in error {
 	case h2.HTTP2_Error:
-		return cause != .None && cause != .Limit_Exceeded && cause != .Closed
+		return cause != .None && cause != .Limit_Exceeded && cause != .Header_Section_Oversized && cause != .Closed
 	case h2.Error_Code:
 		return true
 	case mem.Allocator_Error, async.Budget_Scope_Error:
@@ -1075,6 +1063,7 @@ h2_step :: proc(task: ^Connection_Task) -> async.Resume_Result {
 		sync.atomic_add(&session.passes, 1)
 		session.yielded = false
 		h2_settle(task)
+		events := session.events
 		if h2_check_deadlines(task) {
 			progress = true
 		}
@@ -1086,9 +1075,6 @@ h2_step :: proc(task: ^Connection_Task) -> async.Resume_Result {
 			waiting = true
 		}
 		if h2_feed(task) {
-			progress = true
-		}
-		if h2_pump_events(task) {
 			progress = true
 		}
 		if h2_write_settle(task) {
@@ -1109,7 +1095,7 @@ h2_step :: proc(task: ^Connection_Task) -> async.Resume_Result {
 			h2_settle(task)
 			progress = true
 		}
-		if h2_pump_events(task) {
+		if session.events != events {
 			progress = true
 		}
 		write_progress, write_wait := h2_write(task)
@@ -2155,13 +2141,13 @@ h2_request_headers :: proc(request: ^H2_Request, trailers: bool) -> h2.Error {
 		count, used = 1, 0
 	}
 
-	code := int(request.response.status)
+	status_code := request.response.status
 	if !trailers &&
 	   count < len(fields) &&
-	   code >= 200 &&
-	   code != 204 &&
-	   code != 304 &&
-	   (http.response_body_allowed(code, request.task.request.method) || request.task.request.method == "HEAD") {
+	   int(status_code) >= 200 &&
+	   status_code != .No_Content &&
+	   status_code != .Not_Modified &&
+	   (http.response_body_allowed(status_code, request.task.request.method) || request.task.request.method == "HEAD") {
 		size := i64(len(request.response.body))
 
 		if request.task.streaming != nil {
@@ -2265,7 +2251,7 @@ h2_request_output :: proc(request: ^H2_Request) -> bool {
 	}
 
 	source: []u8
-	done := !http.response_body_allowed(int(request.response.status), task.request.method)
+	done := !http.response_body_allowed(request.response.status, task.request.method)
 
 	if !done && task.streaming != nil {
 		stream := task.streaming

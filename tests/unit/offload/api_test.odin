@@ -20,6 +20,6 @@ legacy_response_preserves_the_original_procedure_value_type :: proc(t: ^testing.
 expired_jobs_answer_gateway_timeout_not_request_timeout :: proc(t: ^testing.T) {
 	testing.expect_value(t, adapter.expired_response().status, server.HTTP_Status.Gateway_Timeout)
 	testing.expect(t, adapter.expired_response().close_connection)
-	testing.expect_value(t, adapter.admission_response(.Expired).status, server.HTTP_Status.Gateway_Timeout)
-	testing.expect_value(t, adapter.admission_response(.Full).status, server.HTTP_Status.Service_Unavailable)
+	testing.expect_value(t, adapter.admission_response(.Deadline_Exceeded).status, server.HTTP_Status.Gateway_Timeout)
+	testing.expect_value(t, adapter.admission_response(.Capacity).status, server.HTTP_Status.Service_Unavailable)
 }

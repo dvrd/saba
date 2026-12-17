@@ -78,7 +78,7 @@ saba_http3_route :: proc(t: ^testing.T) {
 	}
 	result := h3_test_exchange(port, {target = "/saba"}, 5 * time.Second, session)
 	testing.expect(t, result.error == .None, h3_test_error(&result))
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect_value(t, h3_test_body(&result), "saba-h3")
 	testing.expect_value(t, string(hit.path[:hit.path_len]), "/saba")
 	testing.expect_value(t, hit.calls, 1)
@@ -107,7 +107,7 @@ saba_http3_trusted_certificate :: proc(t: ^testing.T) {
 	}
 	result := h3_test_exchange(port, {target = "/trusted"}, 5 * time.Second, session)
 	testing.expect(t, result.error == .None, h3_test_error(&result))
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect_value(t, h3_test_body(&result), "saba-h3")
 	testing.expect_value(t, string(hit.path[:hit.path_len]), "/trusted")
 }
@@ -341,7 +341,7 @@ saba_http3_loss :: proc(t: ^testing.T) {
 
 	h3_test_client_join(&client)
 	testing.expect(t, client.result.error == .None, h3_test_error(&client.result))
-	testing.expect_value(t, client.result.status, 200)
+	testing.expect_value(t, client.result.status, .OK)
 	testing.expect_value(t, h3_test_body(&client.result), string(hit.body[:hit.body_len]))
 	testing.expect(t, relay.application_dropped)
 	testing.expect(t, relay.dropped)
@@ -444,7 +444,7 @@ saba_http3_tcp :: proc(t: ^testing.T) {
 
 	tcp_body := string(out_buf[:on])
 	testing.expect(t, result.error == .None, h3_test_error(&result))
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect_value(t, h3_test_body(&result), "saba-h3")
 	testing.expect(t, strings.contains(tcp_body, "saba-h3"))
 	testing.expect(t, hit.calls == 2)

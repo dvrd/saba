@@ -716,6 +716,7 @@ h2_reset_allowance_refills_and_tolerates_ordinary_cancellation :: proc(t: ^testi
 		return
 	}
 	defer h2.connection_destroy(&session.engine)
+	assert(h2.connection_sink(&session.engine, proc(_: rawptr, _: ^h2.Event_Payload) {}, nil) == nil)
 	left :: proc(session: ^HTTP2_Session) -> int {
 		stats, _ := h2.connection_stats(&session.engine)
 		return stats.unproductive_left
@@ -742,13 +743,6 @@ h2_reset_allowance_refills_and_tolerates_ordinary_cancellation :: proc(t: ^testi
 				break
 			}
 			_ = h2.connection_output_advance(&session.engine, view.token, len(view.bytes))
-		}
-		for {
-			event, polled := h2.connection_poll(&session.engine)
-			if !polled {
-				break
-			}
-			_ = h2.connection_event_release(&session.engine, event.token)
 		}
 		if at == len(wire) && fed.status != .Yield {
 			break
@@ -787,6 +781,7 @@ h2_failed_connection_waits_only_for_what_it_wrote :: proc(t: ^testing.T) {
 	defer h2.connection_destroy(&session.engine)
 	task: Connection_Task
 	task.http2 = &session
+	assert(h2.connection_sink(&session.engine, h2_event, &task) == nil)
 
 	// Nothing is queued: the engine's first SETTINGS are taken as written.
 	_ = h2.connection_feed(&session.engine, nil, 0)
@@ -1270,8 +1265,8 @@ h2w_resumes :: proc(state: ^H2W_Server) -> u64 {
 }
 
 // What a tunnel's peer sent waits in the stream's own buffer in the engine
-// until the tunnel reads it. Its event is released at once, so nothing of
-// another stream waits behind it; reading takes the octets in order.
+// until the tunnel reads it, so nothing of another stream waits behind it;
+// reading takes the octets in order.
 @(test)
 h2_tunnel_data_waits_in_its_stream_until_it_is_read :: proc(t: ^testing.T) {
 	session: HTTP2_Session
@@ -1288,6 +1283,29 @@ h2_tunnel_data_waits_in_its_stream_until_it_is_read :: proc(t: ^testing.T) {
 	session.upgrades = upgrades[:]
 	task: Connection_Task
 	task.http2 = &session
+
+	// A tunnel on the first stream, which has not read anything yet. The sink
+	// opens it at the stream's HEADERS, ahead of its DATA.
+	tunnel := H2_Upgrade {
+		parent   = &task,
+		accepted = true,
+	}
+	defer upgrades[0] = nil
+	Opened :: struct {
+		task:   ^Connection_Task,
+		tunnel: ^H2_Upgrade,
+	}
+	opened := Opened{&task, &tunnel}
+	assert(h2.connection_sink(&session.engine, proc(user: rawptr, event: ^h2.Event_Payload) {
+		opened := cast(^Opened)user
+
+		if headers, is_headers := event.(h2.Headers_Event); is_headers {
+			opened.tunnel.handle = headers.stream
+			opened.task.http2.upgrades[0] = opened.tunnel
+			return
+		}
+		h2_event(opened.task, event)
+	}, &opened) == nil)
 
 	wire: [dynamic]u8
 	defer delete(wire)
@@ -1318,33 +1336,7 @@ h2_tunnel_data_waits_in_its_stream_until_it_is_read :: proc(t: ^testing.T) {
 		return
 	}
 
-	// Everything ahead of the DATA event, the stream's HEADERS among it.
-	handle: h2.Stream_Handle
-	for handle.stream_id == 0 {
-		event, polled := h2.connection_poll(&session.engine)
-		if !testing.expect(t, polled, "no HEADERS event") {
-			return
-		}
-		if headers, is_headers := event.payload.(h2.Headers_Event); is_headers {
-			handle = headers.stream
-		}
-		_ = h2.connection_event_release(&session.engine, event.token)
-	}
-
-	// A tunnel on that stream that has not read anything yet.
-	tunnel := H2_Upgrade {
-		parent   = &task,
-		handle   = handle,
-		accepted = true,
-	}
-	upgrades[0] = &tunnel
-	defer upgrades[0] = nil
-
-	h2_pump_events(&task)
-	stats, _ := h2.connection_stats(&session.engine)
-	testing.expect(t, !stats.event_borrowed, "an event stays borrowed after the owner pass")
-	_, queued := h2.connection_poll(&session.engine)
-	testing.expect(t, !queued, "the tunnel's DATA event was held back")
+	testing.expect(t, upgrades[0] != nil, "no HEADERS event")
 	testing.expect_value(t, h2_upgrade_unread(&tunnel), 5)
 	testing.expect(t, h2_upgrade_wait(&tunnel, true, false, {}) == nil)
 

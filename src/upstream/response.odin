@@ -1,7 +1,6 @@
 package saba_upstream
 
 import server "../core"
-import "core:net"
 import "core:mem"
 import "core:sync"
 import "core:time"
@@ -93,8 +92,8 @@ attach :: proc(
 	}
 	// The signal targets d.task, registered below. The client keeps its own
 	// reference, and nothing completes before the first submit.
-	notify, created := async.signal_create(runtime, &d.task)
-	if !created {
+	notify, create_error := async.signal_create(runtime, &d.task)
+	if create_error != nil {
 		return false
 	}
 	config.notify = notify
@@ -230,24 +229,26 @@ response :: proc(
 
 @(private)
 failure_status :: proc(error: surf.Client_Error) -> server.HTTP_Status {
-	transport := error.http.transport
-	if error.http.kind == .Deadline_Failed ||
-	   transport == net.TCP_Recv_Error.Timeout ||
-	   transport == net.TCP_Send_Error.Timeout ||
-	   transport == net.Dial_Error.Timeout {
+	cause := surf.error_cause(error.http)
+	if async.is_timeout(cause) {
 		return .Gateway_Timeout
 	}
-	// The address policy refused every address of the upstream. The gateway
-	// could not reach an upstream it may use; the client did nothing wrong.
-	if error.http.kind == .Address_Rejected {
-		return .Bad_Gateway
-	}
-	if error.kind == .Closed ||
-	   error.kind == .Capacity ||
-	   error.kind == .Allocation_Failed ||
-	   error.http.kind == .Allocation_Failed {
+	if error.kind == .Closed || error.kind == .Capacity || error.kind == .Allocation_Failed {
 		return .Service_Unavailable
 	}
+
+	#partial switch reason in cause {
+	case mem.Allocator_Error, async.Budget_Scope_Error:
+		return .Service_Unavailable
+	case async.General_Error:
+		// The gateway's own storage is full.
+		if reason == .Capacity {
+			return .Service_Unavailable
+		}
+	}
+
+	// Anything else is the upstream's failure, or an address policy that refused
+	// every address of it: the client did nothing wrong.
 	return .Bad_Gateway
 }
 
@@ -325,9 +326,9 @@ poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.
 			return {status = .Service_Unavailable}, .Ready
 		}
 		if state.wake == (async.Signal{}) {
-			ok: bool
-			state.wake, ok = async.signal_retain(io.wake)
-			if !ok {
+			retain_error: async.Error
+			state.wake, retain_error = async.signal_retain(io.wake)
+			if retain_error != nil {
 				sync.unlock(&d.mu)
 				return {}, .Failed
 			}

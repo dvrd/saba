@@ -120,7 +120,7 @@ file_producer_reuses_one_bounded_grant_and_cleans_failures :: proc(t: ^testing.T
 			assert(
 				async.exchange_init(&transfer, .GET, {chunk_capacity = 1, max_retained_bytes = 3}, context.allocator) == nil,
 			)
-			assert(async.exchange_respond(&transfer, {status = 206, content_length = 7}) == nil)
+			assert(async.exchange_respond(&transfer, {status = .Partial_Content, content_length = 7}) == nil)
 			actual: [7]u8
 			at := 0
 
@@ -179,7 +179,7 @@ file_producer_reuses_one_bounded_grant_and_cleans_failures :: proc(t: ^testing.T
 		}
 		transfer: async.Exchange_Body
 		assert(async.exchange_init(&transfer, .GET, {max_retained_bytes = 1}, context.allocator) == nil)
-		assert(async.exchange_respond(&transfer, {status = 206, content_length = 7}) == nil)
+		assert(async.exchange_respond(&transfer, {status = .Partial_Content, content_length = 7}) == nil)
 		io := core.Stream_IO {
 			_exchange = &transfer,
 		}

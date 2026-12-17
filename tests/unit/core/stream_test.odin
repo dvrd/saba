@@ -15,7 +15,7 @@ stream_submission_moves_only_on_acceptance :: proc(t: ^testing.T) {
 		async.exchange_init(&transfer, .GET, {chunk_capacity = 1, max_retained_bytes = 8}, context.allocator) == nil,
 	)
 	defer async.exchange_destroy(&transfer)
-	assert(async.exchange_respond(&transfer, {status = 200, content_length = -1}) == nil)
+	assert(async.exchange_respond(&transfer, {status = .OK, content_length = -1}) == nil)
 	io := Stream_IO {
 		_exchange = &transfer,
 	}

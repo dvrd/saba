@@ -677,7 +677,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 	if !resource_copy_response(task, response) {
 		return .Failed
 	}
-	out.status = int(response.status)
+	out.status = response.status
 	headers, he := make([]http3.Field, len(response.headers) + 2, task.request.allocator)
 	if he != nil {
 		return .Failed
@@ -711,9 +711,9 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		count += 1
 	}
 
-	code := int(response.status)
-	length_allowed := code >= 200 && code != 204 && code != 304 &&
-		(http.response_body_allowed(code, task.request.method) || task.request.method == "HEAD")
+	status := response.status
+	length_allowed := int(status) >= 200 && status != .No_Content && status != .Not_Modified &&
+		(http.response_body_allowed(status, task.request.method) || task.request.method == "HEAD")
 
 	if representable && length_allowed {
 		length := i64(len(response.body))
@@ -729,7 +729,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 					break
 				}
 			}
-			reserve_date := code >= 200 && !date_present
+			reserve_date := int(status) >= 200 && !date_present
 			required := 1
 			if reserve_date {
 				required += 1
@@ -754,7 +754,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 	// is already full keeps the handler's fields and leaves Date off only when
 	// no length is sent (204, 304 or an unknown length); otherwise the
 	// reservation above already made such a response a 500.
-	if representable && code >= 200 && count < HTTP3_RESPONSE_FIELDS {
+	if representable && int(status) >= 200 && count < HTTP3_RESPONSE_FIELDS {
 		dated := false
 		for i in 0 ..< count {
 			if headers[i].name == "date" {
@@ -780,7 +780,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		response^ = {
 			status = .Internal_Server_Error,
 		}
-		out.status = int(response.status)
+		out.status = response.status
 		count = 0
 	}
 
@@ -839,7 +839,7 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		// The stream owner already started its total lifetime and applied inherited
 		// cancellation. Forward the remaining monotonic budget, never restart it.
 		out.response_timeout = max(time.Nanosecond, time.tick_diff(time.tick_now(), task.streaming.expires))
-	} else if http.response_body_allowed(int(response.status), task.request.method) {
+	} else if http.response_body_allowed(response.status, task.request.method) {
 		out.body = response.body
 	}
 
@@ -1043,7 +1043,7 @@ http3_upgrade_response :: proc(
 	}
 	if response.status != .OK || stream_present(response.stream) || len(response.body) > 0 {
 		discard_request_response(&state.connection, response)
-		out.status = 500
+		out.status = .Internal_Server_Error
 		return true, .Ready
 	}
 	task := &state.connection
@@ -1070,7 +1070,7 @@ http3_upgrade_response :: proc(
 		value := http.header_value_trim(header.value)
 		if !http3_field_valid(name, value) || count == HTTP3_RESPONSE_FIELDS {
 			discard_request_response(&state.connection, response)
-			out.status = 500
+			out.status = .Internal_Server_Error
 			return true, .Ready
 		}
 
@@ -1100,7 +1100,7 @@ http3_upgrade_response :: proc(
 	}
 	task.upgrade = response.upgrade
 	response.upgrade = {}
-	out.status = 200
+	out.status = .OK
 	out.headers = fields[:count]
 	out.duplex = {
 		data   = state,
@@ -1230,7 +1230,7 @@ http3_coding_pool_ready: bool
 
 @(private = "file")
 http3_coding_pool_start :: proc() {
-	http3_coding_pool_ready = async.offload_init(&http3_coding_pool, {workers = 1, capacity = 16}) == .None
+	http3_coding_pool_ready = async.offload_init(&http3_coding_pool, {workers = 1, capacity = 16}) == nil
 }
 
 // For tests: a submit refused as if the queue were full.
@@ -1479,20 +1479,20 @@ http3_coding_begin :: proc(owner: ^Http3, state: ^Http3_Request, response: ^Resp
 }
 
 @(private = "file")
-http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> async.Offload_Error {
+http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> async.Error {
 	if http3_coding_refuse_for_test {
-		return .Full
+		return async.General_Error.Capacity
 	}
 
 	notice, alloc_error := new(Http3_Coding_Notice, rt.heap_allocator())
-	if alloc_error != nil || notice == nil {
-		return .Allocation_Failed
+	if alloc_error != nil {
+		return alloc_error
 	}
 
-	retained, retained_ok := async.signal_retain(io.wake)
-	if !retained_ok {
+	retained, retain_error := async.signal_retain(io.wake)
+	if retain_error != nil {
 		free(notice, rt.heap_allocator())
-		return .Invalid_Config
+		return retain_error
 	}
 
 	notice.signal = retained
@@ -1517,7 +1517,7 @@ http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> asy
 		{},
 		0,
 	)
-	if admission != .None {
+	if admission != nil {
 		if prepared.outstanding != nil {
 			sync.atomic_sub(prepared.outstanding, 1)
 			prepared.outstanding = nil
@@ -1528,7 +1528,7 @@ http3_coding_submit :: proc(state: ^Http3_Coding_State, io: ^Deferred_IO) -> asy
 
 	state.handle = handle
 	state.started = true
-	return .None
+	return nil
 }
 
 @(private = "file")
@@ -1622,8 +1622,8 @@ http3_coding_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred
 	state := cast(^Http3_Coding_State)data
 	if !state.started {
 		error := http3_coding_submit(state, io)
-		if error != .None {
-			if error == .Expired {
+		if error != nil {
+			if async.is_timeout(error) {
 				return {status = .Gateway_Timeout, close_connection = true}, .Ready
 			}
 			return http3_coding_plain(state, io)
@@ -1631,7 +1631,7 @@ http3_coding_poll :: proc(data: rawptr, io: ^Deferred_IO) -> (Response, Deferred
 	}
 
 	view, poll_error := async.offload_poll(state.handle)
-	if poll_error != .None {
+	if poll_error != nil {
 		return {}, .Failed
 	}
 

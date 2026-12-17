@@ -19,8 +19,8 @@ deferred_poll :: proc(p: rawptr, io: ^Deferred_IO) -> (Response, Deferred_Step) 
 	source.calls^ += 1
 
 	if source.retained != nil {
-		retained, ok := async.signal_retain(io.wake)
-		assert(ok)
+		retained, retain_error := async.signal_retain(io.wake)
+		assert(retain_error == nil)
 		source.retained^ = retained
 	}
 
@@ -338,7 +338,7 @@ http3_late_deferred_result_disposes_owned_output_before_commit :: proc(t: ^testi
 	testing.expect_value(t, http3_poll(&owner, &request, &response), .Pending)
 	testing.expect(t, probe.task.deferred_buffer == nil)
 	testing.expect_value(t, http3_poll(&owner, &request, &response), .Failed)
-	testing.expect_value(t, response.status, 0)
+	testing.expect_value(t, response.status, .None)
 	testing.expect_value(t, request_context_status(probe.task.request.cancellation), .Deadline)
 	http3_release(&owner, &request)
 	testing.expect_value(t, probe.continuation_drops, 1)
@@ -361,7 +361,7 @@ http3_expired_inline_handler_discards_result_and_returns_request_timeout :: proc
 	request := http3.Server_Request{method = "GET", target = "/"}
 	response: http3.Server_Response
 	testing.expect_value(t, http3_poll(&owner, &request, &response), .Ready)
-	testing.expect_value(t, response.status, 504)
+	testing.expect_value(t, response.status, .Gateway_Timeout)
 	http3_release(&owner, &request)
 	testing.expect_value(t, drops, 1)
 }

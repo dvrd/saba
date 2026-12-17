@@ -30,7 +30,15 @@ client_open :: proc(c: ^Client, port: int, roots: ^async.Cert_Pool) {
 
 client_close :: proc(c: ^Client) {
 	assert(async.wait_idle(c.runtime) == nil)
-	assert(async.h3_pool_destroy(c.pool) == nil)
+	// The pool's own task on the runtime asks for another try until it has ended.
+	for {
+		error := async.h3_pool_destroy(c.pool)
+		if error == nil {
+			break
+		}
+		assert(error == async.General_Error.Task_Busy)
+		time.sleep(time.Millisecond)
+	}
 	async.shutdown(c.runtime)
 	assert(async.join(c.runtime) == nil)
 	assert(async.destroy(c.runtime) == nil)
@@ -48,7 +56,7 @@ Post :: struct {
 	begun, sent:       bool,
 	written:           int,
 	headed:            bool,
-	status:            int,
+	status:            async.HTTP_Status,
 	// A response trailer merged into the head would show up here.
 	merged:            bool,
 	response:          [dynamic]u8,

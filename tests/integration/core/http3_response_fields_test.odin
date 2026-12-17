@@ -129,18 +129,22 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 	}
 
 	exchange :: proc(endpoint: net.Endpoint, roots: ^async.Cert_Pool, path: string) -> http3.Client_Result {
-		return http3.client_exchange_request(
+		result: http3.Client_Result
+		http3.client_exchange_request(
+			&result,
 			endpoint,
 			"127.0.0.1",
 			{method = "GET", target = path, authority = "127.0.0.1"},
 			roots.roots[:roots.count],
 			time.time_add(time.now(), 5 * time.Second),
 		)
+
+		return result
 	}
 
 	hop := exchange(endpoint, &roots, "/hop")
 	testing.expect(t, hop.error == .None, h3_test_error(&hop))
-	testing.expect_value(t, hop.status, 200)
+	testing.expect_value(t, hop.status, .OK)
 	testing.expect_value(t, h3_test_body(&hop), "hop-filtered")
 	// Only x-kept survives beside whatever the transport adds itself.
 	testing.expect(t, hop.header_count >= 1 && hop.header_count <= 3)
@@ -148,7 +152,7 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 	// A streamed response drops the same fields its buffered form drops.
 	hop_stream := exchange(endpoint, &roots, "/hop-stream")
 	testing.expect(t, hop_stream.error == .None, h3_test_error(&hop_stream))
-	testing.expect_value(t, hop_stream.status, 200)
+	testing.expect_value(t, hop_stream.status, .OK)
 	testing.expect_value(t, h3_test_body(&hop_stream), "hop-stream")
 
 	length := exchange(endpoint, &roots, "/length")
@@ -179,9 +183,9 @@ http3_connection_specific_and_unrepresentable_response_headers_stay_stream_local
 
 	flood := exchange(endpoint, &roots, "/flood")
 	testing.expect(t, flood.error == .None, h3_test_error(&flood))
-	testing.expect_value(t, flood.status, 500)
+	testing.expect_value(t, flood.status, .Internal_Server_Error)
 
 	split := exchange(endpoint, &roots, "/split")
 	testing.expect(t, split.error == .None, h3_test_error(&split))
-	testing.expect_value(t, split.status, 500)
+	testing.expect_value(t, split.status, .Internal_Server_Error)
 }

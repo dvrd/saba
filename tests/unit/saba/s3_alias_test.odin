@@ -17,8 +17,8 @@ s3_facade_aliases_keep_legacy_callable_types_and_result_shape :: proc(t: ^testin
 		t,
 		put != nil && file != nil && del != nil && resolve != nil && load != nil && validate != nil && presign != nil,
 	)
-	two_fields := S3_Result{204, true}
-	testing.expect(t, two_fields.status == 204 && two_fields.ok)
+	two_fields := S3_Result{.No_Content, true}
+	testing.expect(t, two_fields.status == .No_Content && two_fields.ok)
 	config := S3_Config {
 		bucket = "examplebucket",
 		region = "us-east-1",

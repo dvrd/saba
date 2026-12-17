@@ -73,7 +73,7 @@ open :: proc(s: ^State, path: string, authorize: Authorize, may_write: May_Write
 	s.authorize, s.may_write = authorize, may_write
 	if db.execute_sql(s.database, SCHEMA).kind != .None ||
 	   !recover(s) ||
-	   async.offload_init(&s.lane, {workers = 4, capacity = 32}) != .None {
+	   async.offload_init(&s.lane, {workers = 4, capacity = 32}) != nil {
 		db.close(s.database)
 		s.database = nil
 		return false
@@ -350,12 +350,12 @@ handle :: proc(s: ^State, _: ^server.Connection, req: ^server.Request) -> server
 	id: string
 	switch {
 	case req.path == "/api/items/42":
-		if req.method != "PATCH" && req.method != "GET" {
+		if req.method != .PATCH && req.method != .GET {
 			return {status = .Method_Not_Allowed}
 		}
-		action = .Save if req.method == "PATCH" else .Detail
+		action = .Save if req.method == .PATCH else .Detail
 	case strings.has_prefix(req.path, "/api/items/42/operations/"):
-		if req.method != "GET" {
+		if req.method != .GET {
 			return {status = .Method_Not_Allowed}
 		}
 		id = req.path[len("/api/items/42/operations/"):]

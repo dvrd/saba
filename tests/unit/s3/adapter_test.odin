@@ -2,6 +2,7 @@ package saba_s3_test
 
 import "core:reflect"
 import "core:testing"
+import "shared:async"
 import "core:time"
 import s3 "shared:saba/s3"
 
@@ -15,8 +16,8 @@ legacy_signatures_and_result_shape :: proc(t: ^testing.T) {
 	presign: proc(_: s3.S3_Config, _: s3.AWS_Credentials, _: string, _: int, _: time.Time) -> (string, bool) = s3.s3_download_url
 	testing.expect(t, resolve != nil && load != nil && validate != nil && presign != nil)
 	testing.expect_value(t, len(reflect.struct_field_names(s3.S3_Result)), 2)
-	two_fields := s3.S3_Result{418, false}
-	testing.expect_value(t, two_fields.status, 418)
+	two_fields := s3.S3_Result{async.HTTP_Status(418), false}
+	testing.expect_value(t, two_fields.status, async.HTTP_Status(418))
 }
 
 // What AWS rejects before sending reaches the caller as the zero result, with

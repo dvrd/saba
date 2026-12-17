@@ -29,7 +29,7 @@ representations_forbid_content_sniffing :: proc(t: ^testing.T) {
 	defer mem.dynamic_arena_destroy(&arena)
 	allocator := mem.dynamic_arena_allocator(&arena)
 	request := Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/assets/upload.bin",
 		allocator = allocator,
 	}
@@ -79,7 +79,7 @@ component_sources_are_private_in_any_case :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, len(caches[0].files), 1)
 	request := Request {
-		method    = "GET",
+		method    = .GET,
 		allocator = allocator,
 	}
 	// On a case-insensitive volume the last two also name the files above.
@@ -117,7 +117,7 @@ whole_file_responses_are_bounded :: proc(t: ^testing.T) {
 	mem.dynamic_arena_init(&arena)
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
-		method    = "GET",
+		method    = .GET,
 		allocator = mem.dynamic_arena_allocator(&arena),
 	}
 	context.logger = log.nil_logger() // Each refusal is reported.

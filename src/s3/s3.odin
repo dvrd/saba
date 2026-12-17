@@ -2,6 +2,7 @@ package saba_s3
 
 import aws "shared:aws"
 import "core:time"
+import "shared:async"
 
 // Optional compatibility adapter. AWS alone owns credentials, SigV4, uploads,
 // presigning and HTTP execution; importing Saba core never imports this package.
@@ -11,7 +12,7 @@ AWS_Credentials :: aws.AWS_Credentials
 // Preserve the historical two-field shape and exact function-value signatures.
 // Applications needing typed transport/write diagnostics can import AWS directly.
 S3_Result :: struct {
-	status: int,
+	status: async.HTTP_Status,
 	ok:     bool,
 }
 

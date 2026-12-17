@@ -30,7 +30,8 @@ parse_request :: proc(raw: string, storage: []Header) -> (Request, HTTP_Status) 
 	header_storage := storage[:min(len(storage), REQUEST_HEADER_COUNT_LIMIT)]
 	head, status := http1.request_head_decode_framed(raw, header_storage)
 	if status != .None {
-		return {}, status
+		// A bad field does not hide the method: the request's event reports it.
+		return {method = received_method(head.method), method_text = head.method}, status
 	}
 
 	headers := head.headers
@@ -79,7 +80,9 @@ parse_request :: proc(raw: string, storage: []Header) -> (Request, HTTP_Status) 
 	}
 
 	return Request {
-			method = head.method,
+			method = received_method(head.method),
+			method_text = head.method,
+			authority = head.authority,
 			path = head.path,
 			query = head.query,
 			version = head.version,
@@ -99,6 +102,7 @@ HTTP_VERSION_1_0 :: http1.HTTP_VERSION_1_0
 
 // Request fields borrow the connection's buffers and remain valid during routing.
 Header :: async.HTTP_Header
+HTTP_Method :: async.HTTP_Method
 
 MAX_PATH_PARAMETERS :: 8
 
@@ -145,21 +149,27 @@ Request :: struct {
 	_observe:             bool,
 	// The peer holds its body back until "100 Continue" (HTTP/1.1 only).
 	_expect_continue:     bool,
-	method:               string,
-	path:                 string,
-	query:                string,
+	// What arrived, as async's shared type: method, method_text, path, query,
+	// authority, headers, trailers and body. Pass request.http where an
+	// async.HTTP_Received_Request is taken. method_text is the token as sent,
+	// which an .Unknown method needs.
+	using http:           async.HTTP_Received_Request,
 	version:              string,
 	// Negotiated Extended CONNECT protocol; empty for ordinary HTTP requests.
 	protocol:             string,
-	headers:              []Header,
-	trailers:             []Header,
-	body:                 []u8,
 	content_length:       int,
 	has_content_length:   bool,
 	// Transfer-Encoding was chunked; content_length is decoded length at dispatch.
 	chunked:              bool,
 	path_parameters:      [MAX_PATH_PARAMETERS]Path_Parameter,
 	path_parameter_count: int,
+}
+
+// A token no decoder accepts never gets here, so the parse cannot fail.
+received_method :: proc(text: string) -> HTTP_Method {
+	method, _ := async.http_method_parse(text)
+
+	return method
 }
 
 header_value :: proc(request: ^Request, name: string) -> string {
@@ -244,7 +254,7 @@ route_parameter_name :: proc(name: string) -> bool {
 // A pattern segment ":name" captures one path segment. A last segment "*name"
 // captures the rest of the path, one or more segments, as one value with its
 // slashes; "*name?" also matches when nothing is left and then captures "".
-match_route :: proc(request: ^Request, method, pattern: string) -> bool {
+match_route :: proc(request: ^Request, method: HTTP_Method, pattern: string) -> bool {
 	request.path_parameters = {}
 	request.path_parameter_count = 0
 

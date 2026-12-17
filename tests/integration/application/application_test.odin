@@ -17,7 +17,7 @@ application_preserves_core_handler_state_and_routes :: proc(t: ^testing.T) {
 				handler_data = &calls,
 				handler = proc(data: rawptr, _: ^core.Connection, r: ^core.Request) -> core.Response {
 					(cast(^int)data)^ += 1
-					assert(core.match_route(r, "POST", "/items/:id"))
+					assert(core.match_route(r, .POST, "/items/:id"))
 					assert(core.path_value(r, "id") == "42")
 					return {status = .Accepted, body = r.body}
 				},
@@ -26,7 +26,7 @@ application_preserves_core_handler_state_and_routes :: proc(t: ^testing.T) {
 	}
 
 	request := core.Request {
-		method = "POST",
+		method = .POST,
 		path   = "/items/42",
 		body   = []u8{'o', 'k'},
 	}
@@ -59,7 +59,7 @@ application_builtin_priority_and_development_injection :: proc(t: ^testing.T) {
 	}
 
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/plain",
 		allocator = allocator,
 	}
@@ -92,7 +92,7 @@ application_leaves_coded_html_alone_in_development :: proc(t: ^testing.T) {
 		},
 	}
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/coded",
 		allocator = context.temp_allocator,
 	}
@@ -123,7 +123,7 @@ application_leaves_streamed_html_alone_in_development :: proc(t: ^testing.T) {
 		},
 	}
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/streamed",
 		allocator = context.temp_allocator,
 	}

@@ -29,7 +29,7 @@ resource_test_init :: proc(fixture: ^Resource_Test, config: Resource_Config = {}
 		allocator         = mem.dynamic_arena_allocator(&fixture.task.arena),
 		resources         = fixture.task.resource_operation,
 		backing_allocator = budget.allocator(fixture.task.resource_binding),
-		method            = "GET",
+		method            = .GET,
 	}
 
 	assert(begin_request_context(&fixture.task))
@@ -198,7 +198,7 @@ review_head_large_host_body_does_not_need_retention :: proc(t: ^testing.T) {
 	fixture: Resource_Test
 	resource_test_init(&fixture, {operation_limits = budget.Limits{32 * mem.Kilobyte, 1, 1}})
 	defer resource_test_finish(&fixture)
-	fixture.task.request.method = "HEAD"
+	fixture.task.request.method = .HEAD
 	body := make([]u8, 64 * mem.Kilobyte, rt.heap_allocator())
 	defer delete(body, rt.heap_allocator())
 	assert(queue_response(&fixture.task, {status = .OK, body = body}))

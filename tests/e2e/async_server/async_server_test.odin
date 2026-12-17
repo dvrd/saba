@@ -428,7 +428,10 @@ production :: proc(t: ^testing.T, binary, web: string, workers: int) -> bool {
 		status: int,
 	} {
 		{"Content-Length: 1\r\nContent-Length: 1\r\n", 400},
-		{"Transfer-Encoding: gzip\r\n", 501},
+		// RFC 9112 section 6.3: 400 when chunked is not the last coding; 501 for
+		// a coding the server does not decode.
+		{"Transfer-Encoding: gzip\r\n", 400},
+		{"Transfer-Encoding: gzip, chunked\r\n", 501},
 		{"Expect: 200-ok\r\n", 417},
 		{"Content-Length: 16385\r\n", 413},
 	}

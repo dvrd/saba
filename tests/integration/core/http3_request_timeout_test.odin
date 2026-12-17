@@ -158,7 +158,8 @@ http3_request_timeout_native_pending_callback_closes_and_releases_once :: proc(t
 	client.endpoint = endpoint
 	client.roots = &roots
 	peer := thread.create_and_start_with_poly_data(client, proc(c: ^H3_Timeout_Client) {
-		c.result = http3.client_exchange_request(
+		http3.client_exchange_request(
+			&c.result,
 			c.endpoint,
 			"synthetic.invalid",
 			{method = "GET", target = "/pending", authority = "synthetic.invalid"},
@@ -205,7 +206,8 @@ http3_request_timeout_zero_keeps_native_thirty_second_default :: proc(t: ^testin
 
 			for conn in c._task.runtime.http3.live.peers {
 				if peer := http3.live_of(conn); peer != nil {
-					for slot in peer.in_streams {
+					for index in 0 ..< http3.LIVE_STREAMS {
+						slot := http3.live_slot_at(peer, index) or_continue
 						if slot.dispatched && !slot.released {
 							remaining := time.diff(time.now(), slot.request.deadline)
 							found = remaining > 29 * time.Second && remaining <= 30 * time.Second
@@ -244,7 +246,9 @@ http3_request_timeout_zero_keeps_native_thirty_second_default :: proc(t: ^testin
 		return
 	}
 
-	result := http3.client_exchange_request(
+	result: http3.Client_Result
+	http3.client_exchange_request(
+		&result,
 		endpoint,
 		"synthetic.invalid",
 		{method = "GET", target = "/default", authority = "synthetic.invalid"},
@@ -252,7 +256,7 @@ http3_request_timeout_zero_keeps_native_thirty_second_default :: proc(t: ^testin
 		time.time_add(time.now(), 4 * time.Second),
 	)
 	testing.expect_value(t, result.error, .None)
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect(t, sync.atomic_load(&default_seen))
 	stop_server(&fixture.control)
 	thread.join(worker)

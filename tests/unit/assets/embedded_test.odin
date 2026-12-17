@@ -67,7 +67,7 @@ asset_mounts_serve_embedded_files_as_from_disk :: proc(t: ^testing.T) {
 			for development in ([]bool{false, true}) {
 				request := Request {
 					allocator = allocator,
-					method    = "GET",
+					method    = .GET,
 					path      = path,
 					headers   = {{"Accept-Encoding", encoding}},
 				}
@@ -97,7 +97,7 @@ asset_mounts_serve_embedded_files_as_from_disk :: proc(t: ^testing.T) {
 	// The validator revalidates the same way.
 	request := Request {
 		allocator = allocator,
-		method    = "GET",
+		method    = .GET,
 		path      = "/web/img/logo.svg",
 	}
 	first, _ := serve_assets(&request, memory)

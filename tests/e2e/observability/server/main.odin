@@ -51,7 +51,7 @@ report :: proc(label: string) {
 routes :: proc(_: ^server.Connection, request: ^server.Request) -> server.Response {
 	assert(request.request_id != 0)
 
-	if server.match_route(request, "GET", "/large") {
+	if server.match_route(request, .GET, "/large") {
 		// Small enough that the body and its wire copy fit the default operation budget.
 		body := make([]u8, 8 * 1024 * 1024, request.allocator)
 		for &value in body {
@@ -60,7 +60,7 @@ routes :: proc(_: ^server.Connection, request: ^server.Request) -> server.Respon
 		return server.make_response(request, .OK, nil, body)
 	}
 
-	if server.match_route(request, "POST", "/echo") {
+	if server.match_route(request, .POST, "/echo") {
 		return server.make_response(request, .OK, nil, request.body)
 	}
 

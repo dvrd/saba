@@ -42,8 +42,8 @@ Owner :: struct {
 
 owner_open :: proc(o: ^Owner) {
 	assert(async.init(&o.runtime, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
-	wake, created := async.signal_create(&o.runtime, &o.task)
-	assert(created)
+	wake, create_error := async.signal_create(&o.runtime, &o.task)
+	assert(create_error == nil)
 	o.io = {
 		allocator = context.allocator,
 		wake      = wake,
@@ -63,7 +63,7 @@ owner_close :: proc(o: ^Owner) {
 job_cancelled_by_pool_shutdown_answers_service_unavailable_and_closes :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)
 	lane: async.Offload_Pool
-	assert(async.offload_init(&lane, {workers = 1, capacity = 1}) == .None)
+	assert(async.offload_init(&lane, {workers = 1, capacity = 1}) == nil)
 	owner: Owner
 	owner_open(&owner)
 	defer owner_close(&owner)
@@ -84,8 +84,8 @@ job_cancelled_by_pool_shutdown_answers_service_unavailable_and_closes :: proc(t:
 
 	server.discard_response(&response)
 	sync.sema_post(&job.release)
-	testing.expect_value(t, async.offload_join(&lane), async.Offload_Error.None)
-	testing.expect_value(t, async.offload_destroy(&lane), async.Offload_Error.None)
+	testing.expect_value(t, async.offload_join(&lane), nil)
+	testing.expect_value(t, async.offload_destroy(&lane), nil)
 	testing.expect_value(t, job.drops, 1)
 }
 
@@ -95,7 +95,7 @@ job_cancelled_by_pool_shutdown_answers_service_unavailable_and_closes :: proc(t:
 job_inherits_the_request_deadline :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)
 	lane: async.Offload_Pool
-	assert(async.offload_init(&lane, {workers = 1, capacity = 1}) == .None)
+	assert(async.offload_init(&lane, {workers = 1, capacity = 1}) == nil)
 	owner: Owner
 	owner_open(&owner)
 	defer owner_close(&owner)
@@ -119,8 +119,8 @@ job_inherits_the_request_deadline :: proc(t: ^testing.T) {
 	server.discard_response(&response)
 	sync.sema_post(&job.release)
 	async.offload_shutdown(&lane)
-	testing.expect_value(t, async.offload_join(&lane), async.Offload_Error.None)
-	testing.expect_value(t, async.offload_destroy(&lane), async.Offload_Error.None)
+	testing.expect_value(t, async.offload_join(&lane), nil)
+	testing.expect_value(t, async.offload_destroy(&lane), nil)
 	testing.expect_value(t, job.drops, 1)
 }
 
@@ -130,7 +130,7 @@ job_inherits_the_request_deadline :: proc(t: ^testing.T) {
 unmanaged_bytes_are_charged_to_the_request_budget :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)
 	lane: async.Offload_Pool
-	assert(async.offload_init(&lane, {workers = 1, capacity = 1}) == .None)
+	assert(async.offload_init(&lane, {workers = 1, capacity = 1}) == nil)
 	owner: Owner
 	owner_open(&owner)
 	defer owner_close(&owner)
@@ -154,8 +154,8 @@ unmanaged_bytes_are_charged_to_the_request_budget :: proc(t: ^testing.T) {
 	server.discard_response(&response)
 	sync.sema_post(&job.release)
 	async.offload_shutdown(&lane)
-	testing.expect_value(t, async.offload_join(&lane), async.Offload_Error.None)
-	testing.expect_value(t, async.offload_destroy(&lane), async.Offload_Error.None)
+	testing.expect_value(t, async.offload_join(&lane), nil)
+	testing.expect_value(t, async.offload_destroy(&lane), nil)
 	testing.expect_value(t, job.drops, 1)
 	view, error = async.budget_snapshot(root)
 	testing.expect_value(t, view.used.jobs, 0)

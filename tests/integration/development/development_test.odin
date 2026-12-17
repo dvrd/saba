@@ -290,7 +290,7 @@ reload_socket_rejects_foreign_origins :: proc(t: ^testing.T) {
 
 	state: Reload_State
 	request := Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/__reload",
 		allocator = context.temp_allocator,
 	}

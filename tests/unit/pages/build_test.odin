@@ -112,7 +112,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	}
 	request := core.Request {
 		path      = "/items/42",
-		method    = "GET",
+		method    = .GET,
 		allocator = allocator,
 	}
 	doc, matched := pages.serve_prepared_pages(&request, old, false)
@@ -137,7 +137,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	// Nothing inline that a style-src 'self' policy would block.
 	testing.expect(t, !strings.contains(body, "<style") && !strings.contains(body, " style="))
 	recovery_request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = recovery_url,
 		allocator = allocator,
 	}
@@ -264,7 +264,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	doc_cache.config.no_store = false
 	doc_cache.config.vary = "Accept-Language"
 	req := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/items/42",
 		allocator = allocator,
 	}
@@ -294,7 +294,7 @@ compiled_documents_keep_their_generation_and_language :: proc(t: ^testing.T) {
 	testing.expect_value(t, field(coded, "Content-Encoding"), "br")
 	testing.expect_value(t, field(coded, "Cache-Control"), "private, no-cache")
 	req.headers[3].value = field(coded, "ETag")
-	req.method = "HEAD"
+	req.method = .HEAD
 	matching := pages.serve_document(&req, doc_cache)
 	testing.expect(t, matching.status == .Not_Modified && len(matching.body) == 0)
 	testing.expect_value(t, field(matching, "ETag"), field(coded, "ETag"))
@@ -330,7 +330,7 @@ a_document_preloads_the_data_its_page_starts :: proc(t: ^testing.T) {
 		return
 	}
 	document := cache.build.documents["/"]
-	request := core.Request{method = "GET", path = "/", allocator = allocator}
+	request := core.Request{method = .GET, path = "/", allocator = allocator}
 	request.headers = {{"Sec-CH-UA", `"Chromium";v="159"`}}
 	context.logger = log.nil_logger() // the refused starts are logged
 	answer := pages.serve_document(&request, document)
@@ -386,7 +386,7 @@ compiled_documents_fall_back_to_their_default_and_follow_their_policy :: proc(t:
 	}
 	doc := cache.build.documents["/"]
 	request := core.Request {
-		method    = "GET",
+		method    = .GET,
 		path      = "/",
 		allocator = allocator,
 	}
@@ -490,7 +490,7 @@ documents_name_the_builds_prefetch_rules :: proc(t: ^testing.T) {
 	if !testing.expect(t, ok) {
 		return
 	}
-	request := core.Request{method = "GET", path = "/", allocator = allocator}
+	request := core.Request{method = .GET, path = "/", allocator = allocator}
 	answer := pages.serve_document(&request, cache.build.documents["/"])
 	header := field(answer, "Speculation-Rules")
 	testing.expect(t, strings.has_prefix(header, `"/__saba/build/`) && strings.has_suffix(header, `/__saba/speculation-rules.json"`))

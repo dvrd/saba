@@ -15,7 +15,7 @@ stream_submission_moves_only_on_acceptance :: proc(t: ^testing.T) {
 		async.exchange_init(&transfer, .GET, {chunk_capacity = 1, max_retained_bytes = 8}, context.allocator) == nil,
 	)
 	defer async.exchange_destroy(&transfer)
-	assert(async.exchange_respond(&transfer, {status = 200, content_length = -1}) == nil)
+	assert(async.exchange_respond(&transfer, {status = .OK, content_length = -1}) == nil)
 	io := Stream_IO {
 		_exchange = &transfer,
 	}
@@ -84,7 +84,7 @@ stream_driver_releases_chunk_before_next_and_drops_once :: proc(t: ^testing.T) {
 	task := Connection_Task {
 		runtime = &runtime,
 		phase = .Dispatch,
-		request = {method = "GET"},
+		request = {method = .GET},
 	}
 
 	init_connection_arena(&task)
@@ -140,7 +140,7 @@ head_and_rejected_streams_release_producer_without_polling :: proc(t: ^testing.T
 	assert(async.init(&runtime.executor, {workers = 1, task_capacity = 1, io_capacity = 1}) == nil)
 	defer async.destroy(&runtime.executor)
 
-	for method in ([]string{"HEAD", "GET"}) {
+	for method in ([]HTTP_Method{.HEAD, .GET}) {
 		source: Stream_Test_Source
 		task := Connection_Task {
 			runtime = &runtime,
@@ -153,7 +153,7 @@ head_and_rejected_streams_release_producer_without_polling :: proc(t: ^testing.T
 			stream = {data = &source, next = stream_test_next, drop = stream_test_drop, content_length = 3},
 		}
 
-		if method == "HEAD" {
+		if method == .HEAD {
 			assert(queue_response(&task, response))
 			testing.expect(t, strings.contains(string(task.output[0]), "Content-Length: 3\r\n"))
 			producing, ok := stream_write_complete(&task)
@@ -196,7 +196,7 @@ producer_wait_without_registered_timer_is_rejected :: proc(t: ^testing.T) {
 	task := Connection_Task {
 		runtime = &runtime,
 		phase = .Dispatch,
-		request = {method = "GET"},
+		request = {method = .GET},
 	}
 
 	init_connection_arena(&task)
@@ -230,7 +230,7 @@ stream_wait_and_write_budget_inherit_request_deadline :: proc(t: ^testing.T) {
 	task := Connection_Task {
 		runtime = &runtime,
 		phase = .Dispatch,
-		request = {method = "GET", cancellation = ctx},
+		request = {method = .GET, cancellation = ctx},
 	}
 
 	init_connection_arena(&task)

@@ -110,8 +110,8 @@ deferred_poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response
 	}
 
 	if !state.deferred_registered {
-		retained, valid := async.signal_retain(io.wake)
-		assert(valid)
+		retained, retain_error := async.signal_retain(io.wake)
+		assert(retain_error == nil)
 		state.deferred_wake = retained
 		state.deferred_registered = true
 		fmt.println("DEFERRED")

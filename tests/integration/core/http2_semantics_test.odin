@@ -1,10 +1,12 @@
 package saba_core
 
 import "shared:async/tls"
+import "core:strings"
 import "core:sync"
 import "core:testing"
 import "core:time"
 import hpack "shared:async/http/hpack"
+import h2 "shared:async/http/v2"
 
 // HTTP semantics of the HTTP/2 owner as a hand-framed peer sees them: field
 // sections, statuses and refusals, read through the h2w loopback fixture.
@@ -502,8 +504,9 @@ h2_upgrades_without_a_2xx_tunnel_are_answered_501 :: proc(t: ^testing.T) {
 				if !testing.expect(t, decoded, "undecodable response field section") {
 					return
 				}
-				if statuses[index] == "" {
-					statuses[index], _ = h2w_field(fields, ":status")
+				// The decoder's next section overwrites this one's strings.
+				if status, found := h2w_field(fields, ":status"); found && statuses[index] == "" {
+					statuses[index] = strings.clone(status, context.temp_allocator)
 				}
 			}
 			ended[index] ||= frame.kind <= 1 && frame.flags & 1 != 0
@@ -514,8 +517,10 @@ h2_upgrades_without_a_2xx_tunnel_are_answered_501 :: proc(t: ^testing.T) {
 }
 
 // A response that asks to close the connection ends it gracefully over
-// HTTP/2: GOAWAY(NO_ERROR) naming the stream that asked, and a request the
-// client sends afterwards is not processed.
+// HTTP/2 with GOAWAY(NO_ERROR), and a request the client sends afterwards is
+// not processed. The client learns that it may send it again: the final GOAWAY
+// names an earlier stream, or, when the request arrived before that GOAWAY, the
+// stream is reset with REFUSED_STREAM.
 @(test)
 h2_close_connection_response_sends_goaway :: proc(t: ^testing.T) {
 	// The final GOAWAY follows the peer's PING acknowledgement, which a
@@ -551,6 +556,7 @@ h2_close_connection_response_sends_goaway :: proc(t: ^testing.T) {
 		clear(&wire)
 		h2w_get(&wire, 3, "/")
 		_ = h2w_send(peer, wire[:])
+		refused := false
 		for {
 			frame, ok := h2w_next(peer, true)
 			if !ok {
@@ -559,6 +565,9 @@ h2_close_connection_response_sends_goaway :: proc(t: ^testing.T) {
 			if !testing.expect(t, !(frame.kind == 1 && frame.stream == 3), "a request after the closing response was served") {
 				return
 			}
+			if frame.kind == 3 && frame.stream == 3 {
+				refused = h2w_code(frame) == u32(h2.Error_Code.Refused_Stream)
+			}
 			if frame.kind == 7 && len(frame.payload) >= 8 {
 				goaways += 1
 				last = (u32(frame.payload[0]) << 24 | u32(frame.payload[1]) << 16 | u32(frame.payload[2]) << 8 | u32(frame.payload[3])) & 0x7fffffff
@@ -566,7 +575,7 @@ h2_close_connection_response_sends_goaway :: proc(t: ^testing.T) {
 			}
 		}
 		testing.expect(t, goaways > 0, "no GOAWAY after a response that closes the connection")
-		testing.expect_value(t, last, u32(1))
+		testing.expectf(t, last == 1 || last == 3 && refused, "the final GOAWAY names stream %d, and stream 3 was not refused", last)
 		testing.expect_value(t, sync.atomic_load(&state.handled), 1)
 	})
 }

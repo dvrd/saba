@@ -205,7 +205,7 @@ http3_full_coding_queue_sends_the_response_uncompressed :: proc(t: ^testing.T) {
 	h3_coding_exchange(client, endpoint, "/text", gzip_fields[:])
 	result := &client.result
 	testing.expect(t, result.error == .None, h3_test_error(result))
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect_value(t, h3_test_body(result), string(plain))
 	_, coded := h3_coding_header(result, "content-encoding")
 	testing.expect(t, !coded)

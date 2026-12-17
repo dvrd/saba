@@ -35,7 +35,7 @@ request_corpus_matches_shared_parser :: proc(t: ^testing.T) {
 		)
 
 		if status == .None && shared_status == .None {
-			testing.expect_value(t, actual.method, expected.method)
+			testing.expect_value(t, actual.method_text, expected.method)
 			testing.expect_value(t, actual.path, expected.path)
 			testing.expect_value(t, actual.query, expected.query)
 			testing.expect_value(t, actual.content_length, expected.content_length)

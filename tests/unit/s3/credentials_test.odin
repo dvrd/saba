@@ -78,7 +78,7 @@ request_handler_signs_with_a_cached_lease_without_resolving :: proc(t: ^testing.
 		fixed_clock(nil),
 	)
 	testing.expect(t, signed)
-	testing.expect_value(t, request.method, "PUT")
+	testing.expect_value(t, request.method, .PUT)
 	authorized := false
 	for header in request.headers {
 		if strings.equal_fold(header.name, "authorization") {

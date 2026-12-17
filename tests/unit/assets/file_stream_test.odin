@@ -17,28 +17,28 @@ file_ranges_validators_and_head_policy :: proc(t: ^testing.T) {
 	mem.dynamic_arena_init(&arena)
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
-		method    = "GET",
+		method    = .GET,
 		allocator = mem.dynamic_arena_allocator(&arena),
 	}
 
 	for item in ([]struct {
-			method:  string,
+			method:  core.HTTP_Method,
 			headers: []Header,
 			status:  core.HTTP_Status,
 			length:  i64,
 		} {
-			{"GET", nil, .OK, 10},
-			{"GET", {{"Range", "bytes=2-4"}}, .Partial_Content, 3},
-			{"GET", {{"Range", "bytes=11-"}}, .Range_Not_Satisfiable, 0},
-			{"GET", {{"Range", "bytes=2-4,6-8"}}, .OK, 10},
-			{"GET", {{"Range", "bytes=2-4"}, {"Range", "bytes=5-6"}}, .OK, 10},
-			{"GET", {{"Range", "bytes=2-4"}, {"If-Range", `"generation"`}}, .Partial_Content, 3},
-			{"GET", {{"Range", "bytes=2-4"}, {"If-Range", `W/"generation"`}}, .OK, 10},
-			{"GET", {{"Range", "bytes=2-4"}, {"If-Range", `"old"`}}, .OK, 10},
-			{"GET", {{"Range", "bytes=2-4"}, {"If-Range", `"generation"`}, {"If-Range", `"generation"`}}, .OK, 10},
-			{"GET", {{"Range", "bytes=2-4"}, {"If-None-Match", `W/"generation"`}}, .Not_Modified, 0},
-			{"HEAD", {{"Range", "bytes=2-4"}}, .OK, 10},
-			{"HEAD", {{"If-None-Match", `"generation"`}}, .Not_Modified, 0},
+			{.GET, nil, .OK, 10},
+			{.GET, {{"Range", "bytes=2-4"}}, .Partial_Content, 3},
+			{.GET, {{"Range", "bytes=11-"}}, .Range_Not_Satisfiable, 0},
+			{.GET, {{"Range", "bytes=2-4,6-8"}}, .OK, 10},
+			{.GET, {{"Range", "bytes=2-4"}, {"Range", "bytes=5-6"}}, .OK, 10},
+			{.GET, {{"Range", "bytes=2-4"}, {"If-Range", `"generation"`}}, .Partial_Content, 3},
+			{.GET, {{"Range", "bytes=2-4"}, {"If-Range", `W/"generation"`}}, .OK, 10},
+			{.GET, {{"Range", "bytes=2-4"}, {"If-Range", `"old"`}}, .OK, 10},
+			{.GET, {{"Range", "bytes=2-4"}, {"If-Range", `"generation"`}, {"If-Range", `"generation"`}}, .OK, 10},
+			{.GET, {{"Range", "bytes=2-4"}, {"If-None-Match", `W/"generation"`}}, .Not_Modified, 0},
+			{.HEAD, {{"Range", "bytes=2-4"}}, .OK, 10},
+			{.HEAD, {{"If-None-Match", `"generation"`}}, .Not_Modified, 0},
 		}) {
 		request.method = item.method
 		request.headers = item.headers
@@ -49,7 +49,7 @@ file_ranges_validators_and_head_policy :: proc(t: ^testing.T) {
 		core.discard_response(&response)
 	}
 
-	request.method = "GET"
+	request.method = .GET
 	request.headers = nil
 	empty := serve_file_stream(&request, directory, "empty.txt")
 	testing.expect_value(t, empty.status, .OK)
@@ -97,7 +97,7 @@ file_producer_reuses_one_bounded_grant_and_cleans_failures :: proc(t: ^testing.T
 	mem.dynamic_arena_init(&arena)
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
-		method    = "GET",
+		method    = .GET,
 		allocator = mem.dynamic_arena_allocator(&arena),
 		headers   = {{"Range", "bytes=2-8"}},
 	}
@@ -120,7 +120,7 @@ file_producer_reuses_one_bounded_grant_and_cleans_failures :: proc(t: ^testing.T
 			assert(
 				async.exchange_init(&transfer, .GET, {chunk_capacity = 1, max_retained_bytes = 3}, context.allocator) == nil,
 			)
-			assert(async.exchange_respond(&transfer, {status = 206, content_length = 7}) == nil)
+			assert(async.exchange_respond(&transfer, {status = .Partial_Content, content_length = 7}) == nil)
 			actual: [7]u8
 			at := 0
 
@@ -179,7 +179,7 @@ file_producer_reuses_one_bounded_grant_and_cleans_failures :: proc(t: ^testing.T
 		}
 		transfer: async.Exchange_Body
 		assert(async.exchange_init(&transfer, .GET, {max_retained_bytes = 1}, context.allocator) == nil)
-		assert(async.exchange_respond(&transfer, {status = 206, content_length = 7}) == nil)
+		assert(async.exchange_respond(&transfer, {status = .Partial_Content, content_length = 7}) == nil)
 		io := core.Stream_IO {
 			_exchange = &transfer,
 		}
@@ -203,7 +203,7 @@ file_stream_fields_name_the_validator_and_the_range :: proc(t: ^testing.T) {
 	mem.dynamic_arena_init(&arena)
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
-		method    = "GET",
+		method    = .GET,
 		allocator = mem.dynamic_arena_allocator(&arena),
 	}
 	tagged := File_Stream_Config {

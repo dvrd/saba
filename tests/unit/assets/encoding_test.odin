@@ -130,7 +130,7 @@ prepared_representation_negotiates_per_request_and_keeps_tags_per_variant :: pro
 		}) {
 		request := Request {
 			allocator = allocator,
-			method    = "GET",
+			method    = .GET,
 			headers   = {{"Accept-Encoding", item.accept}} if item.accept != "" else nil,
 		}
 
@@ -152,7 +152,7 @@ prepared_representation_negotiates_per_request_and_keeps_tags_per_variant :: pro
 	// Conditional requests compare against the selected representation only.
 	request := Request {
 		allocator = allocator,
-		method    = "GET",
+		method    = .GET,
 		headers   = {{"Accept-Encoding", "br"}, {"If-None-Match", brotli_tag}},
 	}
 
@@ -172,7 +172,7 @@ prepared_representation_negotiates_per_request_and_keeps_tags_per_variant :: pro
 	request.headers = {{"Accept-Encoding", "gzip"}, {"If-None-Match", brotli_tag}}
 	crossed := prepared_representation_response(&request, &prepared)
 	testing.expect_value(t, crossed.status, .OK)
-	request.method = "HEAD"
+	request.method = .HEAD
 	request.headers = {{"Accept-Encoding", "br"}}
 	head := prepared_representation_response(&request, &prepared)
 	tag, _ = encoding_field(head, "ETag")
@@ -180,7 +180,7 @@ prepared_representation_negotiates_per_request_and_keeps_tags_per_variant :: pro
 
 	// Without variants the response is unchanged: type, policy, validator and nosniff; no Vary.
 	plain_only := prepare_representation(plain[:64], "text/plain")
-	request.method = "GET"
+	request.method = .GET
 	request.headers = {{"Accept-Encoding", "br, gzip"}}
 	identity := prepared_representation_response(&request, &plain_only)
 	testing.expect_value(t, len(identity.headers), 4)
@@ -212,7 +212,7 @@ asset_mounts_precompress_text_once_and_release_the_variants :: proc(t: ^testing.
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
 		allocator = mem.dynamic_arena_allocator(&arena),
-		method    = "GET",
+		method    = .GET,
 		path      = "/assets/app.js",
 		headers   = {{"Accept-Encoding", "br"}},
 	}

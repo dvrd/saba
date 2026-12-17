@@ -113,7 +113,7 @@ http3_body_limit_boundary_and_unknown_protocols_are_answered_before_the_handler 
 	}
 	response, status := h3_semantics_poll(&owner, &at_limit)
 	testing.expect_value(t, status, http3.Response_Status.Ready)
-	testing.expect_value(t, response.status, 200)
+	testing.expect_value(t, response.status, .OK)
 	testing.expect_value(t, probe.calls, 1)
 	http3_release(&owner, &at_limit)
 
@@ -124,7 +124,7 @@ http3_body_limit_boundary_and_unknown_protocols_are_answered_before_the_handler 
 	}
 	response, status = h3_semantics_poll(&owner, &over)
 	testing.expect_value(t, status, http3.Response_Status.Ready)
-	testing.expect_value(t, response.status, 413)
+	testing.expect_value(t, response.status, .Content_Too_Large)
 	testing.expect_value(t, probe.calls, 1)
 	http3_release(&owner, &over)
 
@@ -137,7 +137,7 @@ http3_body_limit_boundary_and_unknown_protocols_are_answered_before_the_handler 
 	}
 	response, status = h3_semantics_poll(&owner, &udp)
 	testing.expect_value(t, status, http3.Response_Status.Ready)
-	testing.expect_value(t, response.status, 501)
+	testing.expect_value(t, response.status, .Not_Implemented)
 	testing.expect(t, response.duplex.resume == nil, "an unknown protocol was given a tunnel")
 	testing.expect_value(t, probe.calls, 1)
 	http3_release(&owner, &udp)
@@ -167,9 +167,9 @@ http3_websocket_refusals_open_no_tunnel :: proc(t: ^testing.T) {
 		testing.expect_value(t, status, http3.Response_Status.Ready)
 		testing.expect(t, response.duplex.resume == nil, "a refused WebSocket was given a tunnel")
 		if target == "/refuse-upgrade" {
-			testing.expect_value(t, response.status, 500)
+			testing.expect_value(t, response.status, .Internal_Server_Error)
 		} else {
-			testing.expect_value(t, response.status, 403)
+			testing.expect_value(t, response.status, .Forbidden)
 			testing.expect_value(t, string(response.body), "no")
 		}
 		http3_release(&owner, &request)
@@ -215,7 +215,7 @@ http3_response_trailers_are_lowercased_and_head_keeps_the_length :: proc(t: ^tes
 	}
 	response, status := h3_semantics_poll(&owner, &request)
 	testing.expect_value(t, status, http3.Response_Status.Ready)
-	testing.expect_value(t, response.status, 200)
+	testing.expect_value(t, response.status, .OK)
 	testing.expect_value(t, len(response.body), 0)
 	length := ""
 	for field in response.headers {
@@ -247,11 +247,11 @@ http3_response_field_count_boundary_is_63 :: proc(t: ^testing.T) {
 		response, status := h3_semantics_poll(&owner, &request)
 		testing.expect_value(t, status, http3.Response_Status.Ready)
 		if target == "/fields-61" {
-			testing.expect_value(t, response.status, 200)
+			testing.expect_value(t, response.status, .OK)
 			testing.expect_value(t, len(response.headers), 63)
 			testing.expect_value(t, string(response.body), "fields")
 		} else {
-			testing.expect_value(t, response.status, 500)
+			testing.expect_value(t, response.status, .Internal_Server_Error)
 			testing.expect_value(t, len(response.headers), 0)
 		}
 		http3_release(&owner, &request)

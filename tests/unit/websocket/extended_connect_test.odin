@@ -12,7 +12,7 @@ extended_connect_uses_protocol_and_version_without_http1_key :: proc(t: ^testing
 	}
 
 	request := core.Request {
-		method   = "CONNECT",
+		method   = .CONNECT,
 		version  = "HTTP/2",
 		protocol = "websocket",
 		path     = "/chat",
@@ -44,7 +44,7 @@ extended_connect_uses_protocol_and_version_without_http1_key :: proc(t: ^testing
 	_, wrong_protocol := request_fields(&request)
 	testing.expect_value(t, wrong_protocol.kind, .Invalid_Request)
 	request.protocol = "websocket"
-	request.method = "GET"
+	request.method = .GET
 	_, wrong_method := request_fields(&request)
 	testing.expect_value(t, wrong_method.kind, .Invalid_Request)
 }
@@ -58,7 +58,7 @@ extended_connect_preserves_origin_policy_before_owner_transfer :: proc(t: ^testi
 	}
 
 	request := core.Request {
-		method   = "CONNECT",
+		method   = .CONNECT,
 		version  = "HTTP/2",
 		protocol = "websocket",
 		path     = "/chat",
@@ -86,7 +86,7 @@ extended_connect_preserves_origin_policy_before_owner_transfer :: proc(t: ^testi
 http3_extended_connect_uses_shared_websocket_validation :: proc(t: ^testing.T) {
 	headers := [2]core.Header{{"host", "localhost"}, {"sec-websocket-version", "13"}}
 	request := core.Request {
-		method   = "CONNECT",
+		method   = .CONNECT,
 		version  = "HTTP/3",
 		protocol = "websocket",
 		headers  = headers[:],
@@ -106,7 +106,7 @@ extended_connect_accepts_the_versions_an_http1_upgrade_does :: proc(t: ^testing.
 	for version in ([]string{"13", "8", "7"}) {
 		headers := [2]core.Header{{"host", "example.test"}, {"sec-websocket-version", version}}
 		request := core.Request {
-			method   = "CONNECT",
+			method   = .CONNECT,
 			version  = "HTTP/2",
 			protocol = "websocket",
 			headers  = headers[:],
@@ -118,7 +118,7 @@ extended_connect_accepts_the_versions_an_http1_upgrade_does :: proc(t: ^testing.
 		headers := [2]core.Header{{"host", "example.test"}, {"sec-websocket-version", version}}
 		count := 2 if version != "" else 1
 		request := core.Request {
-			method   = "CONNECT",
+			method   = .CONNECT,
 			version  = "HTTP/2",
 			protocol = "websocket",
 			headers  = headers[:count],

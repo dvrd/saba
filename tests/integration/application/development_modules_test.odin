@@ -68,17 +68,17 @@ development_rebuilds_legacy_page_bundles_on_change :: proc(t: ^testing.T) {
 	if !testing.expect(t, ready) {
 		return
 	}
-	get :: proc(port: int, path: string) -> (status: int, body: string) {
+	get :: proc(port: int, path: string) -> (status: core.HTTP_Status, body: string) {
 		url := fmt.tprintf("http://127.0.0.1:%d%s", port, path)
 		response, err := surf.execute({method = .GET, url = url}, {allow_http = true, timeout = 5 * time.Second})
-		assert(err.kind == .None)
+		assert(err.cause == nil)
 		defer surf.response_destroy(&response)
 		return response.status, strings.clone(string(response.body), context.temp_allocator)
 	}
 	// The page's code: the bundle its data-saba-page script starts.
 	page_code :: proc(port: int) -> string {
 		status, html := get(port, "/view")
-		if status != 200 {
+		if status != .OK {
 			return ""
 		}
 		marker := `<script type="module" src="/__saba/build/`
@@ -93,7 +93,7 @@ development_rebuilds_legacy_page_bundles_on_change :: proc(t: ^testing.T) {
 	port := int(endpoint.port)
 	testing.expect(t, strings.contains(page_code(port), "first-text"), "the page's bundle lacks its text")
 	module_status, _ := get(port, "/js/view.js")
-	testing.expect_value(t, module_status, 202) // The application's, not a module.
+	testing.expect_value(t, module_status, .Accepted) // The application's, not a module.
 
 	// Each wait is a bound for the watcher's rebuild, not a measurement.
 	rebuilt_to :: proc(port: int, text: string) -> bool {
@@ -114,5 +114,5 @@ development_rebuilds_legacy_page_bundles_on_change :: proc(t: ^testing.T) {
 	time.sleep(time.Second)
 	testing.expect(t, strings.contains(page_code(port), "second-text"), "a failed rebuild replaced the last good build")
 	missing, _ := get(port, "/missing")
-	testing.expect_value(t, missing, 202)
+	testing.expect_value(t, missing, .Accepted)
 }

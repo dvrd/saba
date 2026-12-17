@@ -209,7 +209,7 @@ asset_development_reads_remain_bounded_and_paths_stay_private :: proc(t: ^testin
 	defer mem.dynamic_arena_destroy(&arena)
 	request := Request {
 		allocator = mem.dynamic_arena_allocator(&arena),
-		method    = "GET",
+		method    = .GET,
 		path      = "/assets/ok.txt",
 	}
 

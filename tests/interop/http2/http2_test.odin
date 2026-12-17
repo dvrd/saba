@@ -135,6 +135,8 @@ malformed_settings :: proc(t: ^testing.T) {
 	h := H2{t = t, conn = conn}
 	testing.expect_value(t, peer.alpn(conn), "h2")
 	testing.expect(t, peer.write_string(conn, PREFACE))
+	// A first frame that is not a plain SETTINGS is a PROTOCOL_ERROR of its own.
+	testing.expect(t, write_frame(&h, SETTINGS, 0, 0))
 	testing.expect(t, write_frame(&h, SETTINGS, ACK, 0, {0}))
 	goaway := false
 	ended: peer.Status
@@ -479,6 +481,12 @@ multiplex_exchange :: proc(h: ^H2) -> bool {
 		f, status := read_frame(h)
 		if status != .Ok {
 			return fail(h, "waiting for the 204: %v", status)
+		}
+		if f.kind == DATA && f.stream == 183 {
+			// Sent before the server read the reset. Only the connection takes
+			// credit: a frame on a stream this side reset is a protocol error.
+			write_frame(h, WINDOW_UPDATE, 0, 0, u32_bytes(u32(len(f.payload)))) or_return
+			continue
 		}
 		advance(h, f) or_return
 		if f.kind == RST_STREAM {

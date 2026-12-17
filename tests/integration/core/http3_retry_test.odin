@@ -97,23 +97,22 @@ http3_retry_normal_serve_uses_explicit_store_before_dispatch :: proc(t: ^testing
 	added, failure := async.cert_pool_parse(&roots, #load("../../tests/fixtures/tls/localhost.pem"))
 	assert(added && failure == nil)
 	defer async.cert_pool_destroy(&roots)
-	native := http3.client_exchange_request(
+	native: http3.Client_Result
+	http3.client_exchange_request(
+		&native,
 		endpoint, "127.0.0.1", {method = "GET", target = "/retry", authority = "127.0.0.1"},
 		roots.roots[:roots.count], time.time_add(time.now(), 5 * time.Second),
 	)
 	testing.expect(t, native.error == .None, h3_test_error(&native))
-	testing.expect_value(t, native.status, 200)
+	testing.expect_value(t, native.status, .OK)
 	testing.expect_value(t, h3_test_body(&native), "saba-retry-validated")
-	trust: surf.Trust_Roots
-	assert(surf.trust_roots_parse(&trust, #load("../../tests/fixtures/tls/localhost.pem")) == .None)
-	defer surf.trust_roots_destroy(&trust)
 	response, surf_error := surf.execute(
 		{method = .GET, url = url},
-		{http3 = true, timeout = 8 * time.Second, tls = {roots = &trust}},
+		{http3 = true, timeout = 8 * time.Second, tls = {roots = &roots}},
 	)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, surf_error.kind, .None)
-	testing.expect_value(t, response.status, 200)
+	testing.expect_value(t, surf_error.cause, nil)
+	testing.expect_value(t, response.status, .OK)
 	testing.expect_value(t, string(response.body), "saba-retry-validated")
 	stop_server(&fixture.control)
 	thread.join(worker)

@@ -33,7 +33,7 @@ ws79_headers :: proc() -> [5]core.Header {
 }
 
 ws79_request :: proc(headers: []core.Header, allocator: mem.Allocator) -> core.Request {
-	return {method = "GET", version = "HTTP/1.1", path = "/chat", headers = headers, allocator = allocator}
+	return {method = .GET, version = "HTTP/1.1", path = "/chat", headers = headers, allocator = allocator}
 }
 
 @(test)

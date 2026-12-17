@@ -54,7 +54,15 @@ client_start :: proc(c: ^Client, port: int, authority: string, roots: ^async.Cer
 
 client_stop :: proc(c: ^Client) {
 	assert(async.wait_idle(c.r) == nil)
-	assert(async.h3_pool_destroy(c.pool) == nil)
+	// The pool's own task on the runtime asks for another try until it has ended.
+	for {
+		error := async.h3_pool_destroy(c.pool)
+		if error == nil {
+			break
+		}
+		assert(error == async.General_Error.Task_Busy)
+		time.sleep(time.Millisecond)
+	}
 	free(c.pool, runtime.heap_allocator())
 	async.shutdown(c.r)
 	assert(async.join(c.r) == nil)
@@ -68,7 +76,7 @@ client_dial :: proc(c: ^Client) -> async.Dial_Config {
 		port = c.port,
 		deadline = async.deadline_after(c.r, 5 * time.Second),
 		address_policy = count_dial,
-		policy_user = c,
+		address_policy_user = c,
 		tls = async.Dial_TLS{server_name = "localhost", root_cas = c.roots, certificates = c.certificates},
 	}
 }
@@ -114,7 +122,7 @@ Get :: struct {
 	x:          async.H3_Exchange,
 	begun:      bool,
 	headed:     bool,
-	status:     int,
+	status:     async.HTTP_Status,
 	body:       [dynamic]u8,
 	identity:   [64]u8,
 	identity_n: int,
@@ -267,7 +275,7 @@ Socket :: struct {
 	error:      async.Error,
 	close:      async.WS_Close,
 	failure:    async.Error,
-	status:     int,
+	status:     async.HTTP_Status,
 	protocol:   [64]u8,
 	protocol_n: int,
 	// The lane the tunnel held, once it opened.
@@ -346,7 +354,7 @@ socket_end :: proc(s: ^Socket) {
 		return
 	}
 	s.close, _ = async.ws_session_closed(&s.session)
-	if s.status == 0 {
+	if s.status == .None {
 		s.status, _ = async.h3_tunnel_response(&s.tunnel)
 	}
 	s.failure = async.h3_tunnel_failure(&s.tunnel)

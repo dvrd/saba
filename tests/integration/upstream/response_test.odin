@@ -167,16 +167,16 @@ single_worker_serves_its_own_upstream_request :: proc(t: ^testing.T) {
 		{method = .GET, url = timeout_url},
 		{allow_http = true, timeout = 3 * time.Second},
 	)
-	testing.expect_value(t, timeout_error.kind, .None)
-	testing.expect_value(t, timed.status, 504)
+	testing.expect_value(t, timeout_error.cause, nil)
+	testing.expect_value(t, timed.status, .Gateway_Timeout)
 	surf.response_destroy(&timed)
 	for body in ([2]string{"first", "second"}) {
 		result, error := surf.execute(
 			{method = .POST, url = url, body = transmute([]u8)body},
 			{allow_http = true, timeout = 3 * time.Second},
 		)
-		testing.expect_value(t, error.kind, .None)
-		testing.expect_value(t, result.status, 201)
+		testing.expect_value(t, error.cause, nil)
+		testing.expect_value(t, result.status, .Created)
 		testing.expect_value(t, string(result.body), body)
 		surf.response_destroy(&result)
 	}
@@ -196,8 +196,8 @@ default_policy_refuses_a_loopback_upstream :: proc(t: ^testing.T) {
 		{method = .POST, url = url, body = transmute([]u8)string("private")},
 		{allow_http = true, timeout = 3 * time.Second},
 	)
-	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, result.status, 502)
+	testing.expect_value(t, error.cause, nil)
+	testing.expect_value(t, result.status, .Bad_Gateway)
 	testing.expect(t, string(result.body) != "private")
 	surf.response_destroy(&result)
 }
@@ -215,8 +215,8 @@ explicit_policy_admits_a_loopback_upstream :: proc(t: ^testing.T) {
 		{method = .POST, url = url, body = transmute([]u8)string("internal")},
 		{allow_http = true, timeout = 3 * time.Second},
 	)
-	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, result.status, 201)
+	testing.expect_value(t, error.cause, nil)
+	testing.expect_value(t, result.status, .Created)
 	testing.expect_value(t, string(result.body), "internal")
 	surf.response_destroy(&result)
 }
@@ -345,8 +345,8 @@ peer_disconnect_releases_its_slot_while_another_request_is_pending :: proc(t: ^t
 		{method = .POST, url = url, body = outbound},
 		{allow_http = true, timeout = 2 * time.Second},
 	)
-	testing.expect_value(t, reject_error.kind, .None)
-	testing.expect_value(t, rejected.status, 503)
+	testing.expect_value(t, reject_error.cause, nil)
+	testing.expect_value(t, rejected.status, .Service_Unavailable)
 	surf.response_destroy(&rejected)
 
 	net.close(first)
@@ -358,8 +358,8 @@ peer_disconnect_releases_its_slot_while_another_request_is_pending :: proc(t: ^t
 		{method = .POST, url = url, body = outbound},
 		{allow_http = true, timeout = 2 * time.Second},
 	)
-	testing.expect_value(t, cause.kind, .None)
-	testing.expect_value(t, response.status, 201)
+	testing.expect_value(t, cause.cause, nil)
+	testing.expect_value(t, response.status, .Created)
 	testing.expect_value(t, string(response.body), "slot reused")
 	surf.response_destroy(&response)
 

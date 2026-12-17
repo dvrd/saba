@@ -11,17 +11,19 @@ import "core:fmt"
 import "core:log"
 import "core:os"
 import "core:time"
+import "shared:async"
 import "shared:surf"
 
 main :: proc() {
 	context.logger = log.nil_logger()
 	assert(len(os.args) == 3)
-	roots: surf.Trust_Roots
-	assert(surf.trust_roots_load_file(&roots, os.args[2]) == .None)
-	defer surf.trust_roots_destroy(&roots)
-	pool: surf.HTTP3_Pool
-	assert(surf.http3_pool_init(&pool))
-	defer surf.http3_pool_destroy(&pool)
+	roots: async.Cert_Pool
+	added, load_error := async.cert_pool_load_file(&roots, os.args[2])
+	assert(added && load_error == nil)
+	defer async.cert_pool_destroy(&roots)
+	pool: async.H3_Pool
+	assert(surf.http3_pool_init(&pool) == nil)
+	defer assert(async.h3_pool_destroy(&pool) == nil)
 	config := surf.Config {
 		http3 = true,
 		http3_pool = &pool,
@@ -31,8 +33,8 @@ main :: proc() {
 
 	cases := [3]struct {
 		path:   string,
-		status: int,
-	}{{"/head204", 204}, {"/head304", 304}, {"/head200", 200}}
+		status: async.HTTP_Status,
+	}{{"/head204", .No_Content}, {"/head304", .Not_Modified}, {"/head200", .OK}}
 	for test in cases {
 		url := fmt.aprintf("https://localhost:%s%s", os.args[1], test.path)
 		defer delete(url)
@@ -45,20 +47,20 @@ main :: proc() {
 		fmt.printf(
 			"HEAD %s error=%v status=%d body=%d\n",
 			test.path,
-			error.kind,
+			error.cause,
 			response.status,
 			len(response.body),
 		)
-		assert(error.kind == .None && response.status == test.status && len(response.body) == 0)
+		assert(error.cause == nil && response.status == test.status && len(response.body) == 0)
 		value, found := surf.response_header(&response, "content-length")
 
-		if test.status == 200 {
+		if test.status == .OK {
 			assert(found && value == "5")
 		} else {
 			assert(!found)
 		}
 
-		if test.status == 304 {
+		if test.status == .Not_Modified {
 			etag, have := surf.response_header(&response, "etag")
 			assert(have && etag == "\"asset-v1\"")
 		}

@@ -61,7 +61,7 @@ observability_completes_once_and_hook_can_snapshot :: proc(t: ^testing.T) {
 	}
 
 	observe_start(&task)
-	task.request.method = "GET"
+	task.request.method, task.request.method_text = .GET, "GET"
 	task.request.route = "/things/:id"
 	task.event.status = .OK
 	task.event.bytes_received, task.event.bytes_sent = 12, 34
@@ -87,27 +87,27 @@ observability_bounds_labels_and_preserves_failure_outcomes :: proc(t: ^testing.T
 	}
 
 	observe_start(&task)
-	task.request.method = "USER-SUPPLIED-SECRET"
+	task.request.method, task.request.method_text = .Unknown, "USER-SUPPLIED-SECRET"
 	observe_io_error(&task, .Deadline_Exceeded)
 	task.event.status = .Request_Timeout
 	observe_finish(&task)
 	testing.expect_value(t, runtime.metrics.timeouts, u64(1))
 	testing.expect_value(t, runtime.metrics.errors, u64(1))
-	testing.expect_value(t, event_method(task.request.method), "OTHER")
+	testing.expect_value(t, event_method(&task.request), "OTHER")
 	request := Request {
-		method   = "GET",
+		method   = .GET,
 		path     = "/things/private-id",
 		_observe = true,
 	}
 
-	testing.expect(t, match_route(&request, "GET", "/things/:id"))
+	testing.expect(t, match_route(&request, .GET, "/things/:id"))
 	testing.expect_value(t, request.route, "/things/:id")
 	request = {
-		method = "GET",
+		method = .GET,
 		path   = "/things/private-id",
 	}
 
-	testing.expect(t, match_route(&request, "GET", "/things/:id"))
+	testing.expect(t, match_route(&request, .GET, "/things/:id"))
 	testing.expect_value(t, request.route, "")
 }
 

@@ -34,7 +34,7 @@ main :: proc() {
 
 	for body in ([]string{"payload", ""}) {
 		response := post(&c, url, transmute([]u8)body, trailer_headers[:])
-		assert(response.error == nil && response.status == 200 && string(response.response[:]) == "echo")
+		assert(response.error == nil && response.status == .OK && string(response.response[:]) == "echo")
 		value, found := post_trailer(response, "X-Response-Checksum")
 		assert(found && value == "ack")
 		assert(!response.merged)

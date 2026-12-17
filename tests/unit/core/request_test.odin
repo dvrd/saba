@@ -158,10 +158,10 @@ catch_all_routes_take_the_rest_of_the_path :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		request := Request {
-			method = "GET",
+			method = .GET,
 			path   = c.path,
 		}
-		matched := match_route(&request, "GET", c.pattern)
+		matched := match_route(&request, .GET, c.pattern)
 		testing.expectf(t, matched == c.matches, "%s against %s: matched %v", c.pattern, c.path, matched)
 		if matched {
 			testing.expectf(t, path_value(&request, "rest") == c.value, "%s against %s: rest %q", c.pattern, c.path, path_value(&request, "rest"))
@@ -170,10 +170,10 @@ catch_all_routes_take_the_rest_of_the_path :: proc(t: ^testing.T) {
 		}
 	}
 	request := Request {
-		method = "GET",
+		method = .GET,
 		path   = "/red/a/b",
 	}
-	if testing.expect(t, match_route(&request, "GET", "/:team/*rest")) {
+	if testing.expect(t, match_route(&request, .GET, "/:team/*rest")) {
 		testing.expect_value(t, path_value(&request, "team"), "red")
 	}
 }

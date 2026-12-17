@@ -107,7 +107,9 @@ http3_yielding_producer_is_asked_again_at_once :: proc(t: ^testing.T) {
 		http3.pool_close(pool)
 		free(pool)
 	}
-	result := http3.pool_exchange_request(
+	result: http3.Client_Result
+	http3.pool_exchange_request(
+		&result,
 		pool,
 		{net.IP4_Loopback, port},
 		"127.0.0.1",
@@ -116,7 +118,7 @@ http3_yielding_producer_is_asked_again_at_once :: proc(t: ^testing.T) {
 		time.time_add(time.now(), 10 * time.Second),
 	)
 	testing.expect(t, result.error == .None, h3_test_error(&result))
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect_value(t, h3_test_body(&result), "yielded")
 }
 
@@ -185,7 +187,9 @@ http3_deferred_response_wakes_the_listener :: proc(t: ^testing.T) {
 		fixture = &fixture,
 	}
 	helper := thread.create_and_start_with_poly_data(&opener, h3w_open_after_a_turn)
-	result := http3.pool_exchange_request(
+	result: http3.Client_Result
+	http3.pool_exchange_request(
+		&result,
 		pool,
 		{net.IP4_Loopback, port},
 		"127.0.0.1",
@@ -196,7 +200,7 @@ http3_deferred_response_wakes_the_listener :: proc(t: ^testing.T) {
 	thread.join(helper)
 	thread.destroy(helper)
 	testing.expect(t, result.error == .None, h3_test_error(&result))
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect_value(t, h3_test_body(&result), "later")
 	testing.expect(t, opener.turned, "the listener took no turn while it held a waiting request")
 	testing.expect(t, opener.woke, "the ready response did not wake the listener before its next turn was due")

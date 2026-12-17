@@ -168,7 +168,7 @@ content_coding_negotiates_encodings_thresholds_and_sensitive_bodies :: proc(t: ^
 		plain := coding_repeat(max(item.size, 1), allocator)
 		request := Request {
 			allocator = allocator,
-			method    = "GET",
+			method    = .GET,
 			headers   = {{"Accept-Encoding", item.accept}},
 		}
 
@@ -203,7 +203,7 @@ content_coding_negotiates_encodings_thresholds_and_sensitive_bodies :: proc(t: ^
 
 	absent := Request {
 		allocator = allocator,
-		method    = "GET",
+		method    = .GET,
 	}
 
 	plain := coding_repeat(2048, allocator)
@@ -225,7 +225,7 @@ content_coding_negotiates_encodings_thresholds_and_sensitive_bodies :: proc(t: ^
 
 	gzip_request := Request {
 		allocator = allocator,
-		method    = "GET",
+		method    = .GET,
 		headers   = {{"Accept-Encoding", "gzip"}},
 	}
 
@@ -254,7 +254,7 @@ content_coding_sends_identity_while_the_encoder_limit_is_full :: proc(t: ^testin
 	for accept in ([]string{"gzip", "br"}) {
 		request := Request {
 			allocator = allocator,
-			method    = "GET",
+			method    = .GET,
 			headers   = {{"Accept-Encoding", accept}},
 		}
 		buffered := Response {
@@ -295,7 +295,7 @@ content_coding_sends_identity_while_the_encoder_limit_is_full :: proc(t: ^testin
 
 	request := Request {
 		allocator = allocator,
-		method    = "GET",
+		method    = .GET,
 		headers   = {{"Accept-Encoding", "gzip"}},
 	}
 	buffered := Response {
@@ -478,7 +478,7 @@ content_coding_head_has_no_body_and_stream_keeps_backpressure :: proc(t: ^testin
 	head_task := Connection_Task {
 		runtime = &runtime,
 		phase = .Dispatch,
-		request = Request{allocator = allocator, method = "HEAD", headers = {{"Accept-Encoding", "gzip"}}},
+		request = Request{allocator = allocator, method = .HEAD, headers = {{"Accept-Encoding", "gzip"}}},
 	}
 
 	init_connection_arena(&head_task)
@@ -514,7 +514,7 @@ content_coding_head_has_no_body_and_stream_keeps_backpressure :: proc(t: ^testin
 	body_task := Connection_Task {
 		runtime = &runtime,
 		phase = .Dispatch,
-		request = Request{allocator = allocator, method = "GET", headers = {{"Accept-Encoding", "deflate"}}},
+		request = Request{allocator = allocator, method = .GET, headers = {{"Accept-Encoding", "deflate"}}},
 	}
 
 	init_connection_arena(&body_task)
@@ -546,7 +546,7 @@ content_coding_head_has_no_body_and_stream_keeps_backpressure :: proc(t: ^testin
 	gzip_task := Connection_Task {
 		runtime = &runtime,
 		phase = .Dispatch,
-		request = Request{allocator = allocator, method = "GET", headers = {{"Accept-Encoding", "gzip, identity"}}},
+		request = Request{allocator = allocator, method = .GET, headers = {{"Accept-Encoding", "gzip, identity"}}},
 	}
 
 	init_connection_arena(&gzip_task)
@@ -583,7 +583,7 @@ content_coding_head_has_no_body_and_stream_keeps_backpressure :: proc(t: ^testin
 	buffered := Connection_Task {
 		runtime = &runtime,
 		phase = .Dispatch,
-		request = Request{allocator = allocator, method = "HEAD", headers = {{"Accept-Encoding", "gzip"}}},
+		request = Request{allocator = allocator, method = .HEAD, headers = {{"Accept-Encoding", "gzip"}}},
 	}
 
 	init_connection_arena(&buffered)
@@ -680,7 +680,7 @@ content_coding_brotli_round_trips_and_keeps_representation_metadata :: proc(t: ^
 		}) {
 		request := Request {
 			allocator = allocator,
-			method    = "GET",
+			method    = .GET,
 			headers   = {{"Accept-Encoding", item.accept}},
 		}
 
@@ -713,7 +713,7 @@ content_coding_brotli_round_trips_and_keeps_representation_metadata :: proc(t: ^
 	// Weak validators and small or incompressible bodies are left alone.
 	request := Request {
 		allocator = allocator,
-		method    = "GET",
+		method    = .GET,
 		headers   = {{"Accept-Encoding", "br"}},
 	}
 
@@ -766,7 +766,7 @@ content_coding_streams_brotli_with_bounded_memory :: proc(t: ^testing.T) {
 	task := Connection_Task {
 		runtime = &runtime,
 		phase = .Dispatch,
-		request = Request{allocator = allocator, method = "GET", headers = {{"Accept-Encoding", "br, gzip"}}},
+		request = Request{allocator = allocator, method = .GET, headers = {{"Accept-Encoding", "br, gzip"}}},
 	}
 
 	init_connection_arena(&task)
@@ -803,7 +803,7 @@ content_coding_streams_brotli_with_bounded_memory :: proc(t: ^testing.T) {
 	head_task := Connection_Task {
 		runtime = &runtime,
 		phase = .Dispatch,
-		request = Request{allocator = allocator, method = "HEAD", headers = {{"Accept-Encoding", "br"}}},
+		request = Request{allocator = allocator, method = .HEAD, headers = {{"Accept-Encoding", "br"}}},
 	}
 
 	init_connection_arena(&head_task)
@@ -959,7 +959,7 @@ coded_response_drops_the_handler_content_length :: proc(t: ^testing.T) {
 	for accept in ([]string{"", "gzip", "br"}) {
 		request := Request {
 			allocator = allocator,
-			method    = "GET",
+			method    = .GET,
 		}
 		if accept != "" {
 			request.headers = {{"Accept-Encoding", accept}}
@@ -1019,7 +1019,7 @@ coded_stream_past_its_output_ceiling_fails_instead_of_growing :: proc(t: ^testin
 		task := Connection_Task {
 			runtime = &runtime,
 			phase = .Dispatch,
-			request = Request{allocator = allocator, method = "GET", headers = {{"Accept-Encoding", accept}}},
+			request = Request{allocator = allocator, method = .GET, headers = {{"Accept-Encoding", accept}}},
 		}
 
 		init_connection_arena(&task)

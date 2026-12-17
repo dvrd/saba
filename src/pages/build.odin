@@ -146,12 +146,6 @@ Template_Build :: struct {
 	// fails. A configuration error (path, language, label, module URL,
 	// limits) fails the build either way.
 	isolate_page_failures: bool,
-	// Serve each bundle file's source map beside it, named by a
-	// sourceMappingURL. Development builds always do. The map leads back to the
-	// JSX and embeds it, so turn this on in a release only where the source may
-	// be public. Without it a release keeps its maps on the server
-	// (Build_Cache.source_maps) and serves none.
-	source_maps:         bool,
 	// Compiled pages send uncaught errors and unhandled rejections to
 	// POST /__saba/errors, where the server reads each stack back to the
 	// sources through the kept maps and logs it, or hands it to on_report.
@@ -604,7 +598,9 @@ prepare_templates :: proc(
 		if !bundled {
 			return false
 		}
-		serve_maps := config.source_maps || development
+		// A map embeds the JSX, so only development serves it. A release keeps
+		// its maps on the server (Build_Cache.source_maps) to read error reports.
+		serve_maps := development
 		by_key := make(map[string]^Bundled_File)
 		entry_file := make(map[string]string)
 		module_file := make(map[string]string)
@@ -1082,7 +1078,7 @@ serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bo
 	if !strings.has_prefix(request.path, BUILD_PATH) {
 		return {}, false
 	}
-	if request.method != "GET" && request.method != "HEAD" {
+	if request.method != .GET && request.method != .HEAD {
 		return core.not_found(request), true
 	}
 	path, valid := document_path(request.path, request.allocator)

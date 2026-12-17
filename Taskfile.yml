@@ -43,10 +43,10 @@ tasks:
           krs install --frozen --root="$vet_root"
           shared="$vet_root/shared"
         fi
-        packages="src src/application src/assets src/core src/development src/jsx src/modules src/offload src/pages src/s3 src/upstream src/websocket"
+        packages="src src/application src/auth src/assets src/core src/development src/jsx src/modules src/offload src/pages src/s3 src/upstream src/websocket"
         for p in $packages; do
           # Keep in step with VET_PACKAGES in tests/support/harness/build.odin.
-          "{{.COMPILER}}" check "$p" -no-entry-point -vet -vet-packages:main,server,saba_application,saba_assets,saba_core,saba_development,saba_jsx,saba_modules,saba_offload,saba_pages,saba_s3,saba_upstream,saba_websocket -warnings-as-errors -collection:shared="$shared"
+          "{{.COMPILER}}" check "$p" -no-entry-point -vet -vet-packages:main,server,saba_application,saba_auth,saba_assets,saba_core,saba_development,saba_jsx,saba_modules,saba_offload,saba_pages,saba_s3,saba_upstream,saba_websocket -warnings-as-errors -collection:shared="$shared"
           echo "vet ok: $p"
         done
 

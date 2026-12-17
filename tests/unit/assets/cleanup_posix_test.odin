@@ -81,7 +81,7 @@ asset_symlinks_cannot_escape_a_mount :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(caches[0].files), 0)
 	request := Request {
 		allocator = context.temp_allocator,
-		method    = "GET",
+		method    = .GET,
 		path      = "/assets/link.txt",
 	}
 
@@ -125,7 +125,7 @@ contained_file_is_the_inode_inside_the_root :: proc(t: ^testing.T) {
 
 	request := Request {
 		allocator = context.temp_allocator,
-		method    = "GET",
+		method    = .GET,
 	}
 	served := serve_file_stream(&request, root, "plain.txt")
 	testing.expect_value(t, served.status, core.HTTP_Status.OK)

@@ -68,7 +68,9 @@ h3_limits_exchange :: proc(
 	timeout: time.Duration,
 	headers: []http3.Field = nil,
 ) -> http3.Client_Result {
-	return http3.pool_exchange_request(
+	result: http3.Client_Result
+	http3.pool_exchange_request(
+		&result,
 		pool,
 		{net.IP4_Loopback, port},
 		"127.0.0.1",
@@ -76,6 +78,8 @@ h3_limits_exchange :: proc(
 		roots.roots[:roots.count],
 		time.time_add(time.now(), timeout),
 	)
+
+	return result
 }
 
 @(test)
@@ -125,7 +129,7 @@ http3_serves_requests_within_the_http1_field_limits :: proc(t: ^testing.T) {
 	}
 	result := h3_limits_exchange(pool, port, &roots, 5 * time.Second, many[:])
 	testing.expect(t, result.error == .None, h3_test_error(&result))
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect_value(t, h3_test_body(&result), "40 0")
 
 	// A 6 KB cookie, within the HTTP/1 header block limit.
@@ -133,7 +137,7 @@ http3_serves_requests_within_the_http1_field_limits :: proc(t: ^testing.T) {
 	jar := [?]http3.Field{{name = "cookie", value = cookie}}
 	result = h3_limits_exchange(pool, port, &roots, 5 * time.Second, jar[:])
 	testing.expect(t, result.error == .None, h3_test_error(&result))
-	testing.expect_value(t, result.status, 200)
+	testing.expect_value(t, result.status, .OK)
 	testing.expect_value(t, h3_test_body(&result), "0 6144")
 }
 
@@ -179,28 +183,28 @@ http3_refuses_connections_beyond_the_per_address_limit :: proc(t: ^testing.T) {
 
 	for i in 0 ..< len(pools) {
 		result := h3_limits_exchange(pools[i], port, &roots, 5 * time.Second)
-		testing.expectf(t, result.error == .None && result.status == 200, "connection %d: %s", i, h3_test_error(&result))
+		testing.expectf(t, result.error == .None && result.status == .OK, "connection %d: %s", i, h3_test_error(&result))
 	}
 
 	// A failed exchange leaves the client's thread unfit for further ones, so
 	// connections expected to fail are opened from a thread of their own.
 	over := h3_limits_isolated_exchange(port, 2 * time.Second)
-	testing.expectf(t, over != 200, "connection over the limit was served: %d", over)
+	testing.expectf(t, over != .OK, "connection over the limit was served: %d", over)
 
 	// The connections already held keep being served.
 	for i in 0 ..< len(pools) {
 		again := h3_limits_exchange(pools[i], port, &roots, 5 * time.Second)
-		testing.expectf(t, again.error == .None && again.status == 200, "held connection %d: %s", i, h3_test_error(&again))
+		testing.expectf(t, again.error == .None && again.status == .OK, "held connection %d: %s", i, h3_test_error(&again))
 	}
 }
 
 // One exchange on a new connection, from a thread of its own. Returns the
-// response status, or zero when the exchange failed.
-h3_limits_isolated_exchange :: proc(port: int, timeout: time.Duration) -> int {
+// response status, or .None when the exchange failed.
+h3_limits_isolated_exchange :: proc(port: int, timeout: time.Duration) -> HTTP_Status {
 	Isolated :: struct {
 		port:    int,
 		timeout: time.Duration,
-		status:  int,
+		status:  HTTP_Status,
 	}
 	isolated := Isolated {
 		port    = port,

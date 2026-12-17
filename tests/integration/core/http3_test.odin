@@ -30,7 +30,7 @@ h3_probe_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> 
 		sync.atomic_store(
 			&probe.valid,
 			sync.atomic_load(&probe.valid) &&
-			request.method == "POST" &&
+			request.method == .POST &&
 			request.query == "one=two" &&
 			header_value(request, "authorization") == "Bearer test" &&
 			string(request.body) == "payload",
@@ -149,12 +149,12 @@ http3_handler_preserves_request_response_and_disposes_upgrade :: proc(t: ^testin
 	response: http3.Server_Response
 	testing.expect_value(t, http3_poll(&owner, &request, &response), .Ready)
 	testing.expect(t, sync.atomic_load(&probe.valid))
-	testing.expect_value(t, response.status, 401)
+	testing.expect_value(t, response.status, .Unauthorized)
 	testing.expect_value(t, string(response.body), "denied")
 	testing.expect_value(t, response.headers[0].name, "www-authenticate")
 	http3_release(&owner, &request)
 	targets := []string{"/missing", "/redirect", "/upgrade"}
-	statuses := []int{404, 302, 501}
+	statuses := []HTTP_Status{.Not_Found, .Found, .Not_Implemented}
 
 	for target, i in targets {
 		status := statuses[i]
@@ -291,7 +291,7 @@ http3_serve_status_cookies_and_concurrent_clients :: proc(t: ^testing.T) {
 		testing.expect(t, client.result.error == .None, h3_test_error(&client.result))
 	}
 	redirect := &clients[0].result
-	testing.expect_value(t, redirect.status, 302)
+	testing.expect_value(t, redirect.status, .Found)
 	location := ""
 	cookies: [2]string
 	cookie_count := 0
@@ -314,16 +314,16 @@ http3_serve_status_cookies_and_concurrent_clients :: proc(t: ^testing.T) {
 	testing.expect_value(t, cookie_count, 2)
 	testing.expect_value(t, cookies[0], "a=1; Secure")
 	testing.expect_value(t, cookies[1], "b=2; Secure")
-	testing.expect_value(t, clients[1].result.status, 404)
+	testing.expect_value(t, clients[1].result.status, .Not_Found)
 	testing.expect_value(t, h3_test_body(&clients[1].result), "missing")
 
 	// These requests exercise the callback context, body delivery, stream
 	// waiting, and detachable deferred wakes on the live serving runtime.
-	cases := []struct {request: http3.Client_Request, status: int, body: string} {
+	cases := []struct {request: http3.Client_Request, status: HTTP_Status, body: string} {
 		{{method = "POST", target = "/auth?one=two", headers = {{name = "authorization", value = "Bearer test"}},
-		  body = transmute([]u8)string("payload")}, 401, "denied"},
-		{{target = "/stream"}, 200, "abcabc"},
-		{{target = "/deferred"}, 202, "deferred-ready"},
+		  body = transmute([]u8)string("payload")}, .Unauthorized, "denied"},
+		{{target = "/stream"}, .OK, "abcabc"},
+		{{target = "/deferred"}, .Accepted, "deferred-ready"},
 	}
 	for test_case in cases {
 		result := h3_test_exchange(endpoint.port, test_case.request, 5 * time.Second)
@@ -344,7 +344,7 @@ http3_serve_status_cookies_and_concurrent_clients :: proc(t: ^testing.T) {
 	testing.expect(t, sync.atomic_load(&probe.idles) > 0)
 	other := h3_test_exchange(endpoint.port, {target = "/missing"}, 2 * time.Second)
 	testing.expect(t, other.error == .None, h3_test_error(&other))
-	testing.expect_value(t, other.status, 404)
+	testing.expect_value(t, other.status, .Not_Found)
 	testing.expect(t, !thread.is_done(idle.worker), "idle peer remains active")
 	h3_test_client_cancel(&idle)
 
@@ -384,7 +384,7 @@ http3_deferred_poll_and_pending_release_drop_exactly_once :: proc(t: ^testing.T)
 	response: http3.Server_Response
 	testing.expect_value(t, http3_poll(&owner, &request, &response), .Pending)
 	testing.expect_value(t, http3_poll(&owner, &request, &response), .Ready)
-	testing.expect_value(t, response.status, 202)
+	testing.expect_value(t, response.status, .Accepted)
 	testing.expect_value(t, string(response.body), "deferred-ready")
 	testing.expect_value(t, probe.calls, 1)
 	testing.expect_value(t, probe.drops, 1)

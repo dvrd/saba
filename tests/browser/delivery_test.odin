@@ -46,13 +46,13 @@ delivery_handler :: proc(
 			transmute([]u8)string(source),
 		)
 	case "/publish":
-		if r.method != "POST" || s.index == len(s.caches) - 1 {
+		if r.method != .POST || s.index == len(s.caches) - 1 {
 			return server.not_found(r)
 		}
 		s.index += 1
 		return {status = .No_Content}
 	case pages.ERROR_REPORT_PATH:
-		if r.method != "POST" {
+		if r.method != .POST {
 			return server.not_found(r)
 		}
 		return pages.serve_error_report(r, s.caches[s.index])

@@ -1163,7 +1163,7 @@ const operations = [
         2,
         3,
         "Serve the map beside the file",
-        "A development build ends each bundle file with a comment naming its map, and serves the map beside it under the same generation. A release does this only with Template_Build.source_maps.",
+        "A development build ends each bundle file with a comment naming its map, and serves the map beside it under the same generation. A release never does: the map embeds the source.",
         "src/pages/build.odin:594",
         "sourceMappingURL = entry-0-0.mjs.map",
         "//# sourceMappingURL=entry-0-0.mjs.map"
@@ -4588,7 +4588,7 @@ const currentFunctions = {
     "name": "serve_prepared_pages",
     "path": "src/pages/pages.odin",
     "line": 208,
-    "excerpt": "serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: bool) -> (Response, bool) {\n\tif (request.method != \"GET\" && request.method != \"HEAD\") || len(cache.build.documents) == 0 {\n\t\treturn {}, false\n\t}\n\tpath, decoded := document_path(request.path, request.allocator)\n\tif !decoded {\n\t\treturn {}, false\n\t}\n\tpattern, found := matched_page(cache, request, path)\n\tif !found {\n\t\treturn {}, false\n\t}\n\tdoc, built := cache.build.documents[pattern]\n\tif !built {\n\t\treturn {}, false\n\t}\n  …"
+    "excerpt": "serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: bool) -> (Response, bool) {\n\tif (request.method != .GET && request.method != .HEAD) || len(cache.build.documents) == 0 {\n\t\treturn {}, false\n\t}\n\tpath, decoded := document_path(request.path, request.allocator)\n\tif !decoded {\n\t\treturn {}, false\n\t}\n\tpattern, found := matched_page(cache, request, path)\n\tif !found {\n\t\treturn {}, false\n\t}\n\tdoc, built := cache.build.documents[pattern]\n\tif !built {\n\t\treturn {}, false\n\t}\n  …"
   },
   "src/pages/build.odin#prepare_templates": {
     "name": "prepare_templates",
@@ -4606,7 +4606,7 @@ const currentFunctions = {
     "name": "serve_build_asset",
     "path": "src/pages/build.odin",
     "line": 1027,
-    "excerpt": "serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {\n\tif !strings.has_prefix(request.path, BUILD_PATH) {\n\t\treturn {}, false\n\t}\n\tif request.method != \"GET\" && request.method != \"HEAD\" {\n\t\treturn core.not_found(request), true\n\t}\n\tpath, valid := document_path(request.path, request.allocator)\n\trep, found := cache.build.files[path]\n\tif !valid || !found {\n\t\t// A generation that has retired. The answer may not be remembered for\n\t\t// a URL that is immutable where it exists.\n\t\treturn core.make_response(\n\t\t\t\trequest,\n\t\t\t\t.Not_Found,\n\t\t\t\t{{\"Content-Type\", \"text/plain; charset=utf-8\"}, {\"Cache-Control\", \"no-store\"}, assets.NOSNIFF},\n  …"
+    "excerpt": "serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {\n\tif !strings.has_prefix(request.path, BUILD_PATH) {\n\t\treturn {}, false\n\t}\n\tif request.method != .GET && request.method != .HEAD {\n\t\treturn core.not_found(request), true\n\t}\n\tpath, valid := document_path(request.path, request.allocator)\n\trep, found := cache.build.files[path]\n\tif !valid || !found {\n\t\t// A generation that has retired. The answer may not be remembered for\n\t\t// a URL that is immutable where it exists.\n\t\treturn core.make_response(\n\t\t\t\trequest,\n\t\t\t\t.Not_Found,\n\t\t\t\t{{\"Content-Type\", \"text/plain; charset=utf-8\"}, {\"Cache-Control\", \"no-store\"}, assets.NOSNIFF},\n  …"
   },
   "src/modules/attach.js#attach": {
     "name": "attach",
@@ -4774,7 +4774,7 @@ const currentFunctions = {
     "name": "match_route",
     "path": "src/core/request.odin",
     "line": 247,
-    "excerpt": "match_route :: proc(request: ^Request, method, pattern: string) -> bool {\n\trequest.path_parameters = {}\n\trequest.path_parameter_count = 0\n\n\tif request.method != method {\n\t\treturn false\n\t}\n\tif !strings.has_prefix(pattern, \"/\") {\n\t\treturn false\n\t}\n\tif !strings.has_prefix(request.path, \"/\") {\n\t\treturn false\n\t}\n\t// \"/\" is the one path whose slash ends it; a root catch-all sees nothing left.\n\tif strings.has_suffix(pattern, \"/\") != strings.has_suffix(request.path, \"/\") &&\n\t   !(request.path == \"/\" && strings.has_prefix(pattern, \"/*\")) {\n  …"
+    "excerpt": "match_route :: proc(request: ^Request, method: HTTP_Method, pattern: string) -> bool {\n\trequest.path_parameters = {}\n\trequest.path_parameter_count = 0\n\n\tif request.method != method {\n\t\treturn false\n\t}\n\tif !strings.has_prefix(pattern, \"/\") {\n\t\treturn false\n\t}\n\tif !strings.has_prefix(request.path, \"/\") {\n\t\treturn false\n\t}\n\t// \"/\" is the one path whose slash ends it; a root catch-all sees nothing left.\n\tif strings.has_suffix(pattern, \"/\") != strings.has_suffix(request.path, \"/\") &&\n\t   !(request.path == \"/\" && strings.has_prefix(pattern, \"/*\")) {\n  …"
   },
   "src/modules/dom.js#validateForm": {
     "name": "validateForm",

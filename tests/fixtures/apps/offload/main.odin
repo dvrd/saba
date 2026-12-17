@@ -149,11 +149,11 @@ main :: proc() {
 	state: State
 	mem.tracking_allocator_init(&state.tracker, rt.heap_allocator(), rt.heap_allocator())
 	initialize_resource_parent(&state)
-	assert(async.offload_init_scoped(&state.pool, {workers = 2, capacity = 4}, state.resources) == .None)
+	assert(async.offload_init_scoped(&state.pool, {workers = 2, capacity = 4}, state.resources) == nil)
 	state.file_path = os.get_env("SABA_OFFLOAD_FIFO", context.temp_allocator)
 
 	if state.file_path != "" {
-		assert(async.offload_init(&state.file_pool, {workers = 1, capacity = 1}) == .None)
+		assert(async.offload_init(&state.file_pool, {workers = 1, capacity = 1}) == nil)
 	}
 
 	worker := thread.create_and_start_with_poly_data(&state, serve)
@@ -194,13 +194,13 @@ main :: proc() {
 	for _ in 0 ..< 4 {
 		sync.post(&state.proceed)
 	}
-	assert(async.offload_join(&state.pool) == .None)
-	assert(async.offload_destroy(&state.pool) == .None)
+	assert(async.offload_join(&state.pool) == nil)
+	assert(async.offload_destroy(&state.pool) == nil)
 
 	if state.file_path != "" {
 		async.offload_shutdown(&state.file_pool)
-		assert(async.offload_join(&state.file_pool) == .None)
-		assert(async.offload_destroy(&state.file_pool) == .None)
+		assert(async.offload_join(&state.file_pool) == nil)
+		assert(async.offload_destroy(&state.file_pool) == nil)
 	}
 
 	assert(state.tracker.current_memory_allocated == 0 && len(state.tracker.bad_free_array) == 0)

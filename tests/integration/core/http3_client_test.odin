@@ -38,7 +38,8 @@ h3_test_client_run :: proc(client: ^H3_Test_Client) {
 		added, failure := async.cert_pool_parse(&roots, transmute([]u8)string(HTTPS80_TEST_CERT))
 		assert(added && failure == nil)
 	}
-	client.result = http3.client_exchange_request(
+	http3.client_exchange_request(
+		&client.result,
 		client.endpoint,
 		"synthetic.invalid",
 		client.request,

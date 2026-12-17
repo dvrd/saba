@@ -65,7 +65,7 @@ Get :: struct {
 	x:          async.H2_Exchange,
 	begun:      bool,
 	headed:     bool,
-	status:     int,
+	status:     async.HTTP_Status,
 	body:       [dynamic]u8,
 	identity:   [64]u8,
 	identity_n: int,
@@ -332,7 +332,7 @@ command_step :: proc(d: ^Driver, command: Command, act: bool) -> bool {
 				port           = d.port,
 				deadline       = async.deadline_after(d.r, 5 * time.Second),
 				address_policy = count_dial,
-				policy_user    = d,
+				address_policy_user    = d,
 				tls            = async.Dial_TLS {
 					server_name  = "localhost",
 					root_cas     = d.roots,
@@ -392,7 +392,7 @@ command_step :: proc(d: ^Driver, command: Command, act: bool) -> bool {
 		}
 		if !g.begun {
 			clear(&g.body)
-			g.status, g.identity_n, g.headed, g.error = 0, 0, false, {}
+			g.status, g.identity_n, g.headed, g.error = .None, 0, false, {}
 			request := async.HTTP_Request {
 				method = .GET,
 				url    = d.path,

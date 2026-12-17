@@ -88,7 +88,7 @@ http3_dynamic_body_is_gzip_coded_off_the_listener :: proc(t: ^testing.T) {
 	h3_coding_exchange(client, endpoint, "/text", gzip_fields[:])
 	coded := &client.result
 	testing.expect(t, coded.error == .None, h3_test_error(coded))
-	testing.expect_value(t, coded.status, 200)
+	testing.expect_value(t, coded.status, .OK)
 	payload := coded.body[:coded.body_len]
 	testing.expect(t, len(payload) > 0 && len(payload) < len(plain))
 	encoding, encoded := h3_coding_header(coded, "content-encoding")
@@ -100,7 +100,7 @@ http3_dynamic_body_is_gzip_coded_off_the_listener :: proc(t: ^testing.T) {
 	h3_coding_exchange(client, endpoint, "/text", nil)
 	plain_result := &client.result
 	testing.expect(t, plain_result.error == .None, h3_test_error(plain_result))
-	testing.expect_value(t, plain_result.status, 200)
+	testing.expect_value(t, plain_result.status, .OK)
 	testing.expect_value(t, h3_test_body(plain_result), string(plain))
 	_, identity_coded := h3_coding_header(plain_result, "content-encoding")
 	testing.expect(t, !identity_coded)
@@ -110,7 +110,7 @@ http3_dynamic_body_is_gzip_coded_off_the_listener :: proc(t: ^testing.T) {
 	h3_coding_exchange(client, endpoint, "/uncoded", gzip_fields[:])
 	untouched := &client.result
 	testing.expect(t, untouched.error == .None, h3_test_error(untouched))
-	testing.expect_value(t, untouched.status, 200)
+	testing.expect_value(t, untouched.status, .OK)
 	testing.expect_value(t, h3_test_body(untouched), string(plain))
 	_, uncoded_coded := h3_coding_header(untouched, "content-encoding")
 	testing.expect(t, !uncoded_coded)

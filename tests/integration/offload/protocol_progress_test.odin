@@ -99,10 +99,10 @@ progress_fixture :: proc(
 	assert(added && failure == nil)
 	defer tls.cert_pool_destroy(&roots)
 
-	assert(async.offload_init(&state.pool, {workers = 1, capacity = 1}) == .None)
+	assert(async.offload_init(&state.pool, {workers = 1, capacity = 1}) == nil)
 	defer {
 		async.offload_shutdown(&state.pool)
-		assert(async.offload_join(&state.pool) == .None && async.offload_destroy(&state.pool) == .None)
+		assert(async.offload_join(&state.pool) == nil && async.offload_destroy(&state.pool) == nil)
 		testing.expect_value(t, state.drops, 1 if state.store == nil else 0)
 	}
 	tls_config := server.TLS_Config {
@@ -163,13 +163,17 @@ progress_h3_exchange :: proc(
 	roots: ^tls.Cert_Pool,
 	path: string,
 ) -> h3.Client_Result {
-	return h3.client_exchange_request(
+	result: h3.Client_Result
+	h3.client_exchange_request(
+		&result,
 		endpoint,
 		"localhost",
 		{method = "GET", target = path, authority = "localhost"},
 		roots.roots[:roots.count],
 		time.time_add(time.now(), 2 * PROGRESS_TIMEOUT),
 	)
+
+	return result
 }
 
 @(test)
@@ -203,7 +207,7 @@ one_worker_serves_fast_h3_peer_while_offload_is_running :: proc(t: ^testing.T) {
 				thread.join(client)
 				thread.destroy(client)
 				testing.expect_value(t, slow.result.error, .None)
-				testing.expect_value(t, slow.result.status, 200)
+				testing.expect_value(t, slow.result.status, .OK)
 				testing.expect_value(t, string(slow.result.body[:slow.result.body_len]), "slow")
 			}
 			if !testing.expect(
@@ -215,7 +219,7 @@ one_worker_serves_fast_h3_peer_while_offload_is_running :: proc(t: ^testing.T) {
 			}
 			fast := progress_h3_exchange(endpoint, roots, "/fast")
 			testing.expect_value(t, fast.error, .None)
-			testing.expect_value(t, fast.status, 200)
+			testing.expect_value(t, fast.status, .OK)
 			testing.expect_value(t, string(fast.body[:fast.body_len]), "fast")
 			testing.expect(t, !thread.is_done(client), "slow peer finished before release")
 		},

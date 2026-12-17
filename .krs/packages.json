@@ -9,6 +9,13 @@
       "hash": "b5a119ce3695d49e3606ae5397f16c4880b39e64ec57030531b8aea1c58842e5"
     },
     {
+      "name": "auth",
+      "source": "https://github.com/dvrd/auth.git",
+      "tag": "v0.3.0",
+      "commit": "3d4beb0bab1a5ab465651c5e3c61e750e5a3aff9",
+      "hash": "01427296632ecde1b9d2863a679d856f618645eec178bfc30d8bc74b608b21c1"
+    },
+    {
       "name": "aws",
       "source": "https://github.com/dvrd/aws.git",
       "tag": "v0.9.0",
@@ -25,9 +32,9 @@
     {
       "name": "kessel",
       "source": "https://github.com/dvrd/kessel.git",
-      "tag": "v0.24.0",
-      "commit": "decdf99bb041e52226ded6d5e4cec03eeeb7a414",
-      "hash": "7bdddccf9a4367783b8ee84b0ed64be360e8f3643017856210828924e24f8e71"
+      "tag": "v0.24.1",
+      "commit": "9b2131cbffd070805508a0b995029120d38df254",
+      "hash": "bd05b7b530757b13ae42840456f7e091fbdc4b023539ac4f8a74582b7e2d7a46"
     },
     {
       "name": "surf",

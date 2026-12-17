@@ -277,12 +277,21 @@ below.
   one; no per-module URL exists. A single page with no dynamic import is one
   file.
 - **Module mounts.** A `Module_Mount` is build input only. Its modules are
-  named by the mount's prefix and their path, with `.jsx` named `.js`, and
-  pages import them by that name; none has a URL, and neither have Saba's own
-  modules. A script in HTML the application handler writes itself is an
-  ordinary file, served by an asset mount or the handler, and the build does
-  not touch it.
-- **Legacy pages.** Each `.jsx` under `Page_Mount.directory` (or
+  named by the mount's prefix and their path, with `.jsx`, `.tsx` and `.ts`
+  named `.js`, and pages import them by that name; none has a URL, and
+  neither have Saba's own modules. A script in HTML the application handler
+  writes itself is an ordinary file, served by an asset mount or the handler,
+  and the build does not touch it.
+- **TypeScript.** A `.tsx` or `.ts` source has its types stripped by Kessel
+  before Saba compiles its JSX, so it behaves exactly like the same `.jsx` or
+  `.js` without types. Nothing checks the types: run `tsc --noEmit` for that.
+  `enum` and `namespace` compile to JavaScript; `import x = require()` and
+  `export =` are refused. Source maps and compile errors name lines and
+  columns in the TypeScript. A `.d.ts` file is never loaded or served. Two
+  sources that compile to the same name (`view.jsx` and `view.tsx`) refuse
+  the mount. A compiled page's `Template_Variant.source_file` may be `.tsx`;
+  `Template_Variant.source` is always JSX.
+- **Legacy pages.** Each `.jsx` or `.tsx` under `Page_Mount.directory` (or
   `Page_Mount.files`) names a route, and its module must be in a module mount
   under `Page_Mount.module_prefix`. The page's document is the shell: the
   preloads of every file its entry imports statically close the shell's
@@ -473,7 +482,8 @@ below.
   In-memory files go through what a directory's files go through: the same
   limits, content types, JSX compile, exclusions, encodings and validators,
   so a request or a build gets the same bytes. Hidden names (a `.DS_Store`
-  that `#load_directory` picked up) and `.jsx` sources in an asset mount are
+  that `#load_directory` picked up) and `.jsx`, `.tsx` and `.ts` sources in
+  an asset mount are
   skipped, as in a directory. A name no directory could hold (empty,
   absolute, a trailing slash, an empty, `.` or `..` segment, a backslash, a
   colon or a control character) or a name given twice refuses the mount.

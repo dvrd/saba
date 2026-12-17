@@ -845,8 +845,8 @@ Mount_Origin :: struct {
 	key:   string,
 }
 
-// The map of a mount module's compilation from JSX. The JSX is read again
-// from the mount; a module written as JavaScript has none.
+// The map of a mount module's compilation from JSX or TypeScript. The source
+// is read again from the mount; a module written as JavaScript has none.
 mount_input_map :: proc(
 	mount: modules.Module_Cache,
 	key, url: string,
@@ -859,27 +859,33 @@ mount_input_map :: proc(
 	if !strings.has_suffix(key, ".js") {
 		return {}, false
 	}
-	relative := fmt.tprintf("%s.jsx", key[:len(key) - len(".js")])
-	path := relative
+	stem := key[:len(key) - len(".js")]
+	relative, path: string
 	source: []u8
-	if len(mount.mount.files) > 0 {
-		found := false
-		for file in mount.mount.files {
-			if file.name == relative {
-				source, found = file.data, true
-				break
+	found := false
+	// At most one source compiles to a name: the mount refuses a collision.
+	for suffix in ([]string{".jsx", ".tsx", ".ts"}) {
+		relative = fmt.tprintf("%s%s", stem, suffix)
+		path = relative
+		if len(mount.mount.files) > 0 {
+			for file in mount.mount.files {
+				if file.name == relative {
+					source, found = file.data, true
+					break
+				}
 			}
+		} else {
+			path = fmt.tprintf("%s/%s", mount.mount.directory, relative)
+			read: assets.Read_Error
+			source, read = assets.read_limited(path, max_bytes, allocator)
+			found = read.kind == .None
 		}
-		if !found {
-			return {}, false
+		if found {
+			break
 		}
-	} else {
-		path = fmt.tprintf("%s/%s", mount.mount.directory, relative)
-		read: assets.Read_Error
-		source, read = assets.read_limited(path, max_bytes, allocator)
-		if read.kind != .None {
-			return {}, false
-		}
+	}
+	if !found {
+		return {}, false
 	}
 	compiled: jsx.Source_Map
 	if _, error := jsx.transform_jsx(string(source), path, allocator, &compiled); error.message != "" {

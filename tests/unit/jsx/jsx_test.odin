@@ -1773,3 +1773,89 @@ export default function Page() {
 	testing.expect_value(t, err.message, "")
 	testing.expectf(t, strings.contains(page.html, `<!--saba:1:start--><!--saba:1:end-->`), "%s", page.html)
 }
+
+// A .tsx source compiles as the same component written without types.
+@(test)
+jsx_typescript_compiles_as_the_same_javascript :: proc(t: ^testing.T) {
+	typed := `import type { Row } from "./rows";
+interface Props { rows: Row[]; title?: string }
+export default function List<T extends Row>(props: Props): unknown {
+  const pick = (id: number): void => select(id!);
+  return <ul class="rows" title={props.title as string}>
+    <Each of={props.rows as T[]} key="id">{(row) => <li onClick={() => pick(row().id)}>{row().label satisfies string}</li>}</Each>
+  </ul>;
+}`
+	plain := `export default function List(props) {
+  const pick = (id) => select(id);
+  return <ul class="rows" title={props.title}>
+    <Each of={props.rows} key="id">{(row) => <li onClick={() => pick(row().id)}>{row().label}</li>}</Each>
+  </ul>;
+}`
+	from_types, typed_err := transform_jsx(typed, "list.tsx", context.temp_allocator)
+	from_plain, plain_err := transform_jsx(plain, "list.jsx", context.temp_allocator)
+	testing.expect_value(t, typed_err.message, "")
+	testing.expect_value(t, plain_err.message, "")
+	// Apart from the blank lines the declarations leave, the output is the same.
+	without_blank_lines :: proc(text: string) -> string {
+		kept: [dynamic]string
+		kept.allocator = context.temp_allocator
+		for line in strings.split_lines(text, context.temp_allocator) {
+			if strings.trim_space(line) != "" {
+				append(&kept, line)
+			}
+		}
+		return strings.join(kept[:], "\n", context.temp_allocator)
+	}
+	testing.expect_value(t, without_blank_lines(from_types), without_blank_lines(from_plain))
+	testing.expect_value(t, source_language("a.TSX"), Source_Language.TypeScript)
+	testing.expect_value(t, source_language("a.ts"), Source_Language.TypeScript)
+	testing.expect_value(t, source_language("a.jsx"), Source_Language.JavaScript)
+}
+
+// A .ts module without JSX loses its types and keeps everything else.
+@(test)
+jsx_typescript_module_without_markup_is_plain_javascript :: proc(t: ^testing.T) {
+	source := "export type Id = number;\nenum Mode { A, B }\nexport const next = (id: Id): Id => id + Mode.B;\n"
+	output, err := transform_jsx(source, "ids.ts", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	testing.expect(t, !strings.contains(output, "type Id") && !strings.contains(output, ": Id"))
+	testing.expect(t, strings.contains(output, "export const next = (id) => id + Mode.B;"))
+	testing.expect(t, strings.contains(output, `["B"]`))
+	// CommonJS forms would need require and module.exports in the browser.
+	for refused in ([]string{"import fs = require('fs');\nexport const f = fs;", "const a = 1;\nexport = a;"}) {
+		_, failure := transform_jsx(refused, "common.ts", context.temp_allocator)
+		testing.expectf(t, strings.contains(failure.message, "not supported in a browser module"), "%q compiled", refused)
+		testing.expect_value(t, failure.line, 1 if strings.has_prefix(refused, "import") else 2)
+	}
+}
+
+// Source maps and diagnostics name lines and columns in the TypeScript, not in
+// the text the types were stripped from.
+@(test)
+jsx_typescript_positions_name_the_typescript_source :: proc(t: ^testing.T) {
+	source := "type Id = number;\ninterface Row { id: Id }\nexport const Item = (row: Row) => {\n  const id: Id = row.id;\n  return <b title={String(id)}>{id}</b>;\n};\n"
+	compiled: Source_Map
+	_, err := transform_jsx(source, "item.tsx", context.temp_allocator, &compiled)
+	testing.expect_value(t, err.message, "")
+	found_line, found_element := false, false
+	for entry in compiled.entries {
+		text := source[entry.source_start:]
+		if strings.has_prefix(text, "  const id: Id") {
+			found_line = entry.original_line == 3 && entry.original_column == 0
+		}
+		if strings.has_prefix(text, "<b title=") {
+			found_element = entry.original_line == 4 && entry.original_column == 9
+		}
+	}
+	testing.expect(t, found_line, "the copied line maps to line 4 of the source")
+	testing.expect(t, found_element, "the element maps to its own position")
+
+	broken := "const x: number = 1;\nexport const A = () => <div>\n  <Foo x={x}></Bar>\n</div>;\n"
+	_, failure := transform_jsx(broken, "broken.tsx", context.temp_allocator)
+	testing.expect_value(t, failure.line, 3)
+	testing.expect_value(t, failure.column, 14)
+	unbalanced := "const x: number = 1;\nexport const A = () => <div>{x as any}<b>{nope(}</b></div>;\n"
+	_, failure = transform_jsx(unbalanced, "unbalanced.tsx", context.temp_allocator)
+	testing.expect_value(t, failure.line, 2)
+	testing.expect_value(t, failure.column, 48)
+}

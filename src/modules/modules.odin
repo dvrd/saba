@@ -34,8 +34,8 @@ identity_mappings :: proc(source: string, allocator: mem.Allocator) -> string {
 }
 
 // The application's browser modules, as input to the page build. A module is
-// named by prefix plus its path in the directory, with .jsx named .js, and
-// pages import it by that name. Nothing here has a URL of its own: pages are
+// named by prefix plus its path in the directory, with .jsx, .tsx or .ts named
+// .js, and pages import it by that name. Nothing here has a URL of its own: pages are
 // served as bundles (see pages.Template_Build), and a module reaches the
 // browser only inside one.
 Module_Mount :: struct {
@@ -66,12 +66,12 @@ module_excluded :: proc(exclude: []string, relative: string) -> bool {
 		   (len(relative) > len(name) && strings.equal_fold(relative[:len(name)], name) && relative[len(name)] == '/') {
 			return true
 		}
-		// A compiled component is addressed as .js and stored as .jsx.
-		if len(name) >= 4 &&
+		// A compiled module is addressed as .js and stored as .jsx, .tsx or .ts.
+		if suffix := assets.source_suffix(name);
+		   suffix != "" &&
 		   len(relative) >= 3 &&
-		   strings.equal_fold(name[len(name) - 4:], ".jsx") &&
 		   strings.equal_fold(relative[len(relative) - 3:], ".js") &&
-		   strings.equal_fold(relative[:len(relative) - 3], name[:len(name) - 4]) {
+		   strings.equal_fold(relative[:len(relative) - 3], name[:len(name) - len(suffix)]) {
 			return true
 		}
 	}
@@ -80,7 +80,7 @@ module_excluded :: proc(exclude: []string, relative: string) -> bool {
 
 Module_Cache :: struct {
 	mount:    Module_Mount,
-	// Each module's JavaScript by its path in the mount, JSX already compiled.
+	// Each module's JavaScript by its path in the mount, JSX and TypeScript already compiled.
 	files:    map[string]string,
 	// Modules left out under isolate_failures. They still claim their name, so
 	// a collision is refused whatever the walk order.
@@ -255,8 +255,9 @@ compile_module_directory :: proc(
 			continue
 		}
 		relative := file.fullpath[len(root) + 1:]
-		is_jsx := strings.has_suffix(relative, ".jsx")
-		if (!is_jsx && !strings.has_suffix(relative, ".js")) ||
+		suffix := assets.source_suffix(relative)
+		compiled := suffix != ""
+		if (!compiled && !strings.has_suffix(relative, ".js")) ||
 		   !module_relative_ok(relative) ||
 		   module_excluded(cache.mount.exclude, relative) {
 			continue
@@ -269,12 +270,12 @@ compile_module_directory :: proc(
 		}
 
 		url := relative
-		if is_jsx {
-			url = fmt.aprintf("%s.js", relative[:len(relative) - 4], allocator = allocator)
+		if compiled {
+			url = fmt.aprintf("%s.js", relative[:len(relative) - len(suffix)], allocator = allocator)
 		}
 
 		if _, collision := cache.files[url]; collision || url in cache.left_out {
-			log.errorf("JSX output collides with an existing JavaScript file: %s", url)
+			log.errorf("Compiled output collides with another module: %s", url)
 			return false
 		}
 
@@ -294,9 +295,9 @@ compile_module_directory :: proc(
 				}
 				return false
 			}
-			// A JSX source that cannot be read fails only the pages that import
-			// it, as one that cannot compile does.
-			if is_jsx && cache.mount.isolate_failures && (read.kind == .Open_Failed || read.kind == .Read_Failed || read.kind == .Size_Changed) {
+			// A compiled source that cannot be read fails only the pages that
+			// import it, as one that cannot compile does.
+			if compiled && cache.mount.isolate_failures && (read.kind == .Open_Failed || read.kind == .Read_Failed || read.kind == .Size_Changed) {
 				log.errorf("Could not read module %s: %v %v; the module is left out", resolved, read.kind, read.io)
 				if cache.left_out == nil {
 					cache.left_out = make(map[string]bool, allocator)
@@ -308,7 +309,7 @@ compile_module_directory :: proc(
 			return false
 		}
 
-		if !store_module(cache, url, string(source), resolved, is_jsx, l, counts, allocator) {
+		if !store_module(cache, url, string(source), resolved, compiled, l, counts, allocator) {
 			return false
 		}
 	}
@@ -355,20 +356,21 @@ compile_module_files :: proc(
 			log.errorf("In-memory module name %q is not a path inside its mount", relative)
 			return false
 		}
-		is_jsx := strings.has_suffix(relative, ".jsx")
+		suffix := assets.source_suffix(relative)
+		compiled := suffix != ""
 		if skip ||
-		   (!is_jsx && !strings.has_suffix(relative, ".js")) ||
+		   (!compiled && !strings.has_suffix(relative, ".js")) ||
 		   module_excluded(cache.mount.exclude, relative) {
 			continue
 		}
 
 		url := relative
-		if is_jsx {
-			url = fmt.aprintf("%s.js", relative[:len(relative) - 4], allocator = allocator)
+		if compiled {
+			url = fmt.aprintf("%s.js", relative[:len(relative) - len(suffix)], allocator = allocator)
 		}
 
 		if _, collision := cache.files[url]; collision || url in cache.left_out {
-			log.errorf("Module %s is given more than once, or JSX output collides with JavaScript", url)
+			log.errorf("Module %s is given more than once, or compiled output collides with another module", url)
 			return false
 		}
 
@@ -386,7 +388,7 @@ compile_module_files :: proc(
 			return false
 		}
 
-		if !store_module(cache, url, string(file.data), relative, is_jsx, l, counts, allocator) {
+		if !store_module(cache, url, string(file.data), relative, compiled, l, counts, allocator) {
 			return false
 		}
 	}
@@ -394,13 +396,14 @@ compile_module_files :: proc(
 	return true
 }
 
-// Compiles one admitted source when it is JSX and keeps its representation.
-// name is where a diagnostic says the source came from.
+// Compiles one admitted source when it is JSX or TypeScript and keeps its
+// representation. name is where a diagnostic says the source came from, and
+// its suffix selects the language.
 @(private)
 store_module :: proc(
 	cache: ^Module_Cache,
 	url, source, name: string,
-	is_jsx: bool,
+	compiled: bool,
 	l: assets.Asset_Limits,
 	counts: ^assets.Asset_Counts,
 	allocator: mem.Allocator,
@@ -408,7 +411,7 @@ store_module :: proc(
 	remaining := l.max_total_bytes - counts.bytes
 	output := source
 
-	if is_jsx {
+	if compiled {
 		javascript, transform_error := transform_jsx(output, name, allocator)
 
 		if transform_error.message != "" {

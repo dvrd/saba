@@ -165,10 +165,30 @@ module_relative_ok :: proc(relative: string) -> bool {
 	return true
 }
 
-// Component sources never leave a mount. Case-insensitive volumes resolve
-// `page.JSX` to `page.jsx`, so the suffix is compared without regard to case.
-jsx_source :: proc(path: string) -> bool {
-	return len(path) >= 4 && strings.equal_fold(path[len(path) - 4:], ".jsx")
+// The suffix of a source Saba compiles to a module, addressed with .js in its
+// place: ".jsx", ".tsx" or ".ts", or "" for any other file. A ".d.ts" file
+// holds only declarations and compiles to nothing; see compiled_source.
+// Case-insensitive volumes resolve `page.JSX` to `page.jsx`, so the suffix is
+// compared without regard to case.
+source_suffix :: proc(path: string) -> string {
+	if type_declarations(path) {
+		return ""
+	}
+	for suffix in ([]string{".jsx", ".tsx", ".ts"}) {
+		if len(path) >= len(suffix) && strings.equal_fold(path[len(path) - len(suffix):], suffix) {
+			return suffix
+		}
+	}
+	return ""
+}
+
+type_declarations :: proc(path: string) -> bool {
+	return len(path) >= 5 && strings.equal_fold(path[len(path) - 5:], ".d.ts")
+}
+
+// Component and TypeScript sources, declarations included, never leave a mount.
+compiled_source :: proc(path: string) -> bool {
+	return source_suffix(path) != "" || type_declarations(path)
 }
 
 // A name in an application's in-memory file list, held to what a directory walk

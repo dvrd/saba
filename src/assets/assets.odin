@@ -30,7 +30,7 @@ serve_assets :: proc(request: ^Request, caches: []Asset_Cache, development := fa
 			continue
 		}
 		relative, decoded := net.percent_decode(request.path[len(cache.mount.prefix):], request.allocator)
-		if !decoded || !module_relative_ok(relative) || jsx_source(relative) {
+		if !decoded || !module_relative_ok(relative) || compiled_source(relative) {
 			return not_found(request), true
 		}
 
@@ -524,7 +524,7 @@ File_Stream_Config :: struct {
 }
 
 // Opt-in rooted regular-file response, independent of startup-preloaded mounts.
-// relative is decoded once here; private/dot paths and .jsx remain inaccessible.
+// relative is decoded once here; private/dot paths and compiled sources remain inaccessible.
 // Returning a stream transfers its descriptor/buffer owner to core.serve.
 serve_file_stream :: proc(request: ^Request, root, relative: string, config := File_Stream_Config{}) -> Response {
 	if request.method != .GET && request.method != .HEAD {
@@ -781,7 +781,7 @@ file_strong_tag :: proc(tag: string) -> bool {
 
 file_relative_decode :: proc(relative: string, allocator: mem.Allocator) -> (string, bool) {
 	decoded, valid := net.percent_decode(relative, allocator)
-	if !valid || !module_relative_ok(decoded) || jsx_source(decoded) {
+	if !valid || !module_relative_ok(decoded) || compiled_source(decoded) {
 		return "", false
 	}
 
@@ -889,7 +889,7 @@ serve_file :: proc(request: ^Request, path: string, content_type := "text/html; 
 Asset_Mount :: struct {
 	directory, prefix: string,
 	// Borrowed for the server's lifetime. Each name is '/'-separated and relative
-	// to the mount; see embedded_name. Hidden names and .jsx sources are skipped
+	// to the mount; see embedded_name. Hidden names and compiled sources are skipped
 	// as in a directory, and a repeated name refuses the mount. Development
 	// serves these prepared bytes too, since nothing on disk can change them.
 	files:             []Embedded_File,
@@ -1186,7 +1186,7 @@ preload_directory :: proc(
 
 		relative := file.fullpath[len(cache.mount.directory) + 1:]
 
-		if !module_relative_ok(relative) || jsx_source(relative) {
+		if !module_relative_ok(relative) || compiled_source(relative) {
 			continue
 		}
 
@@ -1318,7 +1318,7 @@ preload_files :: proc(
 			return {kind = .Outside_Mount}
 		}
 
-		if skip || jsx_source(file.name) {
+		if skip || compiled_source(file.name) {
 			continue
 		}
 

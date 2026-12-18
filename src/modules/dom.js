@@ -1512,6 +1512,44 @@ export function Status(props) {
   }));
 }
 
+// Where a form shows a refused field's message: the form's own message when
+// name is left out. It renders <output data-saba-error={name}>, which a
+// form's action fills in, with script or (in a compiled page) without it.
+export function FieldError(props) {
+  if (props.children.some((child) => !blank(child))) {
+    throw new TypeError("<FieldError> takes no children: the message comes from the action.");
+  }
+  const name = props.name ?? "";
+  if (typeof name !== "string") throw new TypeError("<FieldError name> must be a field name.");
+  return jsx("output", { "data-saba-error": name, "aria-live": "polite" });
+}
+
+// A form's action may be a server action from saba/actions: anything with a
+// url under /__saba/actions/ and a submit(form, submitter) method. The form
+// then posts to that url, and one listener on the document hands its
+// submissions to the action, unless a handler of the form's own prevented
+// them first.
+const formActions = new Map();
+
+function formAction(value) {
+  if (typeof value !== "function" || typeof value.url !== "string" || typeof value.submit !== "function" ||
+      !value.url.startsWith("/__saba/actions/")) return null;
+  if (!formActions.size) document.addEventListener("submit", submitAction);
+  formActions.set(value.url, value);
+  return value.url;
+}
+
+function submitAction(event) {
+  const form = event.target;
+  if (event.defaultPrevented || !(form instanceof HTMLFormElement)) return;
+  const submitter = event.submitter;
+  const target = submitter?.hasAttribute("formaction") ? submitter.getAttribute("formaction") : form.getAttribute("action");
+  const action = formActions.get(target);
+  if (!action) return;
+  event.preventDefault();
+  action.submit(form, submitter);
+}
+
 // Repeats its one child function for each item, keyed so that a row whose key
 // stays keeps its DOM, focus and local state. key is a property name or a
 // function of the item. The row function receives the item as an accessor.
@@ -2069,6 +2107,10 @@ function scriptURL(text) {
 export function checkedAttribute(name, value, tag = "") {
   if (value?.type === trustedType) return value.value;
   const key = name.toLowerCase();
+  if ((key === "action" || key === "formaction") && typeof value === "function") {
+    const url = formAction(value);
+    if (url) return url;
+  }
   // Anything but an absent or boolean value is written as its string.
   if (key === "srcdoc" && value != null && typeof value !== "boolean") {
     throw new TypeError("srcdoc is markup. Pass trusted(markup) if its source is trusted.");
@@ -2117,6 +2159,10 @@ function writeAttribute(node, name, value, previous) {
   }
   if (name === "className") name = "class";
   if (name === "htmlFor") name = "for";
+  if (name === "action" && node.localName === "form" && typeof value === "function" && formAction(value)) {
+    node.setAttribute("method", "post");
+    node.setAttribute("data-saba-form", value.actionName ?? "");
+  }
   value = checkedAttribute(name, value, node.localName);
   if (node.namespaceURI === html && liveProperties.has(name) && name in node) {
     const desired = name === "value" ? String(value ?? "") : Boolean(value);

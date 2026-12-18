@@ -1859,3 +1859,38 @@ jsx_typescript_positions_name_the_typescript_source :: proc(t: ^testing.T) {
 	testing.expect_value(t, failure.line, 2)
 	testing.expect_value(t, failure.column, 48)
 }
+
+// A form whose action is a server action, and its error slots, are written
+// into the page so they work before (or without) any script.
+@(test)
+jsx_writes_action_forms_into_the_page :: proc(t: ^testing.T) {
+	source := `import {FieldError as Problem, signal} from "saba";
+import {renameNote as rename} from "saba/actions";
+const other = () => {};
+export default function Page() {
+  const title = signal("");
+  return <main>
+    <form action={rename} class="note">
+      <label>Title <input name="title" value={title()} /></label>
+      <Problem name="title" />
+      <Problem />
+      <button>Save</button>
+    </form>
+    <form action={other}><Problem name={"dynamic"} /></form>
+  </main>
+}`
+	page, err := compile_page_template(source, "page.jsx", context.temp_allocator)
+	testing.expect_value(t, err.message, "")
+	testing.expect(t, page.supported)
+	for want in ([]string {
+			`method="post" action="/__saba/actions/renameNote" data-saba-form="renameNote" class="note">`,
+			`data-saba-error="title" aria-live="polite"></output>`,
+			`data-saba-error="" aria-live="polite"></output>`,
+			`<input data-saba-node=`,
+		}) {
+		testing.expectf(t, strings.contains(page.html, want), "%q is missing from\n%s", want, page.html)
+	}
+	testing.expect_value(t, strings.count(page.html, "data-saba-form="), 1)
+	testing.expect_value(t, strings.count(page.html, "data-saba-error="), 2)
+	testing.expect(t, strings.contains(page.javascript, `"action": (rename)`), "the form's action no longer reaches the runtime")
+}

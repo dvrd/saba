@@ -164,8 +164,10 @@ call_action :: proc(
 		allocator = allocator,
 		version   = "HTTP/1.1",
 	}
-	headers := make([]core.Header, 1, allocator)
+	// Calls from script, as saba/actions sends them.
+	headers := make([]core.Header, 2, allocator)
 	headers[0] = {"Content-Type", content_type}
+	headers[1] = {"Saba-Action", "1"}
 	request.headers = headers
 	request.body = transmute([]u8)body
 	request.has_content_length = true
@@ -249,4 +251,118 @@ rejected_answers_escape_their_text :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, json.unmarshal(body, &value, allocator = context.temp_allocator) == nil)
 	testing.expect_value(t, value.message, "</script>\n")
+}
+
+PAGE :: `<!doctype html><body><form data-saba-node="1" method="post" action="/__saba/actions/placeOrder" data-saba-form="placeOrder">` +
+	`<input data-saba-node="2" name="title" value="old">` +
+	`<output data-saba-node="3" data-saba-error="title" aria-live="polite"></output>` +
+	`<input data-saba-node="4" type="password" name="secret">` +
+	`<input data-saba-node="5" type="checkbox" name="urgent">` +
+	`<input data-saba-node="6" name="count">` +
+	`<output data-saba-node="7" data-saba-error="" aria-live="polite"></output>` +
+	`</form><input name="title"></body>`
+
+@(test)
+a_refused_native_form_is_written_back_into_its_page :: proc(t: ^testing.T) {
+	body := "title=%3Cb%3E%22x%22&secret=hunter2&urgent=on&count=many"
+	refused := Rejected {
+		status = .Unprocessable_Content,
+		code   = "invalid",
+		fields = {{"title", "Too <short>"}, {"count", "Enter a whole number"}},
+	}
+	filled, ok := fill_page(PAGE, "placeOrder", "/orders/new", body, refused, context.temp_allocator)
+	testing.expect(t, ok)
+	for want in ([]string {
+			`<form data-saba-node="1" method="post" data-saba-form="placeOrder" action="/__saba/actions/placeOrder?from=%2Forders%2Fnew">`,
+			`<input data-saba-node="2" name="title" value="&lt;b&gt;&quot;x&quot;" aria-invalid="true">`,
+			`data-saba-error="title" aria-live="polite">Too &lt;short&gt;</output>`,
+			`<input data-saba-node="4" type="password" name="secret">`,
+			`<input data-saba-node="5" type="checkbox" name="urgent" checked="">`,
+			`<input data-saba-node="6" name="count" value="many" aria-invalid="true">`,
+			`data-saba-error="" aria-live="polite">Enter a whole number</output>`,
+			`</form><input name="title"></body>`,
+		}) {
+		testing.expectf(t, strings.contains(filled, want), "%q is missing from\n%s", want, filled)
+	}
+	testing.expect(t, !strings.contains(filled, "hunter2"), "a password was written back")
+	_, other := fill_page(PAGE, "deleteEverything", "/orders/new", body, refused, context.temp_allocator)
+	testing.expect(t, !other)
+	general, _ := fill_page(PAGE, "placeOrder", "/orders/new", "", reject(.Conflict, "too_many", "That is more than we hold"), context.temp_allocator)
+	testing.expect(t, strings.contains(general, `data-saba-error="" aria-live="polite">That is more than we hold</output>`))
+}
+
+@(test)
+a_native_form_is_answered_as_a_browser_expects :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	actions := Actions{list = {action("placeOrder", place)}}
+	render :: proc(_: rawptr, request: ^core.Request, path: string, allocator: mem.Allocator) -> ([]u8, bool) {
+		if path != "/orders/new" || core.header_value(request, "Cookie") != "session=1" {
+			return nil, false
+		}
+		return transmute([]u8)strings.clone(PAGE, allocator), true
+	}
+	post :: proc(
+		actions: ^Actions,
+		body, referer: string,
+		render: Page_Renderer,
+		allocator: mem.Allocator,
+		query := "",
+	) -> core.Response {
+		request := core.Request {
+			method    = .POST,
+			path      = "/__saba/actions/placeOrder",
+			allocator = allocator,
+		}
+		request.authority = "shop.test"
+		request.query = query
+		headers := make([dynamic]core.Header, allocator)
+		append(&headers, core.Header{"Content-Type", "application/x-www-form-urlencoded"}, core.Header{"Cookie", "session=1"})
+		if referer != "" {
+			append(&headers, core.Header{"Referer", referer})
+		}
+		request.headers = headers[:]
+		request.body = transmute([]u8)body
+		response, _ := serve_action(&request, actions, render)
+		return response
+	}
+	page := Page_Renderer{nil, render}
+
+	done := post(&actions, "title=Desk", "https://shop.test/orders/new?from=menu#top", page, allocator)
+	testing.expect_value(t, done.status, core.HTTP_Status.See_Other)
+	testing.expect_value(t, field_value(done, "Location"), "/orders/new?from=menu")
+	home := post(&actions, "title=Desk", "https://elsewhere.test/orders/new", page, allocator)
+	testing.expect_value(t, field_value(home, "Location"), "/")
+	// Sent again from a refused page, whose address is the action's.
+	named := post(&actions, "title=Desk", "https://shop.test/__saba/actions/placeOrder", page, allocator, "from=%2Forders%2Fnew")
+	testing.expect_value(t, field_value(named, "Location"), "/orders/new")
+	for from in ([]string{"from=%2F%2Fevil.test", "from=%2F%09%2Fevil.test", "from=%2F%5Cevil.test", "from=https%3A%2F%2Fevil.test"}) {
+		escaped := post(&actions, "title=Desk", "", page, allocator, from)
+		testing.expectf(t, field_value(escaped, "Location") == "/", "%s led to %q", from, field_value(escaped, "Location"))
+	}
+
+	again := post(&actions, "title=", "https://shop.test/orders/new", page, allocator)
+	testing.expect_value(t, again.status, core.HTTP_Status.Unprocessable_Content)
+	testing.expect_value(t, field_value(again, "Content-Type"), "text/html; charset=utf-8")
+	testing.expect(t, strings.contains(string(again.body), `>Give the order a title</output>`))
+	testing.expect(t, strings.contains(string(again.body), `action="/__saba/actions/placeOrder?from=%2Forders%2Fnew">`))
+	decoded := post(&actions, "title=x&count=many", "https://shop.test/orders/new", page, allocator)
+	testing.expect(t, strings.contains(string(decoded.body), `name="count" value="many" aria-invalid="true">`))
+
+	// No page to show: the rejection is answered in JSON.
+	unknown := post(&actions, "title=", "https://shop.test/elsewhere", page, allocator)
+	testing.expect_value(t, field_value(unknown, "Content-Type"), "application/json")
+	testing.expect_value(t, string(unknown.body), `{"error":"invalid","fields":{"title":"Give the order a title"}}`)
+}
+
+@(private)
+field_value :: proc(response: core.Response, name: string) -> string {
+	for header in response.headers {
+		if strings.equal_fold(header.name, name) {
+			return header.value
+		}
+	}
+	return ""
 }

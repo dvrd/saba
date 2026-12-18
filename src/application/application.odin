@@ -358,7 +358,7 @@ builtin_response :: proc(state: ^State, request: ^core.Request) -> (core.Respons
 	// Actions answer every method under their path, so a GET is told to POST.
 	if len(state.config.actions.list) > 0 && strings.has_prefix(request.path, actions_api.ACTIONS_PATH) {
 		_ = core.match_route(request, request.method, "/__saba/actions/:name")
-		return actions_api.serve_action(request, &state.config.actions)
+		return actions_api.serve_action(request, &state.config.actions, {state, action_page})
 	}
 	// Saba owns GET and HEAD under /__saba/, the error reports above and the
 	// actions. Every other method there belongs to the application handler.
@@ -377,6 +377,19 @@ builtin_response :: proc(state: ^State, request: ^core.Request) -> (core.Respons
 		return response, true
 	}
 	return page_response(state, request, false)
+}
+
+// The page a form was sent from, for an action to show again with its values
+// and messages when no script ran.
+action_page :: proc(data: rawptr, request: ^core.Request, path: string, allocator: mem.Allocator) -> ([]u8, bool) {
+	state := cast(^State)data
+	if !has_pages(state.config) {
+		return nil, false
+	}
+	reloadable := state.config.development
+	if reloadable { sync.rw_mutex_shared_lock(&state.page_lock) }
+	defer if reloadable { sync.rw_mutex_shared_unlock(&state.page_lock) }
+	return pages_api.page_document(request, state.pages, path, allocator)
 }
 
 // Production builds live for the server's lifetime. A development rebuild runs

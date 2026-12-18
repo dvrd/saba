@@ -451,6 +451,43 @@ below.
   `Maybe`, slices, fixed arrays and other such structs. A page importing a
   name that is not declared fails the build. `types_file` writes TypeScript
   declarations for `saba/actions` there at startup, for editors and `tsc`.
+- **Forms.** A form whose `action` is an imported action posts to it:
+
+  ```jsx
+  import { FieldError } from "saba";
+  import { renameNote } from "saba/actions";
+
+  <form action={renameNote} onResult={(event) => event.detail /* the result */}>
+    <input name="title" />
+    <FieldError name="title" />
+    <FieldError />
+    <button>Save</button>
+  </form>
+  ```
+
+  The fields are sent as a urlencoded form (dotted names for nested structs,
+  repeated names for slices). `<FieldError name>` renders `<output
+  data-saba-error>` for that field's message, and `<FieldError />` for the
+  rejection's own message and any field without a slot. With script, the
+  runtime sends the form with `Saba-Action`. While the form waits for the
+  answer it is `aria-busy`, and a second submission is ignored. Messages are
+  then written into the slots and refused fields get `aria-invalid`. A form
+  that succeeded is reset. A `result` event follows, whose `detail` is the
+  result. A submit handler that calls `preventDefault()` keeps the form from
+  being sent.
+
+  In a compiled page the form and its slots are in the served document, so
+  the form also works when no script runs. The browser posts it without
+  `Saba-Action`, and the server answers like a classic form endpoint:
+  - Success is a 303 back to the page (the same-origin `Referer`, or `/`).
+  - A refusal answers with the rejection's status and the page again, with
+    the submitted values (never passwords or files) and the messages written
+    into the first form of that action.
+  - If that page cannot be shown, the refusal is answered in JSON.
+
+  Only an import named directly in `action={...}`, and `<FieldError>` with a
+  literal name, are written into the page. A legacy page renders in the
+  browser, so its forms need script.
 - **Server data.** `createDataCache({load, groupOf, ...})` in `/__saba/data.js`
   is one cache per signed-in session. `load(key, signal)` returns an http
   result, the value, or throws; a 401 closes the cache and a 403 or 404 denies

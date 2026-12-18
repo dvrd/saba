@@ -119,6 +119,9 @@ rename_note :: proc(call: ^actions.Call, input: Note) -> actions.Outcome(Renamed
 	if input.title == "" {
 		return actions.invalid("title", "Give the note a title")
 	}
+	if strings.has_prefix(input.title, "taken") {
+		return actions.invalid("title", "That title is taken")
+	}
 	return Renamed_Note{title = strings.concatenate({input.title, "!"}, call.allocator), caller = call.caller}
 }
 Count :: struct {

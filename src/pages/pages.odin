@@ -224,6 +224,48 @@ serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: 
 	return serve_document(request, doc, development), true
 }
 
+// The built document of the compiled page at path, as serve_prepared_pages
+// would choose it for request (its authorize and language hooks run with
+// request's headers), uncompressed and copied into allocator. False when no
+// built page matches, the page failed to build, or authorize refuses.
+page_document :: proc(request: ^Request, cache: Page_Cache, path: string, allocator: mem.Allocator) -> ([]u8, bool) {
+	view := request^
+	view.method = .GET
+	view.path = path
+	view.body = nil
+	decoded, readable := document_path(path, request.allocator)
+	if !readable {
+		return nil, false
+	}
+	pattern, found := matched_page(cache, &view, decoded)
+	if !found {
+		return nil, false
+	}
+	doc, built := cache.build.documents[pattern]
+	if !built || doc.failed {
+		return nil, false
+	}
+	if authorize := doc.config.authorize; authorize != nil {
+		denial, allowed := authorize(doc.config.data, &view)
+		if !allowed {
+			core.discard_response(&denial)
+			return nil, false
+		}
+	}
+	lang := doc.config.variants[0].language
+	if select_language := doc.config.language; select_language != nil {
+		if selected := select_language(doc.config.data, &view); selected in doc.variants {
+			lang = selected
+		}
+	}
+	rep, has := doc.variants[lang]
+	if !has || len(rep.body) == 0 {
+		return nil, false
+	}
+	copied, failure := slice.clone(rep.body, allocator)
+	return copied, failure == nil
+}
+
 page_attribute :: proc(value: string, allocator: mem.Allocator) -> string {
 	result := value
 

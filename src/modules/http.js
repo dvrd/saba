@@ -91,14 +91,74 @@ export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIME
 // A server action by name, as "saba/actions" exports it. Calling it sends the
 // input as JSON to /__saba/actions/<name> and returns the results send()
 // returns: ok with the action's output, or rejected with its code, message and
-// fields ({name: message} for each input field it refused). The function also
-// carries url and actionName, which <Form> reads.
+// fields ({name: message} for each input field it refused).
+//
+// Given as a form's action (<form action={renameNote}>), the form posts to the
+// action without script, and with script the runtime calls submit() instead.
 export function action(name) {
   const url = "/__saba/actions/" + name;
   const call = (input = {}, options = {}) =>
     send("POST", url, input, { ...options, headers: { ...options.headers, "Saba-Action": "1" } });
-  Object.defineProperties(call, { url: { value: url }, actionName: { value: name } });
+  Object.defineProperties(call, {
+    url: { value: url },
+    actionName: { value: name },
+    submit: { value: (form, submitter) => submitForm(call, form, submitter) },
+  });
   return Object.freeze(call);
+}
+
+// Sends the form's fields as the browser would, then writes the outcome into
+// it as the server does for a form sent without script: each <FieldError
+// name> shows its field's message and the field is marked aria-invalid; the
+// form's own <FieldError> shows the rest. A form that succeeded is reset. The
+// form then gets a "result" event whose detail is the result. One submission
+// runs at a time: the form is aria-busy until it is answered.
+async function submitForm(call, form, submitter) {
+  if (form.getAttribute("aria-busy") === "true") return;
+  const body = new URLSearchParams();
+  for (const [key, value] of new FormData(form, submitter)) {
+    if (typeof value === "string") body.append(key, value);
+  }
+  form.setAttribute("aria-busy", "true");
+  let result;
+  try {
+    result = await call(body);
+  } finally {
+    form.removeAttribute("aria-busy");
+  }
+  showResult(form, result);
+  if (result.status === "ok") form.reset();
+  form.dispatchEvent(new CustomEvent("result", { detail: result }));
+}
+
+function showResult(form, result) {
+  const slots = new Map();
+  for (const slot of form.querySelectorAll("[data-saba-error]")) {
+    if (slot.closest("form") !== form) continue;
+    slot.textContent = "";
+    slots.set(slot.getAttribute("data-saba-error"), slot);
+  }
+  for (const element of form.elements) {
+    if (element.hasAttribute("aria-invalid")) element.removeAttribute("aria-invalid");
+  }
+  if (result.status === "ok" || result.status === "cancelled") return;
+  const fields = (result.status === "rejected" && result.fields) || {};
+  const rest = [];
+  let first = null;
+  for (const [name, message] of Object.entries(fields)) {
+    const slot = name !== "" && slots.get(name);
+    if (slot) slot.textContent = message;
+    else rest.push(message);
+    const element = form.elements.namedItem(name);
+    for (const field of element instanceof RadioNodeList ? element : element ? [element] : []) {
+      field.setAttribute("aria-invalid", "true");
+      first ??= field;
+    }
+  }
+  const general = Object.keys(fields).length ? result.message ?? "" : messageFor(result);
+  const own = [general, ...rest].filter(Boolean).join(" ");
+  if (slots.has("")) slots.get("").textContent = own;
+  first?.focus();
 }
 
 // A sentence for the user. messages maps a server error code (the JSON body's

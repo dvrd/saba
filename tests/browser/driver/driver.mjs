@@ -9,17 +9,22 @@
 //     reports to the fixture server itself. Ends after SECONDS or on SIGTERM.
 //   node tests/browsers/driver.mjs ENGINE probe
 //     Prints the browser build's version, or skips.
+//   node tests/browsers/driver.mjs ENGINE forms URL [SECONDS [CHROMIUM]]
+//     Sends the form at URL with script and again without, and prints what
+//     the page showed as JSON (see forms_test.odin).
 //
-// ENGINE is firefox or webkit. Exits with 77 and a one-line reason when
+// ENGINE is firefox or webkit, or chromium for forms, with CHROMIUM naming the
+// browser to launch. Exits with 77 and a one-line reason when
 // Playwright or the engine's browser build is not installed.
 // PLAYWRIGHT_PATH can name a Playwright package outside tests/browsers.
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const SKIP = 77;
-const [engine, mode, url, seconds = "30"] = process.argv.slice(2);
-if (!["firefox", "webkit"].includes(engine) || !["dump", "navigate", "probe"].includes(mode) || (!url && mode !== "probe")) {
-  console.error("usage: driver.mjs firefox|webkit dump|navigate|probe [URL [SECONDS]]");
+const [engine, mode, url, seconds = "30", chromium] = process.argv.slice(2);
+const engines = mode === "forms" ? ["chromium", "firefox", "webkit"] : ["firefox", "webkit"];
+if (!engines.includes(engine) || !["dump", "navigate", "probe", "forms"].includes(mode) || (!url && mode !== "probe")) {
+  console.error("usage: driver.mjs firefox|webkit dump|navigate|probe|forms [URL [SECONDS [CHROMIUM]]]");
   process.exit(2);
 }
 
@@ -31,7 +36,7 @@ try {
   process.exit(SKIP);
 }
 const type = playwright[engine];
-if (!existsSync(type.executablePath())) {
+if (engine !== "chromium" && !existsSync(type.executablePath())) {
   console.log(`SKIP: Playwright's ${engine} build is missing. Run npx playwright install ${engine} in tests/browsers.`);
   process.exit(SKIP);
 }
@@ -42,6 +47,7 @@ const deadline = Number(seconds) * 1000;
 // never restores a page from its back/forward cache (see browser_test.odin).
 const browser = await type.launch({
   headless: true,
+  executablePath: engine === "chromium" ? chromium : undefined,
   firefoxUserPrefs: engine === "firefox" ? { "fission.bfcacheInParent": true } : undefined,
 });
 let closing = false;
@@ -57,6 +63,10 @@ process.on("SIGINT", () => close(130));
 try {
   if (mode === "probe") {
     console.log(browser.version());
+    await close(0);
+  }
+  if (mode === "forms") {
+    process.stdout.write(JSON.stringify(await sendForms(url, deadline)));
     await close(0);
   }
   const page = await browser.newPage();
@@ -78,4 +88,60 @@ try {
 } catch (error) {
   console.error(error.stack || String(error));
   await close(1);
+}
+
+// The note form (tests/fixtures/ui/note.jsx): refused, then saved, once with
+// script and once without.
+async function sendForms(url, timeout) {
+  const report = {};
+  const slot = (page, name) => page.textContent(`[data-saba-error="${name}"]`);
+  {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(timeout);
+    page.on("pageerror", error => console.error(`page error: ${error.stack || error}`));
+    await page.goto(url);
+    await page.waitForSelector("[data-saba-host]:not([data-saba-pending])", { state: "attached" });
+    await page.fill("input[name=title]", "");
+    await page.click("button");
+    await page.waitForFunction(() => document.querySelector('[data-saba-error="title"]').textContent !== "");
+    report.script = {
+      refused: await slot(page, "title"),
+      invalid: await page.getAttribute("input[name=title]", "aria-invalid"),
+      url: new URL(page.url()).pathname,
+    };
+    await page.fill("input[name=title]", "Plan");
+    await page.click("button");
+    await page.waitForFunction(() => document.getElementById("saved").textContent !== "");
+    Object.assign(report.script, {
+      saved: await page.textContent("#saved"),
+      cleared: await slot(page, "title"),
+      value: await page.inputValue("input[name=title]"),
+      valid: await page.getAttribute("input[name=title]", "aria-invalid"),
+    });
+    await page.close();
+  }
+  {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    page.setDefaultTimeout(timeout);
+    await page.goto(url);
+    await page.fill("input[name=title]", "taken <b>");
+    const [refused] = await Promise.all([page.waitForNavigation(), page.click("button")]);
+    report.native = {
+      status: refused.status(),
+      refused: await slot(page, "title"),
+      value: await page.inputValue("input[name=title]"),
+      invalid: await page.getAttribute("input[name=title]", "aria-invalid"),
+    };
+    await page.fill("input[name=title]", "Plan");
+    const [saved] = await Promise.all([page.waitForNavigation(), page.click("button")]);
+    const posted = saved.request().redirectedFrom();
+    Object.assign(report.native, {
+      redirect: posted ? (await posted.response())?.status() ?? 0 : 0,
+      url: new URL(page.url()).pathname,
+      afterValue: await page.inputValue("input[name=title]"),
+    });
+    await context.close();
+  }
+  return report;
 }

@@ -335,7 +335,7 @@ const operations = [
         1,
         "Component declaration",
         "A component is an ordinary function. Saba calls it once per instance, inside a new scope, and expects it to return a DOM node.",
-        "src/modules/dom.js:1232",
+        "src/modules/dom.js:2260",
         "component = Inbox",
         "function Inbox() {"
       ],
@@ -344,7 +344,7 @@ const operations = [
         2,
         "Initial value",
         "signal(0) returns a reader function. unread() reads the count and unread.set(n) writes it.",
-        "src/modules/dom.js:332",
+        "src/modules/dom.js:578",
         "unread = 0",
         "const unread = signal(0);"
       ],
@@ -353,7 +353,7 @@ const operations = [
         3,
         "Fixed heading",
         "Text written directly in JSX is known at build time. In a compiled page template it goes straight into the HTML.",
-        "src/jsx/template.odin:620",
+        "src/jsx/template.odin:706",
         "heading = \"Inbox\"",
         "\u003ch1>Inbox\u003c/h1>"
       ],
@@ -362,7 +362,7 @@ const operations = [
         3,
         "Count expression",
         "unread() is a call, so it is outside the one-shot grammar. The compiler wraps it in a binding descriptor; when the binding runs in the browser, the read subscribes it to unread.",
-        "src/jsx/jsx.odin:766",
+        "src/jsx/jsx.odin:823",
         "hole = unread()",
         "\u003coutput>{unread()}\u003c/output>"
       ]
@@ -406,7 +406,7 @@ const operations = [
         1,
         "Module text",
         "compile_module opens one Kessel parse job for the file in JSX module mode, then runs the parser and the checker.",
-        "src/jsx/jsx.odin:461",
+        "src/jsx/jsx.odin:517",
         "module = Inbox.jsx",
         "k.parse_job_run(&job)"
       ],
@@ -415,7 +415,7 @@ const operations = [
         2,
         "Syntax tree",
         "With no parser errors the program is available. A parser error would stop the build with its message at its source position.",
-        "src/jsx/jsx.odin:481",
+        "src/jsx/jsx.odin:537",
         "parser errors = 0",
         "visit_tree(job.program.body, &nodes, nil, advice = &advice, guard = &guard)"
       ],
@@ -424,7 +424,7 @@ const operations = [
         3,
         "Count names",
         "The template extractor records top-level components and counts every declaration and reference of each name. Title is declared twice.",
-        "src/jsx/template.odin:231",
+        "src/jsx/template.odin:275",
         "names[\"Title\"] = 2",
         "visit_tree(program.body, nil, nil, &b.names)"
       ],
@@ -433,7 +433,7 @@ const operations = [
         4,
         "Leave it to the browser",
         "A component expands only when its name appears exactly once. Without scope analysis Title is ambiguous, so \u003cTitle/> becomes an empty range and the browser builds the inner Title, which shows Inbox.",
-        "src/jsx/template.odin:635",
+        "src/jsx/template.odin:736",
         "\u003cTitle/> → browser-owned range",
         "\u003c!--saba:1:start-->\u003c!--saba:1:end-->"
       ]
@@ -486,7 +486,7 @@ const operations = [
         1,
         "Read the holes",
         "For each hole the emitter walks its expression, noting any await or yield, and then decides how to emit it.",
-        "src/jsx/jsx.odin:757",
+        "src/jsx/jsx.odin:814",
         "literal · tag · callback · await",
         "\u003cp>{\"Inbox\"}\u003c/p>  \u003cp>{label`unread`}\u003c/p>"
       ],
@@ -495,7 +495,7 @@ const operations = [
         2,
         "Literal child",
         "A primitive literal is in the one-shot grammar. Its value is emitted in place, with no binding.",
-        "src/jsx/jsx.odin:730",
+        "src/jsx/jsx.odin:787",
         "string value",
         "__saba_jsx(\"p\", {}, (\"Inbox\"))"
       ],
@@ -504,7 +504,7 @@ const operations = [
         3,
         "Tagged template",
         "A tagged template is outside the one-shot grammar. The compiler wraps it in a private binding descriptor, so the tag runs in the browser while the binding tracks reads.",
-        "src/jsx/jsx.odin:823",
+        "src/jsx/jsx.odin:880",
         "binding descriptor",
         "__saba_jsx(\"p\", {}, __saba_binding(() => (label`unread`)))"
       ],
@@ -513,7 +513,7 @@ const operations = [
         4,
         "Track the tag",
         "The tag reads unread while its binding runs. Later writes to unread run the binding again and update the same range.",
-        "src/modules/dom.js:687",
+        "src/modules/dom.js:1248",
         "count 2 → 3 · same range",
         "unread.set(3)"
       ],
@@ -522,7 +522,7 @@ const operations = [
         2,
         "Pass a callback",
         "A bare identifier is one-shot, so a prop keeps the function itself. The child decides when to call it. The same function placed directly in a DOM child is rejected with a TypeError.",
-        "src/modules/dom.js:588",
+        "src/modules/dom.js:1133",
         "formatter calls = 0",
         "__saba_jsx(List, {\"format\": (format),})"
       ],
@@ -531,7 +531,7 @@ const operations = [
         3,
         "Keep await",
         "An await in a hole makes it a snapshot. The awaited value is emitted where the author wrote it, so the loader runs once.",
-        "src/jsx/jsx.odin:651",
+        "src/jsx/jsx.odin:708",
         "one awaited snapshot",
         "async function row() { return __saba_jsx(\"p\", {}, (await loadLabel())) }"
       ],
@@ -540,7 +540,7 @@ const operations = [
         0,
         "Reject yield",
         "A yield inside a hole stops the build with a diagnostic at the yield. Assigning the resumed value first keeps its order.",
-        "src/jsx/jsx.odin:764",
+        "src/jsx/jsx.odin:821",
         "diagnostic at the yield",
         "function* row() { const text = yield next(); return \u003cp>{text}\u003c/p> }"
       ]
@@ -592,7 +592,7 @@ const operations = [
         1,
         "Reader function",
         "label() is a call, outside the one-shot grammar. The compiler emits a binding descriptor whose reader runs in the browser.",
-        "src/jsx/jsx.odin:766",
+        "src/jsx/jsx.odin:823",
         "reader = () => label()",
         "__saba_jsx(\"p\", {}, __saba_binding(() => (label())))"
       ],
@@ -601,7 +601,7 @@ const operations = [
         2,
         "Tracked call",
         "When the paragraph is built, the runtime subscribes the reader. Running it makes the binding the active computation and enters the imported function.",
-        "src/modules/dom.js:687",
+        "src/modules/dom.js:1248",
         "label invoked once",
         "const value = label()"
       ],
@@ -610,7 +610,7 @@ const operations = [
         3,
         "Signal read",
         "The helper reads the signal while the binding is tracking. The signal records the binding as a reader and returns 2.",
-        "src/modules/dom.js:140",
+        "src/modules/dom.js:299",
         "reader = count binding; value = 2",
         "const n = unread()"
       ],
@@ -628,7 +628,7 @@ const operations = [
         4,
         "Text update",
         "The binding writes the characters into its text node. A later write to unread reaches this binding.",
-        "src/modules/dom.js:707",
+        "src/modules/dom.js:1277",
         "count text = \"2 unread\"",
         "text.data = value"
       ]
@@ -674,7 +674,7 @@ const operations = [
         1,
         "Known structure",
         "The default export returns article, h2 and p, which the extractor accepts in this nesting. Each element gets a data-saba-node number; the instance root also gets data-saba-instance.",
-        "src/jsx/template.odin:584",
+        "src/jsx/template.odin:662",
         "article → h2, p",
         "\u003carticle data-saba-node=\"0\" data-saba-instance=\"0\">"
       ],
@@ -683,7 +683,7 @@ const operations = [
         2,
         "Constant text",
         "The string literal in the heading is known at build time, so its escaped characters go straight into the h2.",
-        "src/jsx/template.odin:652",
+        "src/jsx/template.odin:753",
         "h2 = \"Inbox\"",
         "\u003ch2 data-saba-node=\"1\">Inbox\u003c/h2>"
       ],
@@ -692,7 +692,7 @@ const operations = [
         3,
         "Addressable range",
         "label() is only known in the browser. The extractor reserves a pair of comment markers numbered within this instance; a second instance can reuse the same local numbers.",
-        "src/jsx/template.odin:666",
+        "src/jsx/template.odin:767",
         "instance 0 · range 3",
         "\u003cp data-saba-node=\"2\">\u003c!--saba:3:start-->\u003c!--saba:3:end-->\u003c/p>"
       ],
@@ -701,7 +701,7 @@ const operations = [
         4,
         "Template bytes",
         "The page build writes the HTML into the document inside the waiting host, and the module exports __sabaAttach with the target manifest.",
-        "src/pages/build.odin:515",
+        "src/pages/build.odin:558",
         "document + attach module",
         "export function __sabaAttach(host, props) { … }"
       ]
@@ -754,7 +754,7 @@ const operations = [
         1,
         "Sole child",
         "The hole is the only child of an intrinsic element, so a single text node can stand in for it.",
-        "src/jsx/jsx.odin:877",
+        "src/jsx/jsx.odin:938",
         "sole intrinsic child",
         "\u003ch1>{\"Inbox: \" + count()}\u003c/h1>"
       ],
@@ -763,7 +763,7 @@ const operations = [
         1,
         "Always a string",
         "A + with a string literal operand always produces a string, so the compiler picks the text-only binding.",
-        "src/jsx/jsx.odin:820",
+        "src/jsx/jsx.odin:877",
         "produces_string = true",
         "produces_string(hole.expr)"
       ],
@@ -772,7 +772,7 @@ const operations = [
         2,
         "Emit textBinding",
         "The emitted call wraps the author's expression unchanged in a textBinding reader.",
-        "src/jsx/jsx.odin:821",
+        "src/jsx/jsx.odin:878",
         "helper = textBinding",
         "__saba_jsx(\"h1\", {}, __saba_textBinding(() => (\"Inbox: \" + count())))"
       ],
@@ -781,7 +781,7 @@ const operations = [
         3,
         "One text node",
         "In the browser the binding owns one Text node with no comment markers and writes only its data.",
-        "src/modules/dom.js:637",
+        "src/modules/dom.js:1186",
         "h1 → Text \"Inbox: 3\"",
         "text.data = value"
       ]
@@ -827,7 +827,7 @@ const operations = [
         1,
         "Attribute expression",
         "The emitter reads the attribute name and the expression between its braces.",
-        "src/jsx/jsx.odin:1017",
+        "src/jsx/jsx.odin:1078",
         "attribute = aria-expanded",
         "aria-expanded={open()}"
       ],
@@ -836,7 +836,7 @@ const operations = [
         2,
         "Binding value",
         "open() is a call, so the attribute value becomes a binding descriptor. The label stays a plain child.",
-        "src/jsx/jsx.odin:1087",
+        "src/jsx/jsx.odin:1148",
         "value = binding",
         "{\"aria-expanded\": __saba_binding(() => (open())),}"
       ],
@@ -845,7 +845,7 @@ const operations = [
         3,
         "Attribute writer",
         "The runtime subscribes the binding to this button and writes through writeAttribute. aria-* values are written as strings, so false becomes \"false\".",
-        "src/modules/dom.js:1172",
+        "src/modules/dom.js:2174",
         "writer = setAttribute",
         "attachAttribute(button, \"aria-expanded\", binding)"
       ],
@@ -854,7 +854,7 @@ const operations = [
         4,
         "First browser value",
         "The first run reads false and sets the attribute on the button.",
-        "src/modules/dom.js:1180",
+        "src/modules/dom.js:2182",
         "aria-expanded = \"false\"",
         "button.setAttribute(\"aria-expanded\", \"false\")"
       ],
@@ -863,7 +863,7 @@ const operations = [
         4,
         "Changed attribute",
         "A later write to open runs the same binding again. The button stays the same element.",
-        "src/modules/dom.js:1206",
+        "src/modules/dom.js:2231",
         "aria-expanded = \"true\"",
         "open.set(true)"
       ]
@@ -910,7 +910,7 @@ const operations = [
         1,
         "Clock expression",
         "Date.now() is a call, outside the one-shot grammar, so the compiler emits a binding for it.",
-        "src/jsx/jsx.odin:766",
+        "src/jsx/jsx.odin:823",
         "Date.now() → binding",
         "classify(Date.now())  // live"
       ],
@@ -919,7 +919,7 @@ const operations = [
         2,
         "Reader function",
         "The reader runs in the visitor's browser. For a snapshot instead, write const openedAt = Date.now() in setup and use {openedAt}: an identifier is one-shot.",
-        "src/jsx/jsx.odin:823",
+        "src/jsx/jsx.odin:880",
         "binding; 0 evaluations",
         "__saba_jsx(\"time\", {}, __saba_binding(() => (Date.now())))"
       ],
@@ -928,7 +928,7 @@ const operations = [
         3,
         "Read the clock",
         "The binding runs its reader once while tracking. The clock returns the sample timestamp.",
-        "src/modules/dom.js:687",
+        "src/modules/dom.js:1248",
         "1700000000000",
         "const stamp = Date.now()"
       ],
@@ -936,8 +936,8 @@ const operations = [
         3,
         2,
         "No dependencies",
-        "The reader read no signal, so the binding has no sources. Nothing will run it again.",
-        "src/modules/dom.js:182",
+        "The reader read no signal, so the binding keeps no dependencies. Nothing will run it again.",
+        "src/modules/dom.js:335",
         "evaluations = 1; dependencies = 0",
         "binding.sources  // empty"
       ],
@@ -946,7 +946,7 @@ const operations = [
         4,
         "Time text",
         "The instant is written into the time element. As the clock advances the characters stay the same.",
-        "src/modules/dom.js:707",
+        "src/modules/dom.js:1277",
         "1700000000000",
         "timeText.data = String(stamp)"
       ]
@@ -996,7 +996,7 @@ const operations = [
         1,
         "Element hierarchy",
         "Kessel parses svg and circle as lowercase intrinsic elements. Child elements are emitted as deferred child descriptors, so each is built once its parent exists.",
-        "src/jsx/jsx.odin:865",
+        "src/jsx/jsx.odin:926",
         "svg → circle",
         "__saba_jsx(\"svg\", {\"viewBox\": \"0 0 10 10\",}, __saba_child(\"circle\", {…}))"
       ],
@@ -1005,7 +1005,7 @@ const operations = [
         2,
         "SVG namespace",
         "Building svg inside an HTML parent switches to the SVG namespace. The circle, built inside the svg, stays in it.",
-        "src/modules/dom.js:1065",
+        "src/modules/dom.js:2040",
         "namespace = SVG",
         "namespaceFor(\"circle\", svgElement)  // SVG"
       ],
@@ -1014,7 +1014,7 @@ const operations = [
         3,
         "Created with its namespace",
         "The runtime creates non-HTML elements with createElementNS. A child inside foreignObject returns to HTML.",
-        "src/modules/dom.js:1253",
+        "src/modules/dom.js:2281",
         "r = \"4\"",
         "document.createElementNS(svgNS, \"circle\")"
       ],
@@ -1023,7 +1023,7 @@ const operations = [
         4,
         "Not in templates",
         "svg is not on the page template's list of elements with predictable parsing, so a compiled page leaves it to the browser as a range.",
-        "src/jsx/template.odin:361",
+        "src/jsx/template.odin:405",
         "circle namespace = SVG",
         "circle.namespaceURI === \"http://www.w3.org/2000/svg\""
       ]
@@ -1070,7 +1070,7 @@ const operations = [
         1,
         "Spread child",
         "Kessel parses the spread inside the expression container. The compiler unwraps it and emits its argument.",
-        "src/jsx/jsx.odin:947",
+        "src/jsx/jsx.odin:1008",
         "child = spread(cells)",
         "{...cells}"
       ],
@@ -1079,7 +1079,7 @@ const operations = [
         1,
         "One-shot value",
         "cells is a bare identifier, which is one-shot, so the array is passed as a value with no binding.",
-        "src/jsx/jsx.odin:730",
+        "src/jsx/jsx.odin:787",
         "value = cells",
         "__saba_jsx(\"p\", {}, (cells))"
       ],
@@ -1088,7 +1088,7 @@ const operations = [
         2,
         "Flatten",
         "The runtime appends each array item in order.",
-        "src/modules/dom.js:575",
+        "src/modules/dom.js:1117",
         "children = A, B",
         "append(p, [\"A\", \"B\"])"
       ],
@@ -1097,7 +1097,7 @@ const operations = [
         3,
         "Two text nodes",
         "Each string becomes its own text node. The paragraph reads AB.",
-        "src/modules/dom.js:579",
+        "src/modules/dom.js:1122",
         "p.textContent = \"AB\"",
         "\u003cp>AB\u003c/p>  // two Text nodes"
       ]
@@ -1155,7 +1155,7 @@ const operations = [
         2,
         "Compose the maps",
         "Kessel's map leads from the bundle file to the modules it joined. compose_source_maps carries each position on through the JSX compiler's map, so the bundle maps straight to Inbox.jsx.",
-        "src/pages/build.odin:585",
+        "src/pages/build.odin:637",
         "entry-0-0.mjs → Inbox.jsx",
         "compose_source_maps(file.map_json, name, input_maps, allocator)"
       ],
@@ -1164,7 +1164,7 @@ const operations = [
         3,
         "Serve the map beside the file",
         "A development build ends each bundle file with a comment naming its map, and serves the map beside it under the same generation. A release never does: the map embeds the source.",
-        "src/pages/build.odin:594",
+        "src/pages/build.odin:646",
         "sourceMappingURL = entry-0-0.mjs.map",
         "//# sourceMappingURL=entry-0-0.mjs.map"
       ],
@@ -1182,7 +1182,7 @@ const operations = [
         0,
         "Show the original",
         "A debugger paused in the bundle displays Inbox.jsx line 2. A release serves no map but keeps each one in Build_Cache.source_maps, where error reports are read back to source lines.",
-        "src/pages/build.odin:665",
+        "src/pages/build.odin:717",
         "display = Inbox.jsx:2:10",
         "build.source_maps[file URL] = map"
       ]
@@ -1226,7 +1226,7 @@ const operations = [
         1,
         "One parameter",
         "The compiler visits every function. Badge has one parameter, an object pattern, so its fields are prop names.",
-        "src/jsx/jsx.odin:628",
+        "src/jsx/jsx.odin:685",
         "props: count → props.count",
         "function Badge({count}) {"
       ],
@@ -1253,7 +1253,7 @@ const operations = [
         4,
         "Live read",
         "Reading props.count in JSX keeps the parent's getter, so the output follows later changes and the warning goes away.",
-        "src/jsx/jsx.odin:1067",
+        "src/jsx/jsx.odin:1128",
         "warnings = 0",
         "function Badge(props) { return \u003coutput>{props.count}\u003c/output>; }"
       ]
@@ -1301,8 +1301,8 @@ const operations = [
         0,
         1,
         "Locked versions",
-        "The lock records each library's source, tag, commit and content hash. Kessel is pinned to v0.23.0.",
-        ".krs/packages.json:28",
+        "The lock records each library's source, tag, commit and content hash. Kessel is pinned to v0.24.1.",
+        ".krs/packages.json:35",
         "kessel v0.23.0 · 1e1838aa",
         "\"name\": \"kessel\", \"tag\": \"v0.23.0\""
       ],
@@ -1329,7 +1329,7 @@ const operations = [
         4,
         "Parse",
         "Each compilation opens a Kessel parse job on the original source and file name and consumes the syntax tree while the job is open.",
-        "src/jsx/jsx.odin:456",
+        "src/jsx/jsx.odin:512",
         "syntax tree + source spans",
         "k.parse_job_open_inline(&job, source, config, file)"
       ]
@@ -1373,7 +1373,7 @@ const operations = [
         1,
         "One generation",
         "The build compiles every language variant, links and bundles the modules and names the generation with a SHA-256 digest of everything it serves.",
-        "src/pages/build.odin:655",
+        "src/pages/build.odin:707",
         "/inbox → en, es",
         "id := hex_string(digest[:BUILD_ID_BYTES], allocator)"
       ],
@@ -1382,7 +1382,7 @@ const operations = [
         1,
         "Ana requests /inbox",
         "serve_document runs the route's authorize callback first, then its language callback. A language with no variant falls back to the first one.",
-        "src/pages/build.odin:1072",
+        "src/pages/build.odin:1135",
         "Ana → en",
         "selected := select_language(doc.config.data, request)"
       ],
@@ -1391,7 +1391,7 @@ const operations = [
         2,
         "Ana receives HTML",
         "The prepared English document is served. A route with authorize is sent with a private, no-store cache policy. Ana's count is not in it.",
-        "src/pages/build.odin:1079",
+        "src/pages/build.odin:1142",
         "visible = Inbox",
         "prepared_representation_response(request, &rep, policy, vary)"
       ],
@@ -1400,7 +1400,7 @@ const operations = [
         1,
         "Bo requests /inbox",
         "Bo is allowed and also selects English, so the same prepared variant is chosen.",
-        "src/pages/build.odin:1076",
+        "src/pages/build.odin:1139",
         "Bo → en",
         "rep := doc.variants[\"en\"]"
       ],
@@ -1409,7 +1409,7 @@ const operations = [
         3,
         "Bo receives HTML",
         "Both bodies are byte-for-byte identical. Each browser loads its own count after the module attaches.",
-        "src/pages/build.odin:1093",
+        "src/pages/build.odin:1157",
         "Ana HTML = Bo HTML",
         "prepared_representation_response(request, &rep, policy, vary)"
       ]
@@ -1462,7 +1462,7 @@ const operations = [
         1,
         "Parse two badges",
         "The document holds the waiting host with its generation and route, both badge instances with their markers, and a reload link.",
-        "src/pages/build.odin:515",
+        "src/pages/build.odin:558",
         "A · two instances · count ranges",
         "\u003csection data-saba-node=\"0\" data-saba-instance=\"1\">\u003c!--saba:1:start-->\u003c!--saba:1:end-->\u003c/section>"
       ],
@@ -1471,7 +1471,7 @@ const operations = [
         2,
         "Request A's entry",
         "The document asks for its entry under generation A. In development the server still holds the generation before the current one; a generation it no longer holds gets 404 no-store, never newer bytes, and the page shows its recovery link.",
-        "src/pages/build.odin:1034",
+        "src/pages/build.odin:1097",
         "entry + chunks from A",
         "GET /__saba/build/\u003cA>/entry-0-0.mjs"
       ],
@@ -1498,7 +1498,7 @@ const operations = [
         4,
         "Update one count",
         "The application writes 2 to badge 2's signal. Only that range's text changes; badge 1 and the heading keep their nodes.",
-        "src/modules/dom.js:707",
+        "src/modules/dom.js:1277",
         "badge 1 unchanged · badge 2 = 2",
         "unread2.set(2)"
       ]
@@ -1637,8 +1637,8 @@ const operations = [
         1,
         2,
         "reader identity",
-        "observe() records unread in the running computation's reads and connects the two. The archive binding never read unread, so it is not connected.",
-        "src/modules/dom.js:140",
+        "observe() adds unread to the running computation's dependencies. When the run ends they are connected. The archive binding never read unread, so it is not connected.",
+        "src/modules/dom.js:299",
         "readers = {title}",
         "observe(source)  // tracking.reads.set(source, source.version)"
       ],
@@ -1694,7 +1694,7 @@ const operations = [
         1,
         "response value",
         "The application takes 2 from the decoded result and writes it to the signal. The initial HTML carried only the page structure.",
-        "src/modules/dom.js:338",
+        "src/modules/dom.js:584",
         "unread = 2",
         "unread.set(result.unread)"
       ],
@@ -1703,7 +1703,7 @@ const operations = [
         2,
         "changed input",
         "The setter bumps the signal's version and marks every reader dirty, then flushes synchronously.",
-        "src/modules/dom.js:328",
+        "src/modules/dom.js:574",
         "count needs checking",
         "for (const sink of source.sinks) invalidate(sink, DIRTY)"
       ],
@@ -1767,7 +1767,7 @@ const operations = [
         1,
         "ordinary read",
         "The click callback reads 2 outside a tracked context. It has not saved the value yet.",
-        "src/modules/dom.js:139",
+        "src/modules/dom.js:281",
         "read returns 2",
         "const seen = unread()"
       ],
@@ -1776,7 +1776,7 @@ const operations = [
         2,
         "copied value",
         "The callback saves its local value for later inspection. The read registered no dependency.",
-        "src/modules/dom.js:139",
+        "src/modules/dom.js:281",
         "saved = 2",
         "saved = seen"
       ],
@@ -1923,7 +1923,7 @@ const operations = [
         1,
         "dirty input",
         "The count changes. Its direct computed reader must reevaluate before its value can be trusted.",
-        "src/modules/dom.js:328",
+        "src/modules/dom.js:574",
         "doubled = dirty",
         "count.set(3)"
       ],
@@ -1932,7 +1932,7 @@ const operations = [
         2,
         "check upstream",
         "A computed passes the change on as CHECK: its readers must ask whether its value really changed. The old text is still visible.",
-        "src/modules/dom.js:163",
+        "src/modules/dom.js:397",
         "binding = check",
         "invalidate(binding, CHECK)"
       ],
@@ -1941,7 +1941,7 @@ const operations = [
         1,
         "pull doubled",
         "The flush refreshes the binding, which refreshes doubled first. The computed reads 3, returns 6 and bumps its version.",
-        "src/modules/dom.js:200",
+        "src/modules/dom.js:442",
         "doubled = 6 · clean",
         "refresh(doubled)  // 3 × 2 = 6"
       ],
@@ -1959,7 +1959,7 @@ const operations = [
         3,
         "commit text",
         "Update the single text target. The binding is current again.",
-        "src/modules/dom.js:707",
+        "src/modules/dom.js:1277",
         "6",
         "numberText.data = nextText"
       ]
@@ -2006,7 +2006,7 @@ const operations = [
         1,
         "changed count",
         "Changing unread marks the shared label for reconsideration.",
-        "src/modules/dom.js:328",
+        "src/modules/dom.js:574",
         "label = dirty",
         "unread.set(3)"
       ],
@@ -2033,7 +2033,7 @@ const operations = [
         1,
         "second demand",
         "The sidebar asks for the same computed. It is already clean and connected, so refresh returns at once.",
-        "src/modules/dom.js:194",
+        "src/modules/dom.js:433",
         "one evaluation",
         "const sidebarLabel = label()"
       ],
@@ -2042,7 +2042,7 @@ const operations = [
         3,
         "cached label",
         "Reuse the string for the sidebar binding. Each target was updated, while the shared derivation ran once.",
-        "src/modules/dom.js:194",
+        "src/modules/dom.js:433",
         "sidebar = \"3 unread\"",
         "sidebarText.data = sidebarLabel"
       ]
@@ -2088,7 +2088,7 @@ const operations = [
         1,
         "count 2 → 3",
         "The underlying count changed, making the Boolean computation stale.",
-        "src/modules/dom.js:328",
+        "src/modules/dom.js:574",
         "hasUnread = dirty",
         "unread.set(3)"
       ],
@@ -2115,7 +2115,7 @@ const operations = [
         2,
         "change stops",
         "The binding sees that its only input kept its version, so it does not run. No DOM write happens.",
-        "src/modules/dom.js:206",
+        "src/modules/dom.js:452",
         "0 DOM writes",
         "if (!changed) return  // binding stays clean"
       ]
@@ -2263,7 +2263,7 @@ const operations = [
         1,
         "scope ends",
         "Removing the row disposes its scope. Its binding is stopped and disconnected from unread.",
-        "src/modules/dom.js:424",
+        "src/modules/dom.js:686",
         "effect released",
         "disposeScope(rowScope)  // disconnect(unread, binding)"
       ],
@@ -2456,7 +2456,7 @@ const operations = [
         4,
         "later count",
         "Personal data sets unread to 2. The live binding formats 2 as “2 unread” and writes it to the same text node. The component body has run once.",
-        "src/modules/dom.js:338",
+        "src/modules/dom.js:584",
         "2 unread · 1 instance",
         "unread.set(2)  // the binding writes formatCount(2) → \"2 unread\""
       ]
@@ -2524,7 +2524,7 @@ const operations = [
         3,
         "value = 2",
         "The signal receives the count. The binding obtains the new label.",
-        "src/modules/dom.js:338",
+        "src/modules/dom.js:584",
         "next = \"2 unread\"",
         "unread.set(2)"
       ],
@@ -2595,7 +2595,7 @@ const operations = [
         1,
         "expanded = true",
         "A click changes the signal and the live binding obtains its current value.",
-        "src/modules/dom.js:338",
+        "src/modules/dom.js:584",
         "next = \"true\"",
         "expanded.set(true)"
       ],
@@ -2604,7 +2604,7 @@ const operations = [
         2,
         "attribute write",
         "Update the same button object. Focus on that element can be preserved.",
-        "src/modules/dom.js:1206",
+        "src/modules/dom.js:2231",
         "aria-expanded=\"true\"",
         "button.setAttribute(\"aria-expanded\", \"true\")"
       ],
@@ -2663,7 +2663,7 @@ const operations = [
         1,
         "Inspect the holes",
         "The extractor inlines a hole only if it is a string, number, boolean or null literal. {5} qualifies; {2 + 3} is a binary expression and does not.",
-        "src/jsx/template.odin:688",
+        "src/jsx/template.odin:882",
         "{5} literal · {2 + 3} expression",
         "literal_child_text(hole)"
       ],
@@ -2672,7 +2672,7 @@ const operations = [
         2,
         "Template HTML",
         "The literal goes into the HTML. The expression gets an empty range in the heading.",
-        "src/jsx/template.odin:666",
+        "src/jsx/template.odin:767",
         "\u003cp>5\u003c/p> · \u003ch1> range",
         "\u003ch1 data-saba-node=\"1\">\u003c!--saba:2:start-->\u003c!--saba:2:end-->\u003c/h1>\u003cp data-saba-node=\"3\">5\u003c/p>"
       ],
@@ -2681,7 +2681,7 @@ const operations = [
         3,
         "Binding",
         "2 + 3 is not one-shot, so the attach module passes a binding for the range.",
-        "src/jsx/jsx.odin:766",
+        "src/jsx/jsx.odin:823",
         "binding · 0 dependencies",
         "range(2, __saba_binding(() => (2 + 3)))"
       ],
@@ -2690,7 +2690,7 @@ const operations = [
         4,
         "First paint of the number",
         "On attach the binding runs once, reads no signal and writes 5. Before scripts run the heading is empty.",
-        "src/modules/dom.js:687",
+        "src/modules/dom.js:1248",
         "\u003ch1>5\u003c/h1>",
         "text.data = \"5\""
       ]
@@ -2736,7 +2736,7 @@ const operations = [
         1,
         "insert B",
         "keyed() receives the whole new list, A, B, C. Every key is checked (a string or finite number, no duplicates) before any row changes. Only B is new.",
-        "src/modules/dom.js:981",
+        "src/modules/dom.js:1852",
         "requested order: A, B, C",
         "keys = [\"A\", \"B\", \"C\"]  // all valid, B is new"
       ],
@@ -2744,8 +2744,8 @@ const operations = [
         1,
         2,
         "new identity",
-        "B gets its own scope and a signal holding its record. renderRow runs once for B and receives a reader for that record.",
-        "src/modules/dom.js:872",
+        "B gets a row that is its own scope and holds its record. renderRow runs once for B and receives a reader for that record.",
+        "src/modules/dom.js:1658",
         "row B · scope #B",
         "prepareRow(recordB, renderRow, owner)"
       ],
@@ -2753,8 +2753,8 @@ const operations = [
         2,
         1,
         "B → node B",
-        "The new key map points B at its row. A and C keep their existing rows.",
-        "src/modules/dom.js:995",
+        "The key map now points B at its new row. A and C keep their existing rows.",
+        "src/modules/dom.js:1943",
         "B maps to #B",
         "next.set(\"B\", rowB)"
       ],
@@ -2763,7 +2763,7 @@ const operations = [
         3,
         "insert before C",
         "Rows already in order stay where they are. B is inserted before C.",
-        "src/modules/dom.js:1018",
+        "src/modules/dom.js:1985",
         "#A, #B, #C",
         "placeRow(rowB, rowC.first, true)"
       ]
@@ -2826,7 +2826,7 @@ const operations = [
         1,
         "Validate keys",
         "The new snapshot contains B, A, C and the updated B record. Check all keys before changing any row.",
-        "src/modules/dom.js:983",
+        "src/modules/dom.js:1896",
         "all keys valid",
         "keys = [\"B\", \"A\", \"C\"]  // all valid"
       ],
@@ -2835,7 +2835,7 @@ const operations = [
         2,
         "Retain B",
         "Reuse B’s existing scope, DOM range and read-only record accessor. The accessor will receive the replacement record in the same batch as the move.",
-        "src/modules/dom.js:990",
+        "src/modules/dom.js:1886",
         "same row #B",
         "const row = rows.get(\"B\")"
       ],
@@ -2844,7 +2844,7 @@ const operations = [
         3,
         "Move and update",
         "The longest run already in order (A, C) stays put. In one batch B's record signal gets the fresh record and B's range moves, with moveBefore where the browser has it. The label now reads Benjamin; the input keeps the typed draft.",
-        "src/modules/dom.js:916",
+        "src/modules/dom.js:1776",
         "#B, #A, #C",
         "batch(() => { row.current.set(recordB); placeRow(row, rowA.first, false) })"
       ],
@@ -2853,7 +2853,7 @@ const operations = [
         2,
         "same input",
         "Focus and selection are restored if the move disturbed them. The input is the same element with the same draft.",
-        "src/modules/dom.js:1029",
+        "src/modules/dom.js:2006",
         "unsaved input value preserved",
         "row.querySelector(\"input\").value  // same unsaved text"
       ]
@@ -2917,8 +2917,8 @@ const operations = [
         0,
         1,
         "remove A",
-        "keyed() receives the new list, B only. Row A's key is missing from it.",
-        "src/modules/dom.js:1013",
+        "keyed() receives the new list, B only. Row A was in the old list and nothing asks for it again.",
+        "src/modules/dom.js:1937",
         "A → row #A",
         "keys = [\"B\"]  // A is gone"
       ],
@@ -2927,7 +2927,7 @@ const operations = [
         2,
         "end A’s lifetime",
         "Removing a row disposes its scope first, which stops its bindings and effects.",
-        "src/modules/dom.js:898",
+        "src/modules/dom.js:1739",
         "A bindings released",
         "disposeScope(rowA.scope)"
       ],
@@ -2936,7 +2936,7 @@ const operations = [
         3,
         "remove row",
         "Then the row's nodes leave the document. B is untouched.",
-        "src/modules/dom.js:906",
+        "src/modules/dom.js:1747",
         "#B only",
         "rowA.first.remove(); rowA.last.remove()"
       ],
@@ -2944,8 +2944,8 @@ const operations = [
         3,
         1,
         "drop key A",
-        "The list keeps only the rows in the new map.",
-        "src/modules/dom.js:1021",
+        "The key map forgets A, so it keeps only the rows still shown.",
+        "src/modules/dom.js:1939",
         "keys = [B]",
         "rows = next  // keys: B"
       ]
@@ -3002,7 +3002,7 @@ const operations = [
         1,
         "end instance",
         "Removing the page disposes the Inbox scope in a batch. Its abort signal fires first.",
-        "src/modules/dom.js:1614",
+        "src/modules/dom.js:2751",
         "scope #inbox ended",
         "disposeScope(inboxScope)"
       ],
@@ -3011,7 +3011,7 @@ const operations = [
         2,
         "release effect",
         "Each owned computation is stopped and disconnected from its signals.",
-        "src/modules/dom.js:1625",
+        "src/modules/dom.js:2772",
         "count effect released",
         "for (const stop of scope.owned) stop()"
       ],
@@ -3020,7 +3020,7 @@ const operations = [
         3,
         "release binding",
         "Cleanup callbacks registered with onCleanup run in reverse order.",
-        "src/modules/dom.js:1629",
+        "src/modules/dom.js:2779",
         "old text target detached",
         "scope.cleanup.splice(0).reverse()"
       ],
@@ -3073,7 +3073,7 @@ const operations = [
         1,
         "chosen region",
         "update() takes an element or a ref and the new content.",
-        "src/modules/dom.js:1706",
+        "src/modules/dom.js:2875",
         "target = #status",
         "const target = statusRegion"
       ],
@@ -3082,7 +3082,7 @@ const operations = [
         2,
         "chosen content",
         "Prepare the replacement text in application code. This example supplies one string.",
-        "src/modules/dom.js:1709",
+        "src/modules/dom.js:2879",
         "content = \"Connected\"",
         "const content = \"Connected\""
       ],
@@ -3091,7 +3091,7 @@ const operations = [
         1,
         "manual update",
         "The old children are disposed, so their scopes stop, then replaced in one call.",
-        "src/modules/dom.js:1714",
+        "src/modules/dom.js:2884",
         "#status holds new text",
         "target.replaceChildren(fragment)"
       ],
@@ -3100,7 +3100,7 @@ const operations = [
         3,
         "visible region",
         "New components in the region start. The surrounding component did not run again.",
-        "src/modules/dom.js:1715",
+        "src/modules/dom.js:2885",
         "Connected",
         "activate([...target.childNodes])"
       ]
@@ -3162,7 +3162,7 @@ const operations = [
         1,
         "click listener",
         "The DOM runtime translates onClick to click and registers a wrapper on the button. The wrapper runs the function inside batch(). Registration itself leaves the count at 2.",
-        "src/modules/dom.js:1347",
+        "src/modules/dom.js:2425",
         "listener for click",
         "node.addEventListener(event, handler);"
       ],
@@ -3189,7 +3189,7 @@ const operations = [
         4,
         "Refresh label",
         "Setting unread marks the count binding dirty. The handler runs inside batch(), so the flush waits until it returns; then the binding reads the new count and builds its label.",
-        "src/modules/dom.js:328",
+        "src/modules/dom.js:574",
         "label = \"1 unread\"",
         "const label = unread() + \" unread\""
       ],
@@ -3242,7 +3242,7 @@ const operations = [
         1,
         "Getter prop",
         "unread() is a live hole on a component prop, so the compiler passes a getter with liveProp. Nothing reads unread yet.",
-        "src/jsx/jsx.odin:1067",
+        "src/jsx/jsx.odin:1128",
         "Relay setup = 1; count = getter",
         "__saba_jsx(Relay, __saba_liveProp(\"count\", () => (unread())))"
       ],
@@ -3251,7 +3251,7 @@ const operations = [
         2,
         "Forwarded getter",
         "Relay spreads its props into Badge. mergeProps copies each property descriptor, so the getter survives and is still not called.",
-        "src/modules/dom.js:558",
+        "src/modules/dom.js:868",
         "Badge setup = 1; count = getter",
         "__saba_jsx(Badge, __saba_mergeProps((props)))"
       ],
@@ -3260,7 +3260,7 @@ const operations = [
         3,
         "Tracked child read",
         "props.count is a member read, so Badge's hole is a binding. Running it calls the forwarded getter, which reads unread and tracks it.",
-        "src/modules/dom.js:1355",
+        "src/modules/dom.js:2368",
         "read = 2; depends on unread",
         "__saba_jsx(\"output\", {}, __saba_binding(() => (props.count)))"
       ],
@@ -3269,7 +3269,7 @@ const operations = [
         4,
         "Initial output",
         "The first evaluation writes 2 into the output’s text node. Relay and Badge each have one instance.",
-        "src/modules/dom.js:707",
+        "src/modules/dom.js:1277",
         "Text #B = \"2\"",
         "textB.data = \"2\""
       ],
@@ -3278,7 +3278,7 @@ const operations = [
         3,
         "Changed count",
         "Writing 3 flushes synchronously. The binding runs again and reads 3 through the same getter.",
-        "src/modules/dom.js:338",
+        "src/modules/dom.js:584",
         "read = 3; same Badge instance",
         "unread.set(3)  // enter the synchronous flush"
       ],
@@ -3287,7 +3287,7 @@ const operations = [
         4,
         "Same output node",
         "The flush writes 3 into the original Text object before the setter returns. Both child setup counts are still one.",
-        "src/modules/dom.js:707",
+        "src/modules/dom.js:1277",
         "Text #B = \"3\"; setups Relay 1, Badge 1",
         "textB.data = \"3\"  // same Text object"
       ]
@@ -3346,7 +3346,7 @@ const operations = [
         1,
         "Shared HTML",
         "The built page supplies a heading and an existing text position. Every user can see the heading before the personal count arrives.",
-        "src/pages/build.odin:515",
+        "src/pages/build.odin:558",
         "\u003ch1>Inbox\u003c/h1>",
         "\u003cmain data-saba-node=\"0\" data-saba-instance=\"0\">\u003ch1 data-saba-node=\"1\">Inbox\u003c/h1>\u003cp data-saba-node=\"2\">\u003c!--saba:3:start-->\u003c!--saba:3:end-->\u003c/p>\u003c/main>"
       ],
@@ -3382,7 +3382,7 @@ const operations = [
         2,
         "ok result",
         "send() resolves with a frozen ok result that carries the parsed object. This step hands it back to the page module.",
-        "src/modules/http.js:75",
+        "src/modules/http.js:79",
         "status ok · data.unread = 2",
         "return result({ status: \"ok\", httpStatus: response.status, data });"
       ],
@@ -3391,7 +3391,7 @@ const operations = [
         5,
         "Signal write",
         "In the example JSX code the page checks that the status is ok and writes the returned count to its signal. The binding now has new input.",
-        "src/modules/dom.js:338",
+        "src/modules/dom.js:584",
         "unread = 2",
         "if (result.status === \"ok\") unread.set(result.data.unread)"
       ],
@@ -3491,7 +3491,7 @@ const operations = [
         1,
         "ok result",
         "send() resolves with an ok result that carries the parsed JSON object. The resumed callback can read its articles array.",
-        "src/modules/http.js:75",
+        "src/modules/http.js:79",
         "articles.length = 3",
         "return result({ status: \"ok\", httpStatus: response.status, data });"
       ],
@@ -3592,7 +3592,7 @@ const operations = [
         3,
         "Error state",
         "The callback passes the result and its message map to messageFor, which finds rate_limited in the map. The message goes into the status signal. No count is written.",
-        "src/modules/http.js:95",
+        "src/modules/http.js:173",
         "phase = failed",
         "state.set({phase: \"failed\", message: messageFor(result, messages)})"
       ],
@@ -3694,7 +3694,7 @@ const operations = [
         1,
         "Abort fetch",
         "The browser runtime aborts the scope controller on disposal. The listener installed by send() forwards the abort to its own fetch controller.",
-        "src/modules/dom.js:1620",
+        "src/modules/dom.js:2757",
         "fetch signal aborted",
         "scope.controller?.abort();"
       ],
@@ -3712,7 +3712,7 @@ const operations = [
         5,
         "Detach panel",
         "The mounted roots leave the document. Inside send(), the aborted fetch rejects.",
-        "src/modules/dom.js:1756",
+        "src/modules/dom.js:2928",
         "Inbox panel removed",
         "for (const node of nodes) node.remove();"
       ],
@@ -3721,7 +3721,7 @@ const operations = [
         0,
         "Cancelled result",
         "send() sees that the caller’s signal aborted and returns a cancelled result instead of throwing. The sample caller writes nothing for that status.",
-        "src/modules/http.js:77",
+        "src/modules/http.js:81",
         "cancelled · no signal write",
         "if (signal?.aborted) return result({ status: \"cancelled\", reason: signal.reason });"
       ]
@@ -3772,7 +3772,7 @@ const operations = [
         1,
         "First reload",
         "reload() loads the entry again. The entry already holds a confirmed value, so the watch shows reloading with the old count.",
-        "src/modules/data.js:206",
+        "src/modules/data.js:241",
         "reloading · 2 visible",
         "unread.reload()"
       ],
@@ -3781,7 +3781,7 @@ const operations = [
         2,
         "Dispatch",
         "The load calls the application’s loader with the entry’s key and its own abort signal.",
-        "src/modules/data.js:213",
+        "src/modules/data.js:248",
         "GET /api/unread · request 1",
         "load([\"unreadCount\"], signal1)"
       ],
@@ -3790,7 +3790,7 @@ const operations = [
         1,
         "Second reload",
         "A second reload gives the entry a new controller and aborts the first request.",
-        "src/modules/data.js:204",
+        "src/modules/data.js:239",
         "request 2 owns the entry",
         "unread.reload()  // aborts request 1"
       ],
@@ -3799,7 +3799,7 @@ const operations = [
         1,
         "Old failure",
         "Request 1 fails late. Its handler checks that the entry still holds its controller; it does not, so nothing is published.",
-        "src/modules/data.js:223",
+        "src/modules/data.js:240",
         "still reloading · 2 visible",
         "if (!current()) return"
       ],
@@ -3808,7 +3808,7 @@ const operations = [
         1,
         "Count of 3",
         "Request 2 succeeds and still owns the entry. The value becomes the confirmed ready state.",
-        "src/modules/data.js:238",
+        "src/modules/data.js:273",
         "ready · value 3",
         "entry.confirmed = {status: \"ready\", value: {unread: 3}}"
       ],
@@ -3817,7 +3817,7 @@ const operations = [
         3,
         "Notify",
         "Publishing sets the entry’s state signal. The binding that reads unread.state() runs.",
-        "src/modules/data.js:149",
+        "src/modules/data.js:169",
         "label = \"3 unread\"",
         "entry.state.set(entry.confirmed)"
       ],
@@ -3826,7 +3826,7 @@ const operations = [
         4,
         "Update count",
         "The binding writes the new characters into the existing text node.",
-        "src/modules/dom.js:707",
+        "src/modules/dom.js:1277",
         "count text = \"3 unread\"",
         "text.data = \"3 unread\""
       ]
@@ -3879,7 +3879,7 @@ const operations = [
         2,
         "Watch ad",
         "A watches [\"itemSearch\", \"ad\", \"title\", 1]. The key is checked and frozen, and a new entry starts its load.",
-        "src/modules/data.js:248",
+        "src/modules/data.js:284",
         "entry E1 · watched by A",
         "cache.watch([\"itemSearch\", \"ad\", \"title\", 1])"
       ],
@@ -3888,7 +3888,7 @@ const operations = [
         2,
         "Share the entry",
         "B builds an equal tuple. It maps to the same entry, which gains a subscriber; no second request starts.",
-        "src/modules/data.js:258",
+        "src/modules/data.js:298",
         "E1 · watched by A and B",
         "cache.watch([\"itemSearch\", \"ad\", \"title\", 1])"
       ],
@@ -3897,7 +3897,7 @@ const operations = [
         2,
         "Switch to ada",
         "A calls setKey with ada. Its watch reads a new entry E2 first, then releases E1. B keeps E1 and its request alive.",
-        "src/modules/data.js:423",
+        "src/modules/data.js:469",
         "E1 → B · E2 → A",
         "searchA.setKey([\"itemSearch\", \"ada\", \"title\", 1])"
       ],
@@ -3906,7 +3906,7 @@ const operations = [
         4,
         "Complete ada",
         "E2’s request succeeds and publishes to A.",
-        "src/modules/data.js:238",
+        "src/modules/data.js:273",
         "A = Ada",
         "E2 ready: [\"Ada\"]"
       ],
@@ -3915,7 +3915,7 @@ const operations = [
         4,
         "Complete ad",
         "E1 still exists for B, so its result publishes to B. A keeps Ada.",
-        "src/modules/data.js:239",
+        "src/modules/data.js:275",
         "B = Adam, Ada",
         "E1 ready: [\"Adam\", \"Ada\"]"
       ],
@@ -3924,7 +3924,7 @@ const operations = [
         3,
         "Reload and hold",
         "B reloads, which loads E1 again. Its decoded result is held back before delivery.",
-        "src/modules/data.js:439",
+        "src/modules/data.js:485",
         "E1 reloading · result held",
         "pinnedB.reload()"
       ],
@@ -3933,7 +3933,7 @@ const operations = [
         2,
         "Stop, watch again",
         "B stops its watch. That releases the last subscription, which deletes E1 and aborts its request. B then watches ad again, and a fresh entry E3 starts with no value.",
-        "src/modules/data.js:265",
+        "src/modules/data.js:306",
         "E1 retired · E3 loading",
         "pinnedB.stop(); cache.watch([\"itemSearch\", \"ad\", \"title\", 1])"
       ],
@@ -3942,7 +3942,7 @@ const operations = [
         2,
         "Deliver the retired read",
         "Even if the loader ignored the abort, E1 is no longer the entry for its key. Its success, failure and cleanup publish nothing.",
-        "src/modules/data.js:203",
+        "src/modules/data.js:238",
         "E3 loading · stale writes = 0",
         "if (!current()) return"
       ]
@@ -3998,7 +3998,7 @@ const operations = [
         1,
         "Branches",
         "Status records the children of each branch marker. None of them is built yet.",
-        "src/modules/dom.js:797",
+        "src/modules/dom.js:1494",
         "Loading · Ready · Failed kept",
         "\u003cStatus of={unread}>…\u003c/Status>"
       ],
@@ -4007,7 +4007,7 @@ const operations = [
         3,
         "Loading",
         "The watch has no answer yet. The branch computed reads its state and picks the Loading branch.",
-        "src/modules/dom.js:800",
+        "src/modules/dom.js:1497",
         "loading → Loading",
         "watch.state().status  // \"loading\""
       ],
@@ -4016,7 +4016,7 @@ const operations = [
         4,
         "Mount Loading",
         "The binding returns the Loading branch’s children. Its nodes go into the document.",
-        "src/modules/dom.js:808",
+        "src/modules/dom.js:1505",
         "Loading unread count…",
         "\u003cLoading>\u003cp>Loading unread count…\u003c/p>\u003c/Loading>"
       ],
@@ -4025,7 +4025,7 @@ const operations = [
         3,
         "Ready",
         "The first answer arrives. ready maps to the Ready branch, so the computed changes.",
-        "src/modules/dom.js:771",
+        "src/modules/dom.js:1468",
         "ready → Ready",
         "watch.state().status  // \"ready\""
       ],
@@ -4034,7 +4034,7 @@ const operations = [
         5,
         "Swap branch",
         "The binding replaces the Loading nodes with the Ready branch, which reads the value through the watch.",
-        "src/modules/dom.js:808",
+        "src/modules/dom.js:1505",
         "2 unread",
         "\u003cReady>\u003cp>{unread.value().unread} unread\u003c/p>\u003c/Ready>"
       ],
@@ -4043,7 +4043,7 @@ const operations = [
         3,
         "Reload",
         "A reload starts. reloading also maps to Ready, so the computed returns the same branch and the binding does not run. The Ready nodes stay mounted.",
-        "src/modules/dom.js:771",
+        "src/modules/dom.js:1468",
         "reloading → Ready · same nodes",
         "unread.reload()"
       ]
@@ -4315,76 +4315,76 @@ const operations = [
 ];
 
 const sourceAnchors = {
-  "src/modules/dom.js:1232": "      const node = withContext(scope, position, () => untrack(() => tag(input)));",
-  "src/modules/dom.js:332": "export function signal(value) {",
-  "src/jsx/template.odin:620": "\t\t\thtml_text(&b.html, text)",
-  "src/jsx/jsx.odin:766": "\thole.live = !force_snapshot && !suspension.awaited && !one_shot(expr)",
-  "src/jsx/jsx.odin:461": "\tk.parse_job_run(&job)",
-  "src/jsx/jsx.odin:481": "\t\tjsx_fail(&p, strings.clone(err.message, allocator))",
-  "src/jsx/template.odin:231": "\tvisit_tree(program.body, nil, nil, &b.names)",
-  "src/jsx/template.odin:635": "\t\t   b.names[name] == 1 &&",
-  "src/jsx/jsx.odin:757": "\tvisit_tree(expr, &hole.nodes, &suspension, guard = &guard)",
-  "src/jsx/jsx.odin:730": "one_shot :: proc(expr: ^k.Expression) -> bool {",
-  "src/jsx/jsx.odin:823": "\t\t\tuse_helper(p, .Binding)",
-  "src/modules/dom.js:687": "        value = read();",
-  "src/modules/dom.js:588": "    throw new TypeError(\"JSX children must be nodes, text, numbers, or arrays.\");",
-  "src/jsx/jsx.odin:651": "\t\t\tsuspension.awaited = true",
-  "src/jsx/jsx.odin:764": "\t\tjsx_fail(p, \"Assign the yield result to a variable before using it in JSX\")",
-  "src/modules/dom.js:140": "  tracking.reads.set(source, source.version);",
+  "src/modules/dom.js:2260": "      const node = withContext(scope, position, () => untrack(() => tag(input)));",
+  "src/modules/dom.js:578": "export function signal(value) {",
+  "src/jsx/template.odin:706": "\t\t\thtml_text(&b.html, text)",
+  "src/jsx/jsx.odin:823": "\thole.live = !force_snapshot && !suspension.awaited && !one_shot(expr)",
+  "src/jsx/jsx.odin:517": "\tk.parse_job_run(&job)",
+  "src/jsx/jsx.odin:537": "\t\tjsx_fail(&p, strings.clone(err.message, allocator))",
+  "src/jsx/template.odin:275": "\tvisit_tree(program.body, nil, nil, &b.names)",
+  "src/jsx/template.odin:736": "\t\t   b.names[name] == 1 &&",
+  "src/jsx/jsx.odin:814": "\tvisit_tree(expr, &hole.nodes, &suspension, guard = &guard)",
+  "src/jsx/jsx.odin:787": "one_shot :: proc(expr: ^k.Expression) -> bool {",
+  "src/jsx/jsx.odin:880": "\t\t\tuse_helper(p, .Binding)",
+  "src/modules/dom.js:1248": "        value = read();",
+  "src/modules/dom.js:1133": "    throw new TypeError(\"JSX children must be nodes, text, numbers, or arrays.\");",
+  "src/jsx/jsx.odin:708": "\t\t\tsuspension.awaited = true",
+  "src/jsx/jsx.odin:821": "\t\tjsx_fail(p, \"Assign the yield result to a variable before using it in JSX\")",
+  "src/modules/dom.js:299": "    node.deps = source;",
   "docs/SABA_UI_CONTEXT.md:44": "A hole the compiler emits as a tracked reader or prop getter. Evaluating it records the signals it actually reads.",
-  "src/modules/dom.js:707": "          if (text.data !== next) text.data = next;",
-  "src/jsx/template.odin:584": "\tfmt.sbprintf(&b.html, \"\u003c%s data-saba-node=\\\"%d\\\"\", tag, local)",
-  "src/jsx/template.odin:652": "\t\tif text, known := literal_child_text(v.expression);",
-  "src/jsx/template.odin:666": "\tfmt.sbprintf(&b.html, \"\u003c!--saba:%d:start-->\u003c!--saba:%d:end-->\", local, local)",
-  "src/jsx/jsx.odin:877": "\temit_children(p, el.children[:], !component && emits_one_child(p, el.children[:]))",
-  "src/jsx/jsx.odin:820": "\t\tif sole_intrinsic_child && produces_string(hole.expr) {",
-  "src/jsx/jsx.odin:821": "\t\t\tuse_helper(p, .Text_Binding)",
-  "src/modules/dom.js:637": "    if (text.data !== value) text.data = value;",
-  "src/jsx/jsx.odin:1017": "\t\t\t\t\tattr.hole = prepare_hole(p, value.expression, event || attr.name == \"ref\")",
-  "src/jsx/jsx.odin:1087": "\t\t\t\t\temit_binding(p, prop.hole)",
-  "src/modules/dom.js:1172": "  const stringValue = name.startsWith(\"aria-\") || name.startsWith(\"data-\") ||",
-  "src/modules/dom.js:1180": "    else node.setAttribute(name, text);",
-  "src/modules/dom.js:1206": "        writeAttribute(node, name, next, previous);",
-  "src/modules/dom.js:182": "    node.sources = node.reads;",
-  "src/jsx/jsx.odin:865": "\tuse_helper(p, .Child if deferred else .Factory)",
-  "src/modules/dom.js:1065": "  if (space === html && tag === \"svg\") return svg;",
-  "src/modules/dom.js:1253": "    : document.createElementNS(space, tag);",
-  "src/jsx/template.odin:361": "template_intrinsic :: proc(el: ^k.JSXElement, parent: string) -> bool {",
-  "src/jsx/jsx.odin:947": "\t\t\tspread, is_spread := expr^.(^k.SpreadElement)",
-  "src/modules/dom.js:575": "    for (const item of value) append(parent, item);",
-  "src/modules/dom.js:579": "    parent.append(document.createTextNode(String(value)));",
+  "src/modules/dom.js:1277": "          if (text.data !== next) text.data = next;",
+  "src/jsx/template.odin:662": "\tfmt.sbprintf(&b.html, \"\u003c%s data-saba-node=\\\"%d\\\"\", tag, local)",
+  "src/jsx/template.odin:753": "\t\tif text, known := literal_child_text(v.expression);",
+  "src/jsx/template.odin:767": "\tfmt.sbprintf(&b.html, \"\u003c!--saba:%d:start-->\", local)",
+  "src/jsx/jsx.odin:938": "\temit_children(p, el.children[:], !component && emits_one_child(p, el.children[:]))",
+  "src/jsx/jsx.odin:877": "\t\tif sole_intrinsic_child && produces_string(hole.expr) {",
+  "src/jsx/jsx.odin:878": "\t\t\tuse_helper(p, .Text_Binding)",
+  "src/modules/dom.js:1186": "    if (text.data !== value) text.data = value;",
+  "src/jsx/jsx.odin:1078": "\t\t\t\t\tattr.hole = prepare_hole(p, value.expression, event || attr.name == \"ref\")",
+  "src/jsx/jsx.odin:1148": "\t\t\t\t\temit_binding(p, prop.hole)",
+  "src/modules/dom.js:2174": "  const stringValue = name.startsWith(\"aria-\") || name.startsWith(\"data-\") ||",
+  "src/modules/dom.js:2182": "    else node.setAttribute(name, text);",
+  "src/modules/dom.js:2231": "    writeAttribute(this.element, this.name, next, this.previous);",
+  "src/modules/dom.js:335": "    node.deps = NO_DEPS;",
+  "src/jsx/jsx.odin:926": "\tuse_helper(p, .Child if deferred else .Factory)",
+  "src/modules/dom.js:2040": "  if (space === html && tag === \"svg\") return svg;",
+  "src/modules/dom.js:2281": "    : document.createElementNS(space, tag);",
+  "src/jsx/template.odin:405": "template_intrinsic :: proc(el: ^k.JSXElement, parent: string) -> bool {",
+  "src/jsx/jsx.odin:1008": "\t\t\tspread, is_spread := expr^.(^k.SpreadElement)",
+  "src/modules/dom.js:1117": "    for (const item of value) append(parent, item);",
+  "src/modules/dom.js:1122": "    put(parent, document.createTextNode(String(value)));",
   "src/jsx/map.odin:25": "note_origin :: proc(p: ^Emitter, loc: k.Loc) {",
-  "src/jsx/jsx.odin:554": "\t\tpublish_source_map(source_map, &p, file, shift, allocator)",
-  "src/jsx/jsx.odin:628": "\t\t\tadvise_snapshot(advice, n.params[:], n.body.body[:])",
+  "src/jsx/jsx.odin:611": "\t\tpublish_source_map(source_map, &p, file, shift, allocator)",
+  "src/jsx/jsx.odin:685": "\t\t\tadvise_snapshot(advice, n.params[:], n.body.body[:])",
   "src/jsx/advice.odin:126": "\t\tid, bare := expr^.(^k.Identifier)",
   "src/jsx/advice.odin:136": "\t\t\t\"Destructured %s is a setup snapshot. Read %s in JSX to follow later changes.\",",
-  "src/jsx/jsx.odin:1067": "\t\t\tuse_helper(p, .Live_Prop)",
-  ".krs/packages.json:28": "      \"tag\": \"v0.23.0\",",
+  "src/jsx/jsx.odin:1128": "\t\t\tuse_helper(p, .Live_Prop)",
+  ".krs/packages.json:35": "      \"tag\": \"v0.24.1\",",
   "README.md:52": "`krs install --frozen` into a private root, so it tests the locked",
   "src/jsx/jsx.odin:8": "import k \"shared:kessel\"",
-  "src/jsx/jsx.odin:456": "\tif !k.parse_job_open_inline(&job, source, config, file) {",
-  "src/pages/build.odin:655": "\tid := hex_string(digest[:BUILD_ID_BYTES], allocator)",
-  "src/pages/build.odin:1079": "\t\tpolicy = .Private_No_Store if doc.config.authorize != nil else .No_Store",
-  "src/pages/build.odin:1076": "\trep := doc.variants[lang]",
-  "src/pages/build.odin:1093": "\treturn assets.prepared_representation_response(request, &rep, policy, vary)",
-  "src/pages/build.odin:1034": "\tpath, valid := document_path(request.path, request.allocator)",
+  "src/jsx/jsx.odin:512": "\tif !k.parse_job_open_inline(&job, source, config, file) {",
+  "src/pages/build.odin:707": "\tid := hex_string(digest[:BUILD_ID_BYTES], allocator)",
+  "src/pages/build.odin:1142": "\t\tpolicy = .Private_No_Store if doc.config.authorize != nil else .No_Store",
+  "src/pages/build.odin:1139": "\trep := doc.variants[lang]",
+  "src/pages/build.odin:1157": "\t\treturn with_speculation_rules(request, doc, assets.prepared_representation_response(request, &rep, policy, vary))",
+  "src/pages/build.odin:1097": "\tpath, valid := document_path(request.path, request.allocator)",
   "src/modules/attach.js:144": "  const resolved = resolveTargets(host, manifest);",
   "src/modules/attach.js:150": "    const release = templateRoot(host, setup, () => enable(host));",
   "docs/SABA_UI_CONTEXT.md:10": "A value that can be read and written, and that remembers which computations read it.",
   "docs/SABA_UI_CONTEXT.md:14": "A value derived from signals and other computeds, recalculated only when one of them has changed.",
   "docs/SABA_UI_CONTEXT.md:51": "An owned computation that writes a DOM property or attribute, a text node, or the children between two stable anchors. Only a compiler-created binding descriptor installs an effect.",
   "docs/SABA_UI_CONTEXT.md:26": "Whether an effect is currently demanded; an effect that is not live does no work when its inputs change.",
-  "src/modules/dom.js:338": "  read.set = (next) => {",
-  "src/modules/dom.js:328": "    for (const sink of source.sinks) invalidate(sink, DIRTY);",
+  "src/modules/dom.js:584": "  read.set = (next) => {",
+  "src/modules/dom.js:574": "  invalidateSinks(source.sinks, DIRTY);",
   "docs/SABA_UI_CONTEXT.md:18": "A computation run for what it does rather than what it returns, re-run when a value it read changes. Each run owns what it creates and may return its own cleanup.",
-  "src/modules/dom.js:139": "  if (!tracking || tracking.disposed) return;",
-  "src/modules/dom.js:163": "  else for (const sink of node.sinks) invalidate(sink, CHECK);",
-  "src/modules/dom.js:200": "      if (input.sources) refresh(input);",
+  "src/modules/dom.js:281": "  if (!node || node.disposed) return;",
+  "src/modules/dom.js:397": "  else invalidateSinks(node.sinks, CHECK);",
+  "src/modules/dom.js:442": "        if (input.deps !== undefined) refresh(input);",
   "docs/SABA_UI_CONTEXT.md:22": "The rule by which a recalculated value that equals its previous value stops the change from travelling further.",
-  "src/modules/dom.js:194": "  if (node.state === CLEAN && (node.sinks.size || node.epoch === revision)) return;",
-  "src/modules/dom.js:206": "    if (!changed) return;",
+  "src/modules/dom.js:433": "  if (node.state === CLEAN && (node.sinks !== null || node.epoch === revision)) return;",
+  "src/modules/dom.js:452": "    if (!changed) return;",
   "docs/SABA_UI_CONTEXT.md:36": "The lifetime of one component instance; everything the instance created is released when its scope ends.",
-  "src/modules/dom.js:424": "      for (const input of node.sources.keys()) disconnect(input, node);",
+  "src/modules/dom.js:686": "    disconnectDeps(this);",
   "src/modules/sliding-window.js:137": "      render(nextFirst, nextEnd, place(position));",
   "src/modules/sliding-window.js:117": "      if (!nearEdge) return;",
   "src/modules/sliding-window.js:122": "        if (pending === null) pending = view.requestAnimationFrame(flush);",
@@ -4392,31 +4392,31 @@ const sourceAnchors = {
   "src/modules/sliding-window.js:112": "    const nearEdge = height > 0 && Math.min(above, below) \u003c= thresholdRows;",
   "src/modules/sliding-window.js:121": "      if (!canRefill && runway * rowHeight >= Math.abs(travel)) {",
   "src/modules/sliding-window.js:108": "    const uncovered = visibleFirst \u003c first || visibleEnd > end;",
-  "src/jsx/template.odin:688": "literal_child_text :: proc(expr: ^k.Expression) -> (string, bool) {",
-  "src/modules/dom.js:981": "        throw new TypeError(\"A row key must be a string or finite number.\");",
-  "src/modules/dom.js:872": "    const value = withContext(scope, position, () => renderRow(() => current()));",
-  "src/modules/dom.js:995": "          next.set(keys[i], row);",
-  "src/modules/dom.js:1018": "          if (!settled[i]) placeRow(row, before, added.has(row));",
-  "src/modules/dom.js:983": "      if (seen.has(key)) throw new Error(`Duplicate row key: ${key}`);",
-  "src/modules/dom.js:990": "          let row = rows.get(keys[i]);",
-  "src/modules/dom.js:916": "    if (!added && parent.moveBefore) parent.moveBefore(node, before);",
-  "src/modules/dom.js:1029": "          focused.setSelectionRange(...selection);",
-  "src/modules/dom.js:1013": "        for (const [key, row] of rows) if (!next.has(key)) removeRow(row, errors);",
-  "src/modules/dom.js:898": "  disposeScope(row.scope, errors);",
-  "src/modules/dom.js:906": "  row.last.remove();",
-  "src/modules/dom.js:1021": "        rows = next;",
-  "src/modules/dom.js:1614": "  batch(() => disposeScopeTree(scope, errors));",
-  "src/modules/dom.js:1625": "  for (const stop of scope.owned) {",
-  "src/modules/dom.js:1629": "  for (const callback of scope.cleanup.splice(0).reverse()) {",
-  "src/modules/dom.js:1706": "export function update(target, content) {",
-  "src/modules/dom.js:1709": "  withContext(activeScope, target, () => append(fragment, content));",
-  "src/modules/dom.js:1714": "  target.replaceChildren(fragment);",
-  "src/modules/dom.js:1715": "  activate([...target.childNodes]);",
+  "src/jsx/template.odin:882": "literal_child_text :: proc(expr: ^k.Expression) -> (string, bool) {",
+  "src/modules/dom.js:1852": "        throw new TypeError(\"A row key must be a string or finite number.\");",
+  "src/modules/dom.js:1658": "      value = renderRow(read);",
+  "src/modules/dom.js:1943": "      for (const row of placed) if (row) rows.set(row.key, row);",
+  "src/modules/dom.js:1985": "              if (runStart === j) placeRow(row, before, true);",
+  "src/modules/dom.js:1896": "        throw new Error(`Duplicate row key: ${key}`);",
+  "src/modules/dom.js:1886": "      const row = rows.get(key);",
+  "src/modules/dom.js:1776": "    if (!added && parent.moveBefore) parent.moveBefore(node, before);",
+  "src/modules/dom.js:2006": "          focused.setSelectionRange(...selection);",
+  "src/modules/dom.js:1937": "          if (row.pass === pass) {",
+  "src/modules/dom.js:1739": "  disposeScope(row, errors);",
+  "src/modules/dom.js:1747": "  row.last.remove();",
+  "src/modules/dom.js:1939": "            rows.delete(row.key);",
+  "src/modules/dom.js:2751": "  else batch(() => disposeScopeTree(scope, errors));",
+  "src/modules/dom.js:2772": "        try { stopOwned(item); } catch (error) { errors.push(error); }",
+  "src/modules/dom.js:2779": "  if (scope.cleanup) for (const callback of scope.cleanup.splice(0).reverse()) {",
+  "src/modules/dom.js:2875": "export function update(target, content) {",
+  "src/modules/dom.js:2879": "  withContext(activeScope, target, () => append(fragment, content));",
+  "src/modules/dom.js:2884": "  target.replaceChildren(fragment);",
+  "src/modules/dom.js:2885": "  activate([...target.childNodes]);",
   "docs/SABA_UI_CONTEXT.md:32": "A function that runs once and returns DOM nodes.",
-  "src/modules/dom.js:558": "export function mergeProps(...sources) {",
-  "src/modules/dom.js:1355": "    const value = descriptor.get ? binding(() => props[name]) : descriptor.value;",
-  "src/modules/dom.js:1620": "  scope.controller?.abort();",
-  "src/modules/dom.js:1756": "    for (const node of nodes) node.remove();",
+  "src/modules/dom.js:868": "export function mergeProps(...sources) {",
+  "src/modules/dom.js:2368": "    const value = descriptor.get ? binding(() => props[name]) : descriptor.value;",
+  "src/modules/dom.js:2757": "  scope.controller?.abort();",
+  "src/modules/dom.js:2928": "    for (const node of nodes) node.remove();",
   "src/modules/mutations.js:335": "      store.setItem(key, VERSION);",
   "src/modules/mutations.js:333": "      const bytes = JSON.stringify({...fields, operationId: id, expectedRevision: revision});",
   "tests/fixtures/apps/ui_store/adapter.odin:196": "\t\t\t\t\"UPDATE items SET title=?,revision=revision+1 WHERE tenant=? AND id='42' AND revision=?\",",
@@ -4436,86 +4436,84 @@ const sourceAnchors = {
   "src/modules/editor.js:403": "      if (visible && errors[name]) ids.add(errorId(name));",
   "src/modules/http.js:53": "    const response = await fetch(url, {",
   "src/modules/http.js:65": "        data = await response.json();",
-  "src/modules/http.js:75": "    return result({ status: \"ok\", httpStatus: response.status, data });",
-  "src/modules/http.js:37": "export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {",
-  "src/modules/http.js:73": "      return result({ status: \"rejected\", httpStatus: response.status, code: data?.error, data });",
-  "src/modules/http.js:95": "      if (result.code !== undefined && messages[result.code]) return messages[result.code];",
+  "src/modules/http.js:79": "    return result({ status: \"ok\", httpStatus: response.status, data });",
+  "src/modules/http.js:37": "export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, headers: extra } = {}) {",
+  "src/modules/http.js:73": "      const rejected = { status: \"rejected\", httpStatus: response.status, code: data?.error, data };",
+  "src/modules/http.js:173": "      if (result.code !== undefined && messages[result.code]) return messages[result.code];",
   "src/modules/http.js:42": "  signal?.addEventListener(\"abort\", cancel, { once: true });",
   "src/modules/http.js:59": "      signal: controller.signal,",
-  "src/modules/http.js:77": "    if (signal?.aborted) return result({ status: \"cancelled\", reason: signal.reason });",
-  "src/modules/data.js:206": "    publish(entry, entry.confirmed ? Object.freeze({status: \"reloading\", value: entry.confirmed.value}) : loading);",
-  "src/modules/data.js:213": "        value = await load(entry.key, controller.signal);",
-  "src/modules/data.js:204": "    old?.abort();",
-  "src/modules/data.js:223": "        if (!current()) return;",
-  "src/modules/data.js:238": "      entry.confirmed = Object.freeze({status: \"ready\", value});",
-  "src/modules/data.js:149": "    try { entry.state.set(value); } catch (error) { report(error); }",
-  "src/modules/data.js:248": "    const key = snapshotKey(input);",
-  "src/modules/data.js:258": "    entry.subscribers++;",
-  "src/modules/data.js:423": "          base = read(nextKey, scope.signal);",
-  "src/modules/data.js:239": "      publish(entry, entry.confirmed);",
-  "src/modules/data.js:439": "          base.refresh();",
-  "src/modules/data.js:265": "      if (--retired.subscribers === 0 && entries.get(id) === retired) {",
-  "src/modules/data.js:203": "    const current = () => entries.get(entry.id) === entry && entry.controller === controller;",
-  "src/modules/dom.js:1347": "        node.addEventListener(event, handler);",
-  "src/modules/dom.js:797": "    branches.set(name, child.children);",
-  "src/modules/dom.js:800": "    const status = watch.state().status;",
-  "src/modules/dom.js:808": "    if (branches.has(name)) return branches.get(name);",
-  "src/modules/dom.js:771": "  ready: \"Ready\", reloading: \"Ready\",",
-  "src/pages/build.odin:515": "\t\t\t\t\t\t`\u003c/head>%sdata-saba-pending%s data-generation=\"%s\" data-route=\"%s\"%s>%s%s\u003ca data-saba-recover href=\"\">%s\u003c/a>%s`,",
-  "src/pages/build.odin:585": "\t\t\tcomposed, composed_ok := compose_source_maps(file.map_json, name, input_maps, allocator)",
-  "src/pages/build.odin:594": "\t\t\t\t\t\"%s\\n//# sourceMappingURL=%s\\n\",",
-  "src/pages/build.odin:665": "\t\tbuild.source_maps[fmt.aprintf(\"%s%s%s\", BUILD_PATH, id, key)] = document",
+  "src/modules/http.js:81": "    if (signal?.aborted) return result({ status: \"cancelled\", reason: signal.reason });",
+  "src/modules/data.js:241": "    publish(entry, entry.confirmed ? Object.freeze({status: \"reloading\", value: entry.confirmed.value}) : loading);",
+  "src/modules/data.js:248": "        value = await load(entry.key, controller.signal);",
+  "src/modules/data.js:239": "    old?.abort();",
+  "src/modules/data.js:240": "        if (!current()) return;",
+  "src/modules/data.js:273": "      entry.confirmed = Object.freeze({status: \"ready\", value});",
+  "src/modules/data.js:169": "    try { entry.state.set(value); } catch (error) { report(error); }",
+  "src/modules/data.js:284": "    const key = snapshotKey(input);",
+  "src/modules/data.js:298": "    entry.subscribers++;",
+  "src/modules/data.js:469": "          base = read(nextKey, scope.signal);",
+  "src/modules/data.js:275": "      publish(entry, entry.confirmed);",
+  "src/modules/data.js:485": "          base.refresh();",
+  "src/modules/data.js:306": "      if (--retired.subscribers === 0 && entries.get(id) === retired) {",
+  "src/modules/data.js:238": "    const current = () => entries.get(entry.id) === entry && entry.controller === controller;",
+  "src/modules/dom.js:2425": "        node.addEventListener(event, handler);",
+  "src/modules/dom.js:1494": "    branches.set(name, child.children);",
+  "src/modules/dom.js:1497": "    const status = watch.state().status;",
+  "src/modules/dom.js:1505": "    if (branches.has(name)) return branches.get(name);",
+  "src/modules/dom.js:1468": "  ready: \"Ready\", reloading: \"Ready\",",
+  "src/pages/build.odin:558": "\t\t\t\t\t\t`\u003c/head>%sdata-saba-pending%s data-generation=\"%s\" data-route=\"%s\"%s>%s%s\u003ca data-saba-recover href=\"\">%s\u003c/a>%s`,",
+  "src/pages/build.odin:637": "\t\t\tcomposed, composed_ok := compose_source_maps(file.map_json, name, input_maps, allocator)",
+  "src/pages/build.odin:646": "\t\t\t\t\t\"%s\\n//# sourceMappingURL=%s\\n\",",
+  "src/pages/build.odin:717": "\t\tbuild.source_maps[fmt.aprintf(\"%s%s%s\", BUILD_PATH, id, key)] = document",
   "src/modules/source_map.odin:29": "\t\t\tsources_content = {source},",
-  "src/pages/build.odin:1072": "\t\tif selected := select_language(doc.config.data, request); selected in doc.variants {"
-};
-
-const currentFunctions = {
+  "src/pages/build.odin:1135": "\t\tif selected := select_language(doc.config.data, request); selected in doc.variants {"
+};const currentFunctions = {
   "src/modules/dom.js#signal": {
     "name": "signal",
     "path": "src/modules/dom.js",
-    "line": 332,
-    "excerpt": "export function signal(value) {\n  const source = { version: 0, sinks: new Set() };\n  const read = () => {\n    observe(source);\n    return value;\n  };\n  read.set = (next) => {\n    if (Object.is(next, value)) return;\n    value = next;\n    changed(source);\n  };\n  return read;\n}\n\n// A signal whose value starts as compute() and goes back to it whenever that\n// value changes. set() overrides it until then: a draft that follows its\n  …"
+    "line": 578,
+    "excerpt": "export function signal(value) {\n  const source = { version: 0, sinks: null, mark: 0 };\n  const read = () => {\n    observe(source);\n    return value;\n  };\n  read.set = (next) => {\n    if (Object.is(next, value)) return;\n    value = next;\n    changed(source);\n  };\n  return read;\n}\n\n// A signal whose value starts as compute() and goes back to it whenever that\n// value changes. set() overrides it until then: a draft that follows its\n  …"
   },
   "src/jsx/jsx.odin#transform_jsx": {
     "name": "transform_jsx",
     "path": "src/jsx/jsx.odin",
-    "line": 396,
+    "line": 433,
     "excerpt": "transform_jsx :: proc(\n\tsource, file: string,\n\tallocator := context.allocator,\n\tsource_map: ^Source_Map = nil,\n) -> (\n\tjavascript: string,\n\terror: JSX_Error,\n) {\n\tpage, failure := compile_module(source, file, false, allocator, nil, source_map)\n\treturn page.javascript, failure\n}"
   },
   "src/jsx/jsx.odin#compile_module": {
     "name": "compile_module",
     "path": "src/jsx/jsx.odin",
-    "line": 419,
-    "excerpt": "compile_module :: proc(\n\tsource, file: string,\n\ttemplate: bool,\n\tallocator := context.allocator,\n\twarnings: ^[dynamic]JSX_Error = nil,\n\tsource_map: ^Source_Map = nil,\n) -> (\n\tPage_Template,\n\tJSX_Error,\n) {\n\tpage: Page_Template\n\tjob: k.ParseJob\n\tconfig := k.ParseConfig {\n\t\tlang_override        = k.Lang.JSX,\n\t\tsource_type_override = k.SourceType.Module,\n\t\tpreserve_parens      = true,\n  …"
+    "line": 459,
+    "excerpt": "compile_module :: proc(\n\tsource, file: string,\n\ttemplate: bool,\n\tallocator := context.allocator,\n\twarnings: ^[dynamic]JSX_Error = nil,\n\tsource_map: ^Source_Map = nil,\n) -> (\n\tPage_Template,\n\tJSX_Error,\n) {\n\tif source_language(file) == .TypeScript {\n\t\treturn compile_typescript_module(source, file, template, allocator, warnings, source_map)\n\t}\n\treturn compile_javascript_module(source, file, template, allocator, warnings, source_map)\n}\n\n  …"
   },
   "src/jsx/template.odin#extract_page": {
     "name": "extract_page",
     "path": "src/jsx/template.odin",
-    "line": 171,
+    "line": 178,
     "excerpt": "extract_page :: proc(\n\tp: ^Emitter,\n\tprogram: ^k.Program,\n\tallocator: mem.Allocator,\n) -> (\n\tpage: Page_Template,\n) {\n\t// Reserve the public attachment export. Reuse the legacy entry if authored\n\t// code already owns that spelling (including an escaped identifier).\n\tif jsx_helper_name(p.source, \"__sabaAttach\") != \"__sabaAttach\" {\n\t\tpage.reason = \"the module already declares __sabaAttach\"\n\t\treturn\n\t}\n\tb := Template_Build {\n\t\tp            = p,\n\t\thtml         = strings.builder_make(),\n  …"
   },
   "src/jsx/jsx.odin#prepare_hole": {
     "name": "prepare_hole",
     "path": "src/jsx/jsx.odin",
-    "line": 753,
+    "line": 810,
     "excerpt": "prepare_hole :: proc(p: ^Emitter, expr: ^k.Expression, force_snapshot := false) -> (hole: Hole) {\n\thole.expr = expr\n\tsuspension: Suspension\n\tguard: Visit_Guard\n\tvisit_tree(expr, &hole.nodes, &suspension, guard = &guard)\n\tif guard.exceeded {\n\t\tp.position = int(guard.at.start if guard.located else k.get_expression_loc(expr).start)\n\t\tjsx_fail(p, \"Expression nesting is too deep to compile\")\n\t}\n\tif suspension.yielded != nil {\n\t\tp.position = int(suspension.yielded.loc.start)\n\t\tjsx_fail(p, \"Assign the yield result to a variable before using it in JSX\")\n\t}\n\thole.live = !force_snapshot && !suspension.awaited && !one_shot(expr)\n\treturn\n}"
   },
   "src/jsx/jsx.odin#one_shot": {
     "name": "one_shot",
     "path": "src/jsx/jsx.odin",
-    "line": 730,
+    "line": 787,
     "excerpt": "one_shot :: proc(expr: ^k.Expression) -> bool {\n\t#partial switch v in expr^ {\n\tcase ^k.NullLiteral,\n\t     ^k.BooleanLiteral,\n\t     ^k.NumericLiteral,\n\t     ^k.StringLiteral,\n\t     ^k.BigIntLiteral,\n\t     ^k.Identifier,\n\t     ^k.FunctionExpression,\n\t     ^k.ArrowFunctionExpression:\n\t\treturn true\n\tcase ^k.ParenthesizedExpression:\n\t\treturn one_shot(v.expression)\n\t}\n\treturn false\n}"
   },
   "src/modules/dom.js#binding": {
     "name": "binding",
     "path": "src/modules/dom.js",
-    "line": 528,
+    "line": 838,
     "excerpt": "export function binding(read) {\n  return { type: bindingType, read };\n}"
   },
   "src/modules/dom.js#computed": {
     "name": "computed",
     "path": "src/modules/dom.js",
-    "line": 437,
+    "line": 715,
     "excerpt": "export function computed(callback) {\n  const node = computation(callback, false, scopeHere());\n  return () => {\n    refresh(node);\n    observe(node);\n    if (node.failed) throw node.error;\n    return node.value;\n  };\n}"
   },
   "src/pages/pages.odin#prepare_pages": {
@@ -4527,50 +4525,50 @@ const currentFunctions = {
   "src/jsx/template.odin#template_instance": {
     "name": "template_instance",
     "path": "src/jsx/template.odin",
-    "line": 291,
+    "line": 335,
     "excerpt": "template_instance :: proc(b: ^Template_Build, fn: Template_Function, parent: int) -> string {\n\tname := fmt.aprintf(\"%s_%d\", b.setup_prefix, b.instances)\n\tprevious_instance, previous_local := b.instance, b.next_local\n\tb.instance, b.next_local = b.instances, 0\n\tb.instances += 1\n\tdefer {b.instance, b.next_local = previous_instance, previous_local}\n\tp := b.p\n\tprevious := p.output\n\tp.output = strings.builder_make()\n\t// The clone is staged here and emitted again with the declarations. Its\n\t// entries are counted from the start of the staged text and placed at that\n\t// later emission.\n\tstaged_line, staged_col := p.gen_line, p.gen_col\n\tprevious_origins := p.origins\n\tp.origins = make([dynamic]Source_Entry)\n\tp.gen_line, p.gen_col = 0, 0\n  …"
   },
   "src/jsx/jsx.odin#produces_string": {
     "name": "produces_string",
     "path": "src/jsx/jsx.odin",
-    "line": 782,
+    "line": 839,
     "excerpt": "produces_string :: proc(expr: ^k.Expression) -> bool {\n\t// A long a + b + c is left-deep. Following the left operand in a loop\n\t// keeps the length of the chain off the native stack.\n\tcurrent := expr\n\tfor {\n\t\t#partial switch v in current^ {\n\t\tcase ^k.StringLiteral, ^k.TemplateLiteral:\n\t\t\treturn true\n\t\tcase ^k.ParenthesizedExpression:\n\t\t\tcurrent = v.expression\n\t\t\tcontinue\n\t\tcase ^k.BinaryExpression:\n\t\t\tif v.operator != .Add {\n\t\t\t\treturn false\n\t\t\t}\n\t\t\tif produces_string(v.right) {\n  …"
   },
   "src/modules/dom.js#appendText": {
     "name": "appendText",
     "path": "src/modules/dom.js",
-    "line": 594,
-    "excerpt": "function appendText(parent, read, claimedText = null) {\n  if (preparingRow && activeScope === preparingRow.scope) preparingRow.textParent = parent;\n  const text = claimedText || document.createTextNode(\"\");\n  if (!claimedText) parent.append(text);\n  const owner = scopeHere();\n  let releaseBranch;\n  let indexed = false;\n  subscribe(() => {\n    let staged, value;\n    try {\n      value = withContext(() => staged ||= createScope(owner), position, read);\n    } catch (error) {\n      if (staged) disposeScope(staged, []);\n      throw error;\n    }\n    try {\n  …"
+    "line": 1140,
+    "excerpt": "function appendText(parent, read, claimedText = null, placeholder = null) {\n  if (preparingRow !== null && activeScope === preparingRow) preparingText = parent;\n  const text = claimedText || placeholder || document.createTextNode(\"\");\n  if (!claimedText && !placeholder) put(parent, text);\n  const owner = scopeHere();\n  let releaseBranch;\n  let indexed = false;\n  track(() => {\n    let staged, value;\n    try {\n      const stage = () => staged ||= createScope(owner);\n      stage.row = owner ? owner.row ?? null : null;\n      value = withContext(stage, position, read);\n    } catch (error) {\n      if (staged) disposeScope(staged, []);\n      throw error;\n  …"
   },
   "src/modules/dom.js#attachAttribute": {
     "name": "attachAttribute",
     "path": "src/modules/dom.js",
-    "line": 1184,
-    "excerpt": "function attachAttribute(node, name, value, claimed) {\n  if (value?.type === bindingType) {\n    const slotWrite = claimed && scopeHere()?.slotBinding;\n    if (slotWrite) {\n      // Only passive HTML attributes reach this path. Coercion may execute\n      // user code, read signals or throw, so finish it in the subscription.\n      const stringValue = name.startsWith(\"aria-\") || name.startsWith(\"data-\");\n      subscribe(() => {\n        const text = attributeText(value.read(), stringValue);\n        slotWrite(() => {\n          if (text === null) node.removeAttribute(name);\n          else node.setAttribute(name, text);\n        });\n      }, node);\n      return;\n    }\n  …"
+    "line": 2186,
+    "excerpt": "function attachAttribute(node, name, value, claimed) {\n  if (value?.type === bindingType) {\n    const slotWrite = claimed && scopeHere()?.slotBinding;\n    if (slotWrite) {\n      // Only passive HTML attributes reach this path. Coercion may execute\n      // user code, read signals or throw, so finish it in the subscription.\n      const stringValue = name.startsWith(\"aria-\") || name.startsWith(\"data-\");\n      track(() => {\n        const text = attributeText(value.read(), stringValue);\n        slotWrite(() => {\n          if (text === null) node.removeAttribute(name);\n          else node.setAttribute(name, text);\n        });\n      }, node);\n      return;\n    }\n  …"
   },
   "src/modules/dom.js#namespaceFor": {
     "name": "namespaceFor",
     "path": "src/modules/dom.js",
-    "line": 1052,
+    "line": 2027,
     "excerpt": "function namespaceFor(tag, parent) {\n  let space = parent?.namespaceURI || html;\n  const name = parent?.localName;\n  if (space === svg && [\"foreignObject\", \"desc\", \"title\"].includes(name)) space = html;\n  if (space === math) {\n    if ([\"mi\", \"mo\", \"mn\", \"ms\", \"mtext\"].includes(name) && ![\"mglyph\", \"malignmark\"].includes(tag)) {\n      space = html;\n    }\n    if (\n      name === \"annotation-xml\" &&\n      (tag === \"svg\" || /^(text\\/html|application\\/xhtml\\+xml)$/i.test(parent.getAttribute(\"encoding\")))\n    ) space = html;\n  }\n  if (space === html && tag === \"svg\") return svg;\n  if (space === html && tag === \"math\") return math;\n  return space;\n  …"
   },
   "src/modules/dom.js#jsx": {
     "name": "jsx",
     "path": "src/modules/dom.js",
-    "line": 1220,
+    "line": 2248,
     "excerpt": "export function jsx(tag, properties, ...children) {\n  if (describingSlot) return {properties, children};\n  const props = properties || {};\n  const reference = props.ref;\n  if (reference != null && !references.has(reference)) {\n    throw new TypeError(\"ref must be an object created by ref(name).\");\n  }\n  if (typeof tag === \"function\") {\n    const scope = createScope(scopeHere());\n    try {\n      const input = { children };\n      copyProps(input, props, true);\n      const node = withContext(scope, position, () => untrack(() => tag(input)));\n      if (!(node instanceof Node)) {\n        throw new TypeError(\"Components must synchronously return a DOM node.\");\n      }\n  …"
   },
   "src/jsx/jsx.odin#emit_children": {
     "name": "emit_children",
     "path": "src/jsx/jsx.odin",
-    "line": 920,
+    "line": 981,
     "excerpt": "emit_children :: proc(p: ^Emitter, children: []k.JSXChild, sole_intrinsic_child := false) {\n\tfor child in children {\n\t\tif p.error.message != \"\" {\n\t\t\treturn\n\t\t}\n\t\tswitch v in child {\n\t\tcase ^k.JSXText:\n\t\t\tp.position = int(v.loc.start)\n\t\t\tjsx_text_child(p, p.source[v.loc.start:v.loc.end], v.loc)\n\t\tcase ^k.JSXElement:\n\t\t\tjsx_emit(p, \", \")\n\t\t\temit_element(p, v, true)\n\t\tcase ^k.JSXFragment:\n\t\t\tjsx_emit(p, \", \")\n\t\t\temit_fragment(p, v, true)\n\t\tcase ^k.JSXExpressionContainer:\n  …"
   },
   "src/modules/dom.js#append": {
     "name": "append",
     "path": "src/modules/dom.js",
-    "line": 572,
-    "excerpt": "function append(parent, value) {\n  if (value == null || typeof value === \"boolean\") return;\n  if (Array.isArray(value)) {\n    for (const item of value) append(parent, item);\n  } else if (value instanceof Node) {\n    parent.append(value);\n  } else if (isText(value)) {\n    parent.append(document.createTextNode(String(value)));\n  } else if (value.type === childType) {\n    append(parent, jsx(value.tag, value.props, ...value.children));\n  } else if (value.type === bindingType) {\n    if (value.textOnly) appendText(parent, value.read);\n    else appendRange(parent, value.read);\n  } else if (value.type === keyedType) {\n    return appendKeyed(parent, value);\n  } else {\n  …"
+    "line": 1114,
+    "excerpt": "function append(parent, value) {\n  if (value == null || typeof value === \"boolean\") return;\n  if (Array.isArray(value)) {\n    for (const item of value) append(parent, item);\n  } else if (value instanceof Node) {\n    checkHandedNode(value);\n    put(parent, value);\n  } else if (isText(value)) {\n    put(parent, document.createTextNode(String(value)));\n  } else if (value.type === childType) {\n    append(parent, jsx(value.tag, value.props, ...value.children));\n  } else if (value.type === cloneType) {\n    append(parent, clone(value.template, value.values));\n  } else if (value.type === bindingType) {\n    if (value.textOnly) appendText(parent, value.read);\n    else appendRange(parent, value.read);\n  …"
   },
   "src/pages/source_map.odin#compose_source_maps": {
     "name": "compose_source_maps",
@@ -4593,19 +4591,19 @@ const currentFunctions = {
   "src/pages/build.odin#prepare_templates": {
     "name": "prepare_templates",
     "path": "src/pages/build.odin",
-    "line": 206,
+    "line": 252,
     "excerpt": "prepare_templates :: proc(\n\tcache: ^Page_Cache,\n\tconfig: Template_Build,\n\tmounts: []modules.Module_Cache,\n\tallocator: mem.Allocator,\n\tlimits := assets.Asset_Limits{},"
   },
   "src/pages/build.odin#serve_document": {
     "name": "serve_document",
     "path": "src/pages/build.odin",
-    "line": 1050,
+    "line": 1113,
     "excerpt": "serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {\n\tif authorize := doc.config.authorize; authorize != nil {\n\t\tdenial, allowed := authorize(doc.config.data, request)\n\t\tif !allowed {\n\t\t\treturn denial\n\t\t}\n\t}\n\tif doc.failed {\n\t\treturn core.make_response(\n\t\t\trequest,\n\t\t\t.Service_Unavailable,\n\t\t\t{\n\t\t\t\t{\"Content-Type\", \"text/plain; charset=utf-8\"},\n\t\t\t\t{\"Cache-Control\", \"no-store\"},\n\t\t\t\t{\"Retry-After\", \"60\"},\n\t\t\t\tassets.NOSNIFF,\n  …"
   },
   "src/pages/build.odin#serve_build_asset": {
     "name": "serve_build_asset",
     "path": "src/pages/build.odin",
-    "line": 1027,
+    "line": 1090,
     "excerpt": "serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {\n\tif !strings.has_prefix(request.path, BUILD_PATH) {\n\t\treturn {}, false\n\t}\n\tif request.method != .GET && request.method != .HEAD {\n\t\treturn core.not_found(request), true\n\t}\n\tpath, valid := document_path(request.path, request.allocator)\n\trep, found := cache.build.files[path]\n\tif !valid || !found {\n\t\t// A generation that has retired. The answer may not be remembered for\n\t\t// a URL that is immutable where it exists.\n\t\treturn core.make_response(\n\t\t\t\trequest,\n\t\t\t\t.Not_Found,\n\t\t\t\t{{\"Content-Type\", \"text/plain; charset=utf-8\"}, {\"Cache-Control\", \"no-store\"}, assets.NOSNIFF},\n  …"
   },
   "src/modules/attach.js#attach": {
@@ -4617,50 +4615,50 @@ const currentFunctions = {
   "src/modules/dom.js#observe": {
     "name": "observe",
     "path": "src/modules/dom.js",
-    "line": 138,
-    "excerpt": "function observe(source) {\n  if (!tracking || tracking.disposed) return;\n  tracking.reads.set(source, source.version);\n  if (tracking.effect || tracking.sinks.size) connect(source, tracking);\n}"
+    "line": 279,
+    "excerpt": "function observe(source) {\n  const node = tracking;\n  if (!node || node.disposed) return;\n  // Read before in this evaluation. A nested evaluation can take the mark;\n  // the source is then listed twice, which changes nothing."
   },
   "src/modules/dom.js#flush": {
     "name": "flush",
     "path": "src/modules/dom.js",
-    "line": 234,
+    "line": 480,
     "excerpt": "function flush() {\n  if (batchDepth || flushing) return;\n  flushing = true;\n  flushId++;\n  let failure, failed = false, overflow = null;\n  try {\n    let passes = 0, limit = FLUSH_PASS_LIMIT;\n    while (pendingEffects.size) {\n      if (++passes > limit) {\n        // The effects still writing signals are the ones that cannot settle.\n        // Retire those, then let every other pending effect observe the\n        // final values instead of leaving it marked clean and stale.\n        const stuck = overflow ? [] : [...pendingEffects].filter(node =>\n          node.wroteFlush === flushId && node.wrotePass >= passes - 2);\n        overflow ||= new Error(`Reactive flush exceeded the pass limit (${FLUSH_PASS_LIMIT}).`);\n        if (!stuck.length) {\n  …"
   },
   "src/modules/dom.js#untrack": {
     "name": "untrack",
     "path": "src/modules/dom.js",
-    "line": 306,
+    "line": 552,
     "excerpt": "export function untrack(callback) {\n  const previous = tracking;\n  tracking = null;\n  try {\n    return callback();\n  } finally {\n    tracking = previous;\n  }\n}"
   },
   "src/modules/dom.js#invalidate": {
     "name": "invalidate",
     "path": "src/modules/dom.js",
-    "line": 159,
-    "excerpt": "function invalidate(node, level) {\n  if (node.disposed || node.state >= level) return;\n  node.state = level;\n  if (node.effect) pendingEffects.add(node);\n  else for (const sink of node.sinks) invalidate(sink, CHECK);\n}"
+    "line": 393,
+    "excerpt": "function invalidate(node, level) {\n  if (node.disposed || node.state >= level) return;\n  node.state = level;\n  if (node.effect) pendingEffects.add(node);\n  else invalidateSinks(node.sinks, CHECK);\n}"
   },
   "src/modules/dom.js#refresh": {
     "name": "refresh",
     "path": "src/modules/dom.js",
-    "line": 191,
-    "excerpt": "function refresh(node) {\n  if (node.running) throw new Error(\"Reactive dependency cycle.\");\n  if (node.disposed) return;\n  if (node.state === CLEAN && (node.sinks.size || node.epoch === revision)) return;\n  if (node.state !== DIRTY) {\n    node.state = CLEAN;\n    node.epoch = revision;\n    let changed = false;\n    for (const [input, version] of node.sources) {\n      if (input.sources) refresh(input);\n      if (input.version !== version) {\n        changed = true;\n        break;\n      }\n    }\n    if (!changed) return;\n  …"
+    "line": 430,
+    "excerpt": "function refresh(node) {\n  if (node.running) throw new Error(\"Reactive dependency cycle.\");\n  if (node.disposed) return;\n  if (node.state === CLEAN && (node.sinks !== null || node.epoch === revision)) return;\n  if (node.state !== DIRTY) {\n    node.state = CLEAN;\n    node.epoch = revision;\n    let changed = false;\n    const deps = node.deps, versions = node.depVersions;\n    if (Array.isArray(deps)) {\n      for (let i = 0; i \u003c deps.length; i++) {\n        const input = deps[i];\n        if (input.deps !== undefined) refresh(input);\n        if (input.version !== versions[i]) {\n          changed = true;\n          break;\n  …"
   },
   "src/modules/dom.js#effect": {
     "name": "effect",
     "path": "src/modules/dom.js",
-    "line": 509,
+    "line": 819,
     "excerpt": "export function effect(callback) {\n  if (activation || preparingRow) {\n    const owner = scopeHere(), parent = position;\n    let stop = null, cancelled = false;\n    const startEffect = () => {\n      if (!cancelled) stop = withContext(owner, parent, () => ownedEffect(callback));\n    };\n    if (activation) afterSetup(\"effects\", startEffect);\n    else enqueue(owner, startEffect);\n    return () => {\n      cancelled = true;\n      stop?.();\n    };\n  }\n  return ownedEffect(callback);\n}"
   },
   "src/modules/dom.js#disconnect": {
     "name": "disconnect",
     "path": "src/modules/dom.js",
-    "line": 153,
-    "excerpt": "function disconnect(source, sink) {\n  if (source.sinks.delete(sink) && !source.sinks.size && source.sources) {\n    for (const input of source.sources.keys()) disconnect(input, source);\n  }\n}"
+    "line": 375,
+    "excerpt": "function disconnect(source, sink) {\n  const sinks = source.sinks;\n  if (sinks === sink) source.sinks = null;\n  else if (sinks instanceof Set && sinks.delete(sink)) {\n    if (sinks.size === 0) source.sinks = null;"
   },
   "src/modules/dom.js#disposeScope": {
     "name": "disposeScope",
     "path": "src/modules/dom.js",
-    "line": 1610,
-    "excerpt": "function disposeScope(scope, errors) {\n  if (scope.disposed) return;\n  // An abort listener may write signals. Flush them after every descendant\n  // has been revoked so queued work cannot reach its former DOM.\n  batch(() => disposeScopeTree(scope, errors));\n}"
+    "line": 2746,
+    "excerpt": "function disposeScope(scope, errors) {\n  if (scope.disposed) return;\n  // An abort listener may write signals. Flush them after every descendant\n  // has been revoked so queued work cannot reach its former DOM.\n  if (batchDepth > 0) disposeScopeTree(scope, errors);\n  else batch(() => disposeScopeTree(scope, errors));"
   },
   "src/modules/sliding-window.js#observeRowWindow": {
     "name": "observeRowWindow",
@@ -4671,91 +4669,91 @@ const currentFunctions = {
   "src/modules/dom.js#child": {
     "name": "child",
     "path": "src/modules/dom.js",
-    "line": 540,
+    "line": 850,
     "excerpt": "export function child(tag, props, ...children) {\n  return { type: childType, tag, props, children };\n}"
   },
   "src/modules/dom.js#appendRange": {
     "name": "appendRange",
     "path": "src/modules/dom.js",
-    "line": 650,
-    "excerpt": "function appendRange(parent, read, start, end) {\n  const claimed = start !== undefined;\n  if (!claimed) {\n    start = document.createComment(\"saba\");\n    end = document.createComment(\"/saba\");\n    parent.append(start, end);\n  }\n  rangeEnds.set(start, end);\n  const owner = scopeHere();\n  const insertion = position;\n  const transaction = claimed ? activation : null;\n  let branch = null;\n  let committed = !claimed;\n  let text =\n    claimed && start.nextSibling?.nodeType === Node.TEXT_NODE && start.nextSibling.nextSibling === end\n      ? start.nextSibling\n  …"
+    "line": 1202,
+    "excerpt": "function appendRange(parent, read, start, end) {\n  const claimed = start !== undefined;\n  if (!claimed) {\n    start = document.createComment(\"saba\");\n    end = document.createComment(\"/saba\");\n    put(parent, start, end);\n  }\n  rangeEnds.set(start, end);\n  const owner = scopeHere();\n  const insertion = position;\n  const transaction = claimed ? activation : null;\n  let branch = null;\n  let committed = !claimed;\n  let text =\n    claimed && start.nextSibling?.nodeType === Node.TEXT_NODE && start.nextSibling.nextSibling === end\n      ? start.nextSibling\n  …"
   },
   "src/jsx/template.odin#literal_child_text": {
     "name": "literal_child_text",
     "path": "src/jsx/template.odin",
-    "line": 688,
+    "line": 882,
     "excerpt": "literal_child_text :: proc(expr: ^k.Expression) -> (string, bool) {\n\tif expr == nil {\n\t\treturn \"\", false\n\t}\n\t#partial switch v in expr^ {\n\tcase ^k.ParenthesizedExpression:\n\t\treturn literal_child_text(v.expression)\n\tcase ^k.StringLiteral:\n\t\treturn v.value, true\n\tcase ^k.NullLiteral, ^k.BooleanLiteral:\n\t\treturn \"\", true\n\tcase ^k.NumericLiteral:\n\t\tif v.value >= 0 && v.value \u003c= 9007199254740991 && f64(i64(v.value)) == v.value {\n\t\t\treturn fmt.tprintf(\"%d\", i64(v.value)), true\n\t\t}\n\t}\n  …"
   },
   "src/modules/dom.js#keyed": {
     "name": "keyed",
     "path": "src/modules/dom.js",
-    "line": 731,
+    "line": 1428,
     "excerpt": "export function keyed(items, keyOf, renderRow) {\n  return { type: keyedType, items, keyOf, renderRow };\n}"
   },
   "src/modules/dom.js#prepareRow": {
     "name": "prepareRow",
     "path": "src/modules/dom.js",
-    "line": 864,
-    "excerpt": "function prepareRow(record, renderRow, owner) {\n  const scope = createScope(owner);\n  const current = signal(record);\n  let fragment;\n  const previous = preparingRow;\n  const effectsBefore = activation?.effects.length;\n  preparingRow = {scope, textParent: null};\n  try {\n    const value = withContext(scope, position, () => renderRow(() => current()));\n    if (passiveTextRoot(value, scope, effectsBefore)) {\n      scope.roots = [value];\n      addRootOwner(value, scope);\n      return {first: value, last: value, current, scope};\n    }\n    const first = document.createComment(\"row\");\n    const last = document.createComment(\"/row\");\n  …"
+    "line": 1641,
+    "excerpt": "function prepareRow(record, renderRow, owner) {\n  const row = new Row(record, owner);\n  const scope = row;\n  const read = () => {\n    observe(row);\n    return row.value;\n  };\n  let fragment;\n  const previous = preparingRow, previousText = preparingText;\n  const previousScope = activeScope;\n  const effectsBefore = activation?.effects.length;\n  preparingRow = scope;\n  preparingText = null;\n  try {\n    activeScope = scope;\n    let value;\n  …"
   },
   "src/modules/dom.js#placeRow": {
     "name": "placeRow",
     "path": "src/modules/dom.js",
-    "line": 909,
-    "excerpt": "function placeRow(row, before, added) {\n  if (row.last.nextSibling === before) return;\n  const parent = before.parentNode;\n  const inserted = [];\n  for (let node = row.first; node;) {\n    const next = node.nextSibling;\n    if (added) inserted.push(node);\n    if (!added && parent.moveBefore) parent.moveBefore(node, before);\n    else parent.insertBefore(node, before);\n    if (node === row.last) break;\n    node = next;\n  }\n  if (added && before.isConnected) activate(inserted);\n}"
+    "line": 1769,
+    "excerpt": "function placeRow(row, before, added) {\n  if (row.last.nextSibling === before) return;\n  const parent = before.parentNode;\n  const inserted = added && waitingScopes ? [] : null;\n  for (let node = row.first; node;) {\n    const next = node.nextSibling;\n    if (inserted) inserted.push(node);\n    if (!added && parent.moveBefore) parent.moveBefore(node, before);\n    else parent.insertBefore(node, before);\n    if (node === row.last) break;\n    node = next;\n  }\n  if (inserted && before.isConnected) activate(inserted);\n}"
   },
   "src/modules/dom.js#appendKeyed": {
     "name": "appendKeyed",
     "path": "src/modules/dom.js",
-    "line": 956,
-    "excerpt": "function appendKeyed(parent, descriptor) {\n  const first = document.createComment(\"keyed\");\n  const last = document.createComment(\"/keyed\");\n  rangeEnds.set(first, last);\n  parent.append(first, last);\n  const owner = scopeHere();\n  let rows = new Map();\n  const configuration = signal(descriptor);\n  own(\n    () => {\n      const errors = [];\n      for (const row of rows.values()) removeRow(row, errors);\n      rows.clear();\n      if (errors.length) throw new AggregateError(errors, \"Keyed row cleanup failed.\");\n    },\n    owner,\n  …"
+    "line": 1821,
+    "excerpt": "function appendKeyed(parent, descriptor) {\n  const first = document.createComment(\"keyed\");\n  const last = document.createComment(\"/keyed\");\n  rangeEnds.set(first, last);\n  put(parent, first, last);\n  const owner = scopeHere();\n  // Key to row, and the rows in order. Both persist between updates: an\n  // update changes only what it adds, removes or moves.\n  const rows = new Map();\n  let order = [];\n  const configuration = signal(descriptor);\n  own(\n    () => {\n      const errors = [];\n      for (const row of order) removeRow(row, errors);\n      rows.clear();\n  …"
   },
   "src/modules/dom.js#removeRow": {
     "name": "removeRow",
     "path": "src/modules/dom.js",
-    "line": 897,
-    "excerpt": "function removeRow(row, errors) {\n  disposeScope(row.scope, errors);\n  if (row.first === row.last) {\n    disposeNodes([row.first], errors);\n    row.first.remove();\n    return;\n  }\n  clearRange(row.first, row.last, errors);\n  row.first.remove();\n  row.last.remove();\n}"
+    "line": 1738,
+    "excerpt": "function removeRow(row, errors) {\n  disposeScope(row, errors);\n  if (row.first === row.last) {\n    if (rowNeedsWalk(row)) disposeNodes([row.first], errors);\n    row.first.remove();\n    return;\n  }\n  clearRange(row.first, row.last, errors);\n  row.first.remove();\n  row.last.remove();\n}"
   },
   "src/modules/dom.js#mount": {
     "name": "mount",
     "path": "src/modules/dom.js",
-    "line": 1736,
-    "excerpt": "export function mount(parent, Component, properties = {}) {\n  parent = resolveElement(parent);\n\n  const content = document.createDocumentFragment();\n  withContext(activeScope, parent, () => append(content, jsx(Component, properties)));\n\n  const nodes = [...content.childNodes];\n\n  parent.append(content);\n  activate(nodes);\n\n  let disposed = false;\n\n  return () => {\n    if (disposed) return;\n\n  …"
+    "line": 2907,
+    "excerpt": "export function mount(parent, Component, properties = {}) {\n  parent = resolveElement(parent);\n  markRowsAround(parent);\n\n  const content = document.createDocumentFragment();\n  withContext(activeScope, parent, () => append(content, jsx(Component, properties)));\n\n  const nodes = [...content.childNodes];\n\n  parent.append(content);\n  activate(nodes);\n\n  let disposed = false;\n\n  return () => {\n    if (disposed) return;\n  …"
   },
   "src/modules/dom.js#onCleanup": {
     "name": "onCleanup",
     "path": "src/modules/dom.js",
-    "line": 1730,
-    "excerpt": "export function onCleanup(callback) {\n  if (typeof callback !== \"function\")\n    throw new TypeError(\"Cleanup must be a function.\");\n  currentScope().cleanup.push(callback);\n}"
+    "line": 2900,
+    "excerpt": "export function onCleanup(callback) {\n  if (typeof callback !== \"function\")\n    throw new TypeError(\"Cleanup must be a function.\");\n  const scope = currentScope();\n  (scope.cleanup ||= []).push(callback);"
   },
   "src/modules/dom.js#update": {
     "name": "update",
     "path": "src/modules/dom.js",
-    "line": 1706,
-    "excerpt": "export function update(target, content) {\n  target = resolveElement(target);\n  const fragment = document.createDocumentFragment();\n  withContext(activeScope, target, () => append(fragment, content));\n\n  const errors = [];\n  disposeNodes(childrenToDispose(target), errors);\n\n  target.replaceChildren(fragment);\n  activate([...target.childNodes]);\n\n  if (errors.length) {\n    throw new AggregateError(errors, \"Component cleanup failed.\");\n  }\n}"
+    "line": 2875,
+    "excerpt": "export function update(target, content) {\n  target = resolveElement(target);\n  markRowsAround(target);\n  const fragment = document.createDocumentFragment();\n  withContext(activeScope, target, () => append(fragment, content));\n\n  const errors = [];\n  disposeNodes(childrenToDispose(target), errors);\n\n  target.replaceChildren(fragment);\n  activate([...target.childNodes]);\n\n  if (errors.length) {\n    throw new AggregateError(errors, \"Component cleanup failed.\");\n  }"
   },
   "src/modules/dom.js#domEventName": {
     "name": "domEventName",
     "path": "src/modules/dom.js",
-    "line": 1216,
-    "excerpt": "function domEventName(eventProp) {\n  return eventProp.slice(2).toLowerCase();\n}"
+    "line": 2239,
+    "excerpt": "function domEventName(eventProp) {\n  let name = eventNames.get(eventProp);\n  if (name === undefined) {"
   },
   "src/modules/dom.js#liveProp": {
     "name": "liveProp",
     "path": "src/modules/dom.js",
-    "line": 564,
+    "line": 874,
     "excerpt": "export function liveProp(name, read) {\n  return Object.defineProperty({}, name, { get: read, enumerable: true, configurable: true });\n}"
   },
   "src/modules/dom.js#mergeProps": {
     "name": "mergeProps",
     "path": "src/modules/dom.js",
-    "line": 558,
+    "line": 868,
     "excerpt": "export function mergeProps(...sources) {\n  const props = {};\n  for (const source of sources) copyProps(props, source, false);\n  return props;\n}"
   },
   "src/modules/dom.js#lifetime": {
     "name": "lifetime",
     "path": "src/modules/dom.js",
-    "line": 1522,
+    "line": 2642,
     "excerpt": "export function lifetime() {\n  return scopeLifetime(currentScope());\n}"
   },
   "src/modules/mutations.js#createMutationPartition": {
@@ -4773,13 +4771,13 @@ const currentFunctions = {
   "src/core/request.odin#match_route": {
     "name": "match_route",
     "path": "src/core/request.odin",
-    "line": 247,
+    "line": 257,
     "excerpt": "match_route :: proc(request: ^Request, method: HTTP_Method, pattern: string) -> bool {\n\trequest.path_parameters = {}\n\trequest.path_parameter_count = 0\n\n\tif request.method != method {\n\t\treturn false\n\t}\n\tif !strings.has_prefix(pattern, \"/\") {\n\t\treturn false\n\t}\n\tif !strings.has_prefix(request.path, \"/\") {\n\t\treturn false\n\t}\n\t// \"/\" is the one path whose slash ends it; a root catch-all sees nothing left.\n\tif strings.has_suffix(pattern, \"/\") != strings.has_suffix(request.path, \"/\") &&\n\t   !(request.path == \"/\" && strings.has_prefix(pattern, \"/*\")) {\n  …"
   },
   "src/modules/dom.js#validateForm": {
     "name": "validateForm",
     "path": "src/modules/dom.js",
-    "line": 1868,
+    "line": 3040,
     "excerpt": "export function validateForm(form) {\n  form = resolveElement(form);\n  const fields = [...form.querySelectorAll(\"input\")].filter(\n    (field) => field.type !== \"hidden\",\n  );\n\n  fields\n    .filter((field) => field.type === \"email\")\n    .forEach((field) => {\n      field.value = field.value.trim();\n    });\n\n  const valid = fields.map(validate);\n  if (valid.includes(false)) {\n    fields[valid.indexOf(false)].focus();\n    return false;\n  …"
   },
   "src/modules/mutations.js#itemTransport": {
@@ -4792,29 +4790,27 @@ const currentFunctions = {
     "name": "send",
     "path": "src/modules/http.js",
     "line": 37,
-    "excerpt": "export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {\n  if (signal?.aborted) return result({ status: \"cancelled\", reason: signal.reason });\n  const controller = new AbortController();\n  let timedOut = false;\n  const cancel = () => controller.abort(signal.reason);\n  signal?.addEventListener(\"abort\", cancel, { once: true });\n  const timer = Number.isFinite(timeoutMs)\n    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)\n    : null;\n  const headers = { Accept: \"application/json\" };\n  if (body !== undefined) {\n    headers[\"Content-Type\"] = body instanceof URLSearchParams\n      ? \"application/x-www-form-urlencoded\"\n      : \"application/json\";\n  }\n  try {\n  …"
+    "excerpt": "export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, headers: extra } = {}) {\n  if (signal?.aborted) return result({ status: \"cancelled\", reason: signal.reason });\n  const controller = new AbortController();\n  let timedOut = false;\n  const cancel = () => controller.abort(signal.reason);\n  signal?.addEventListener(\"abort\", cancel, { once: true });\n  const timer = Number.isFinite(timeoutMs)\n    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)\n    : null;\n  const headers = { ...extra, Accept: \"application/json\" };\n  if (body !== undefined) {\n    headers[\"Content-Type\"] = body instanceof URLSearchParams\n      ? \"application/x-www-form-urlencoded\"\n      : \"application/json\";\n  }\n  try {\n  …"
   },
   "src/modules/http.js#messageFor": {
     "name": "messageFor",
     "path": "src/modules/http.js",
-    "line": 89,
-    "excerpt": "export function messageFor(result, messages = {}) {\n  switch (result?.status) {\n    case \"ok\":\n    case \"cancelled\":\n      return \"\";\n    case \"rejected\":\n      if (result.code !== undefined && messages[result.code]) return messages[result.code];\n      return result.httpStatus === 429\n        ? \"Too many attempts. Wait a minute, then try again.\"\n        : \"We couldn’t complete that right now. Please try again.\";\n  …"
+    "line": 167,
+    "excerpt": "export function messageFor(result, messages = {}) {\n  switch (result?.status) {\n    case \"ok\":\n    case \"cancelled\":\n      return \"\";\n    case \"rejected\":\n      if (result.code !== undefined && messages[result.code]) return messages[result.code];\n      if (typeof result.message === \"string\" && result.message) return result.message;\n      return result.httpStatus === 429\n        ? \"Too many attempts. Wait a minute, then try again.\"\n  …"
   },
   "src/modules/data.js#createDataCache": {
     "name": "createDataCache",
     "path": "src/modules/data.js",
-    "line": 75,
-    "excerpt": "export function createDataCache({\n  load, groupOf, revisionOf, onSessionLost, identity, verifyIdentity, onIdentityChanged,\n  revisionLimit = REVISION_LIMIT,\n} = {}) {\n  if (typeof load !== \"function\") throw new TypeError(\"createDataCache needs load(key, signal).\");\n  const entries = new Map();\n  const revisions = new Map();\n  const isPaused = signal(false);\n  const sharedFamilies = typeof groupOf === \"function\";\n  const family = sharedFamilies ? groupOf : key => key[0];\n  const page = typeof addEventListener === \"function\" && typeof removeEventListener === \"function\";\n  let disposed = false, restoring;\n\n  // Revocations, for previous values that a view keeps on screen. A previous\n  // value is shown only while no read it came from has been denied since, and\n  // only if it was captured after the floor (a reset that trusts nothing).\n  …"
+    "line": 90,
+    "excerpt": "export function createDataCache({\n  load, groupOf, revisionOf, onSessionLost, identity, verifyIdentity, onIdentityChanged,\n  revisionLimit = REVISION_LIMIT, keepUnwatchedFor = KEEP_UNWATCHED_MS, refreshAfter = REFRESH_AFTER_MS,\n} = {}) {\n  if (typeof load !== \"function\") throw new TypeError(\"createDataCache needs load(key, signal).\");\n  if (!(keepUnwatchedFor >= 0) || !(refreshAfter >= 0)) {\n    throw new TypeError(\"keepUnwatchedFor and refreshAfter are milliseconds, 0 or more.\");\n  }\n  const entries = new Map();\n  // Every live watch, for loading again when the page comes back.\n  const live = new Set();\n  const revisions = new Map();\n  const isPaused = signal(false);\n  const sharedFamilies = typeof groupOf === \"function\";\n  const family = sharedFamilies ? groupOf : key => key[0];\n  const page = typeof addEventListener === \"function\" && typeof removeEventListener === \"function\";\n  …"
   },
   "src/modules/dom.js#Status": {
     "name": "Status",
     "path": "src/modules/dom.js",
-    "line": 786,
+    "line": 1483,
     "excerpt": "export function Status(props) {\n  const watch = props.of;\n  if (typeof watch?.state !== \"function\") {\n    throw new TypeError(\"\u003cStatus of={...}> needs a watch from createDataCache().watch().\");\n  }\n  const branches = new Map();\n  for (const child of props.children) {\n    if (blank(child)) continue;\n    const name = child?.type === childType ? statusBranches.get(child.tag) : undefined;\n    if (!name) throw new TypeError(\"\u003cStatus> takes only \u003cLoading>, \u003cReady>, \u003cFailed> and \u003cDenied>.\");\n    if (branches.has(name)) throw new TypeError(`\u003cStatus> has two \u003c${name}> branches.`);\n    branches.set(name, child.children);\n  }\n  const branch = computed(() => {\n    const status = watch.state().status;\n    if (!Object.hasOwn(branchOfStatus, status)) throw new TypeError(`Unknown data state: ${status}`);\n  …"
   }
-};
-
-const docTitles = {
+};const docTitles = {
   "docs/SABA_UI_CONTEXT.md": "Saba UI glossary",
   "src/modules/dom.js": "Browser runtime",
   "src/jsx/jsx.odin": "JSX compiler",

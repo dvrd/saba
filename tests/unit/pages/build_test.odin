@@ -517,3 +517,76 @@ documents_name_the_builds_prefetch_rules :: proc(t: ^testing.T) {
 	style = quiet.build.files[fmt.tprintf("/__saba/build/%s/__saba/recover.css", quiet.build.id)]
 	testing.expect(t, !strings.contains(string(style.body), "view-transition"))
 }
+
+// A page imports actions by name from "saba/actions"; a name the application
+// does not declare fails the build instead of failing in the browser.
+@(test)
+compiled_pages_import_declared_actions_only :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	build :: proc(imported: string, allocator: mem.Allocator) -> bool {
+		source := fmt.tprintf(
+			"import {{%s}} from 'saba/actions'; export default function App() {{return <button onClick={{() => %s({{}})}}>Go</button>}}",
+			imported,
+			imported,
+		)
+		mount := pages.Page_Mount {
+			templates = {
+				actions_module = "import { action } from '/__saba/http.js';\nexport const renameNote = action('renameNote');\n",
+				pages = {{path = "/", variants = {{language = "en", module_url = "/ui/app.js", source = source, recovery_label = "Reload"}}}},
+			},
+		}
+		context.logger = log.nil_logger()
+		_, ok := pages.prepare_pages(mount, false, allocator, nil)
+		return ok
+	}
+	testing.expect(t, build("renameNote", allocator), "a declared action did not build")
+	testing.expect(t, !build("deleteEverything", allocator), "an undeclared action built")
+}
+
+// A page that posts a form to an action works without script: nothing marks
+// it busy, and the recovery link (which only reloads) stays hidden.
+@(test)
+compiled_pages_with_action_forms_serve_readers_without_script :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	serve :: proc(source: string, allocator: mem.Allocator) -> (string, string) {
+		mount := pages.Page_Mount {
+			templates = {
+				actions_module = "import { action } from '/__saba/http.js';\nexport const renameNote = action('renameNote');\n",
+				pages = {{path = "/", variants = {{language = "en", module_url = "/ui/app.js", source = source, recovery_label = "Reload"}}}},
+			},
+		}
+		cache, ok := pages.prepare_pages(mount, false, allocator, nil)
+		if !ok {
+			return "", ""
+		}
+		request := core.Request {
+			method    = .GET,
+			path      = "/",
+			allocator = allocator,
+		}
+		page, _ := pages.serve_prepared_pages(&request, cache, false)
+		request.path = pages.RECOVERY_STYLESHEET_PATH
+		style := ""
+		for path, file in cache.build.files {
+			if strings.has_suffix(path, "/recover.css") || path == pages.RECOVERY_STYLESHEET_PATH {
+				style = string(file.body)
+			}
+		}
+		return string(page.body), style
+	}
+	form, style := serve(
+		"import {renameNote} from 'saba/actions'; export const title = 'Note'; export default function App() {return <main><form action={renameNote}><input name='title' /></form></main>}",
+		allocator,
+	)
+	testing.expectf(t, strings.contains(form, `data-saba-form="renameNote"`), "the form was not served:\n%s", form)
+	testing.expect(t, !strings.contains(form, "aria-busy"), "a page that works without script was announced as busy")
+	testing.expectf(t, strings.contains(style, "@media (scripting:none){[data-saba-recover]{display:none}}"), "recovery style: %q", style)
+	plain, _ := serve("export const title = 'Plain'; export default function App() {return <main><p>Hello</p></main>}", allocator)
+	testing.expect(t, strings.contains(plain, `aria-busy="true"`), "a page that needs script is no longer announced as busy")
+}

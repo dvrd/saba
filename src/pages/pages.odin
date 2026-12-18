@@ -22,8 +22,8 @@ Page_Mount :: struct {
 	limits:        assets.Asset_Limits,
 	// Instead of directory, the page sources the application holds in memory,
 	// named as for an asset mount (see assets.Asset_Mount.files). Only their
-	// names matter here: each .jsx names a route, and a module mount holds its
-	// module under module_prefix.
+	// names matter here: each .jsx or .tsx names a route, and a module mount
+	// holds its module under module_prefix.
 	files:         []assets.Embedded_File,
 	// Instead of the shell file, its text. Borrowed for the server's lifetime.
 	shell_source:  string,
@@ -145,7 +145,7 @@ prepare_legacy_pages :: proc(config: Page_Mount, allocator: mem.Allocator) -> (P
 				log.errorf("In-memory page name %q is not a path inside its mount", file.name)
 				return {}, false
 			}
-			if skip || !strings.has_suffix(file.name, ".jsx") {
+			if skip || !page_source(file.name) {
 				continue
 			}
 			if file.name in seen {
@@ -171,7 +171,7 @@ prepare_legacy_pages :: proc(config: Page_Mount, allocator: mem.Allocator) -> (P
 				continue
 			}
 			relative := file.fullpath[len(root) + 1:]
-			if !strings.has_suffix(relative, ".jsx") || !module_relative_ok(relative) {
+			if !page_source(relative) || !module_relative_ok(relative) {
 				continue
 			}
 			_, found, allowed := module_file(root, relative, allocator)
@@ -224,6 +224,48 @@ serve_prepared_pages :: proc(request: ^Request, cache: Page_Cache, development: 
 	return serve_document(request, doc, development), true
 }
 
+// The built document of the compiled page at path, as serve_prepared_pages
+// would choose it for request (its authorize and language hooks run with
+// request's headers), uncompressed and copied into allocator. False when no
+// built page matches, the page failed to build, or authorize refuses.
+page_document :: proc(request: ^Request, cache: Page_Cache, path: string, allocator: mem.Allocator) -> ([]u8, bool) {
+	view := request^
+	view.method = .GET
+	view.path = path
+	view.body = nil
+	decoded, readable := document_path(path, request.allocator)
+	if !readable {
+		return nil, false
+	}
+	pattern, found := matched_page(cache, &view, decoded)
+	if !found {
+		return nil, false
+	}
+	doc, built := cache.build.documents[pattern]
+	if !built || doc.failed {
+		return nil, false
+	}
+	if authorize := doc.config.authorize; authorize != nil {
+		denial, allowed := authorize(doc.config.data, &view)
+		if !allowed {
+			core.discard_response(&denial)
+			return nil, false
+		}
+	}
+	lang := doc.config.variants[0].language
+	if select_language := doc.config.language; select_language != nil {
+		if selected := select_language(doc.config.data, &view); selected in doc.variants {
+			lang = selected
+		}
+	}
+	rep, has := doc.variants[lang]
+	if !has || len(rep.body) == 0 {
+		return nil, false
+	}
+	copied, failure := slice.clone(rep.body, allocator)
+	return copied, failure == nil
+}
+
 page_attribute :: proc(value: string, allocator: mem.Allocator) -> string {
 	result := value
 
@@ -244,7 +286,15 @@ Page_Routes :: struct {
 	count:           int,
 }
 
-// Adds the route one mount-relative .jsx source names, from a directory or memory.
+// A page is a component: JSX, or TypeScript with JSX. A .ts module has no
+// markup of its own, so it can be imported but names no route.
+@(private)
+page_source :: proc(relative: string) -> bool {
+	suffix := assets.source_suffix(relative)
+	return suffix == ".jsx" || suffix == ".tsx"
+}
+
+// Adds the route one mount-relative .jsx or .tsx source names, from a directory or memory.
 @(private)
 add_page_route :: proc(
 	cache: ^Page_Cache,
@@ -253,7 +303,7 @@ add_page_route :: proc(
 	l: assets.Asset_Limits,
 	allocator: mem.Allocator,
 ) -> bool {
-	stem := relative[:len(relative) - 4]
+	stem := relative[:len(relative) - len(assets.source_suffix(relative))]
 	route := fmt.aprintf("/%s", stem, allocator = allocator)
 	if stem == "index" {
 		route = "/"
@@ -284,7 +334,7 @@ add_page_route :: proc(
 	if previous, collision := routes.sources[route]; collision {
 		// A directory index wins regardless of filesystem enumeration order.
 		winner := previous
-		if strings.has_suffix(relative, "/index.jsx") {
+		if strings.has_suffix(stem, "/index") {
 			winner = relative
 		}
 		log.warnf(

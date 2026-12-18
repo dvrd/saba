@@ -453,7 +453,26 @@ compile_page_template :: proc(
 	return compile_module(source, file, true, allocator, nil, source_map)
 }
 
+// A source written in TypeScript (see source_language) has its types stripped
+// first; positions in the result, its source map and its diagnostics name the
+// TypeScript source.
 compile_module :: proc(
+	source, file: string,
+	template: bool,
+	allocator := context.allocator,
+	warnings: ^[dynamic]JSX_Error = nil,
+	source_map: ^Source_Map = nil,
+) -> (
+	Page_Template,
+	JSX_Error,
+) {
+	if source_language(file) == .TypeScript {
+		return compile_typescript_module(source, file, template, allocator, warnings, source_map)
+	}
+	return compile_javascript_module(source, file, template, allocator, warnings, source_map)
+}
+
+compile_javascript_module :: proc(
 	source, file: string,
 	template: bool,
 	allocator := context.allocator,

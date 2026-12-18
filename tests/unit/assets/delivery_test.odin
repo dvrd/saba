@@ -104,7 +104,11 @@ component_sources_are_private_in_any_case :: proc(t: ^testing.T) {
 		_, valid := file_relative_decode(name, allocator)
 		testing.expect(t, !valid)
 	}
-	testing.expect(t, jsx_source("a/b.JsX") && !jsx_source("a/b.js") && !jsx_source("jsx"))
+	testing.expect(t, compiled_source("a/b.JsX") && !compiled_source("a/b.js") && !compiled_source("jsx"))
+	testing.expect(t, compiled_source("a/b.TSX") && compiled_source("b.ts") && compiled_source("b.d.ts"))
+	testing.expect_value(t, source_suffix("a/b.tsx"), ".tsx")
+	testing.expect_value(t, source_suffix("a/b.d.ts"), "")
+	testing.expect_value(t, source_suffix("a/b.mjs"), "")
 }
 
 // serve_file buffers one bounded regular file and nothing else.

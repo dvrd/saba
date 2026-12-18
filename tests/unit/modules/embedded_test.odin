@@ -3,6 +3,7 @@ package saba_modules
 import assets "../assets"
 import "core:log"
 import "core:mem"
+import "core:strings"
 import "core:testing"
 
 // The runner copies this file into src/modules of a copy of the checkout, so
@@ -57,6 +58,9 @@ module_embedded_mounts_refuse_what_a_directory_could_not_hold :: proc(t: ^testin
 			{files = {{"", text("1")}}, prefix = "/ui/"},
 			{files = {{"a.js", text("1")}, {"a.js", text("2")}}, prefix = "/ui/"},
 			{files = {{"a.js", text("1")}, {"a.jsx", text("export default 1")}}, prefix = "/ui/"},
+			{files = {{"a.jsx", text("export default 1")}, {"a.tsx", text("export default 1")}}, prefix = "/ui/"},
+			{files = {{"a.ts", text("export const a: number = 1")}, {"a.js", text("1")}}, prefix = "/ui/"},
+			{files = {{"broken.tsx", text("export default (): number => <b>")}}, prefix = "/ui/"},
 			{files = {{"broken.jsx", text("export default () => <b>")}}, prefix = "/ui/"},
 			{files = ok, prefix = "ui"},
 		}) {
@@ -107,4 +111,31 @@ module_left_out_under_isolation_keeps_its_name :: proc(t: ^testing.T) {
 		_, collided := quiet_prepare({{files = files, prefix = "/ui/", isolate_failures = true}}, allocator)
 		testing.expectf(t, !collided, "%v prepared", files)
 	}
+}
+
+// TypeScript sources load under .js like JSX; declarations hold nothing to load.
+@(test)
+module_mounts_compile_typescript_sources :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	text :: proc(value: string) -> []u8 {
+		return transmute([]u8)value
+	}
+	files := []assets.Embedded_File {
+		{"view.tsx", text("import { label } from './label.js';\nexport default (props: {n: number}) => <b>{label(props.n)}</b>;")},
+		{"label.ts", text("export const label = (n: number): string => `#${n}`;")},
+		{"types.d.ts", text("declare const nothing: number;")},
+	}
+	mounts, prepared := prepare_module_mounts({{files = files, prefix = "/ui/"}}, allocator)
+	if !testing.expect(t, prepared) {
+		return
+	}
+	testing.expect_value(t, len(mounts[0].files), 2)
+	testing.expect_value(t, mounts[0].files["label.js"], "export const label = (n) => `#${n}`;\n")
+	view := mounts[0].files["view.js"]
+	testing.expect(t, strings.contains(view, "__saba_jsx(\"b\"") && !strings.contains(view, "number"))
+	excluded, excluded_ok := prepare_module_mounts({{files = files, prefix = "/ui/", exclude = {"label.ts"}}}, allocator)
+	testing.expect(t, excluded_ok && "label.js" not_in excluded[0].files)
 }

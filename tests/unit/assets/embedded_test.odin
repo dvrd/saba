@@ -7,12 +7,15 @@ import "core:testing"
 
 // What an application embeds with #load_directory, and the same tree on disk.
 embedded_test_files :: proc(allocator: mem.Allocator) -> []Embedded_File {
-	files := make([]Embedded_File, 5, allocator)
+	files := make([]Embedded_File, 8, allocator)
 	files[0] = {"site.css", encoding_text(8192, allocator)}
 	files[1] = {"img/logo.svg", transmute([]u8)string(`<svg xmlns="http://www.w3.org/2000/svg"/>`)}
 	files[2] = {"empty.txt", nil}
 	files[3] = {".DS_Store", transmute([]u8)string("finder")}
 	files[4] = {"widget.jsx", transmute([]u8)string("export default () => <b/>")}
+	files[5] = {"panel.TSX", transmute([]u8)string("export default (): unknown => <b/>")}
+	files[6] = {"ids.ts", transmute([]u8)string("export type Id = number;")}
+	files[7] = {"img/globals.d.ts", transmute([]u8)string("declare const x: number;")}
 	return files
 }
 
@@ -59,6 +62,9 @@ asset_mounts_serve_embedded_files_as_from_disk :: proc(t: ^testing.T) {
 			"/web/empty.txt",
 			"/web/.DS_Store",
 			"/web/widget.jsx",
+			"/web/panel.TSX",
+			"/web/ids.ts",
+			"/web/img/globals.d.ts",
 			"/web/missing.txt",
 			"/web/../site.css",
 			"/web/img/%2e%2e/site.css",

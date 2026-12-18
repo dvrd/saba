@@ -378,9 +378,10 @@ function disconnect(source, sink) {
   else if (sinks instanceof Set && sinks.delete(sink)) {
     if (sinks.size === 0) source.sinks = null;
   } else return;
-  if (source.sinks === null && source.deps !== undefined) {
-    disconnectDeps(source);
-  }
+  if (source.sinks !== null) return;
+  if (source.deps !== undefined) disconnectDeps(source);
+  // A selector's entry for a key nobody reads any more leaves its map.
+  else if (source.selection !== undefined) source.selection.delete(source.key);
 }
 
 function invalidateSinks(sinks, level) {
@@ -619,11 +620,13 @@ export function linkedSignal(compute) {
 // the bindings that asked about the old or the new key run again, so a list of
 // n rows that each ask "am I selected?" does two updates instead of n.
 export function selector(source) {
+  // One entry per key that something reads; an entry leaves when its last
+  // reader does (see disconnect), so the map holds only live keys.
   const keys = new Map();
-  let current, started = false, swept = 64;
+  let current, started = false;
   const wake = (key) => {
     const entry = keys.get(key);
-    if (!entry) return;
+    if (entry === undefined) return;
     if (entry.sinks !== null) changed(entry);
     else keys.delete(key);
   };
@@ -635,14 +638,10 @@ export function selector(source) {
     if (!started) { started = true; return; }
     wake(previous);
     wake(next);
-    if (keys.size > swept) {
-      for (const [key, entry] of keys) if (entry.sinks === null) keys.delete(key);
-      swept = Math.max(64, keys.size * 2);
-    }
   });
   return (key) => {
     let entry = keys.get(key);
-    if (!entry) keys.set(key, entry = { version: 0, sinks: null, mark: 0 });
+    if (entry === undefined) keys.set(key, entry = { version: 0, sinks: null, mark: 0, selection: keys, key });
     observe(entry);
     return Object.is(key, untrack(source));
   };
@@ -1512,6 +1511,44 @@ export function Status(props) {
   }));
 }
 
+// Where a form shows a refused field's message: the form's own message when
+// name is left out. It renders <output data-saba-error={name}>, which a
+// form's action fills in, with script or (in a compiled page) without it.
+export function FieldError(props) {
+  if (props.children.some((child) => !blank(child))) {
+    throw new TypeError("<FieldError> takes no children: the message comes from the action.");
+  }
+  const name = props.name ?? "";
+  if (typeof name !== "string") throw new TypeError("<FieldError name> must be a field name.");
+  return jsx("output", { "data-saba-error": name, "aria-live": "polite" });
+}
+
+// A form's action may be a server action from saba/actions: anything with a
+// url under /__saba/actions/ and a submit(form, submitter) method. The form
+// then posts to that url, and one listener on the document hands its
+// submissions to the action, unless a handler of the form's own prevented
+// them first.
+const formActions = new Map();
+
+function formAction(value) {
+  if (typeof value !== "function" || typeof value.url !== "string" || typeof value.submit !== "function" ||
+      !value.url.startsWith("/__saba/actions/")) return null;
+  if (!formActions.size) document.addEventListener("submit", submitAction);
+  formActions.set(value.url, value);
+  return value.url;
+}
+
+function submitAction(event) {
+  const form = event.target;
+  if (event.defaultPrevented || !(form instanceof HTMLFormElement)) return;
+  const submitter = event.submitter;
+  const target = submitter?.hasAttribute("formaction") ? submitter.getAttribute("formaction") : form.getAttribute("action");
+  const action = formActions.get(target);
+  if (!action) return;
+  event.preventDefault();
+  action.submit(form, submitter);
+}
+
 // Repeats its one child function for each item, keyed so that a row whose key
 // stays keeps its DOM, focus and local state. key is a property name or a
 // function of the item. The row function receives the item as an accessor.
@@ -2069,6 +2106,10 @@ function scriptURL(text) {
 export function checkedAttribute(name, value, tag = "") {
   if (value?.type === trustedType) return value.value;
   const key = name.toLowerCase();
+  if ((key === "action" || key === "formaction") && typeof value === "function") {
+    const url = formAction(value);
+    if (url) return url;
+  }
   // Anything but an absent or boolean value is written as its string.
   if (key === "srcdoc" && value != null && typeof value !== "boolean") {
     throw new TypeError("srcdoc is markup. Pass trusted(markup) if its source is trusted.");
@@ -2117,6 +2158,10 @@ function writeAttribute(node, name, value, previous) {
   }
   if (name === "className") name = "class";
   if (name === "htmlFor") name = "for";
+  if (name === "action" && node.localName === "form" && typeof value === "function" && formAction(value)) {
+    node.setAttribute("method", "post");
+    node.setAttribute("data-saba-form", value.actionName ?? "");
+  }
   value = checkedAttribute(name, value, node.localName);
   if (node.namespaceURI === html && liveProperties.has(name) && name in node) {
     const desired = name === "value" ? String(value ?? "") : Boolean(value);

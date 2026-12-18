@@ -1481,7 +1481,7 @@ const fileOutput = (() => {
     const source = checkout && (frame.key !== 'checkout-discover' || localLine >= 260);
     const js = checkout ? ['checkout-cache','checkout-prepare'].includes(frame.key) ||
       (frame.key === 'checkout-transform' && localLine >= 551) : state.js;
-    const html = checkout ? frame.key === 'checkout-prepare' && localLine >= 775 : state.html;
+    const html = checkout ? frame.key === 'checkout-prepare' && localLine >= 829 : state.html;
     const next = [checkout, source, js, html, state.heading].join('|');
     if (signature === next) return;
     signature = next;
@@ -1543,21 +1543,21 @@ const detailGraph = (() => {
       ['browser',329,171,'Browser','Parse responses, run the module, and update the open document.']
     ],
     nodes:[
-      ['imports','Project lock','.krs/packages.json','build',0,43,'file','install',26],
-      ['krs','krs install','frozen, by commit','build',0,104,'package','install',29],
+      ['imports','Project lock','.krs/packages.json','build',0,43,'file','install',33],
+      ['krs','krs install','frozen, by commit','build',0,104,'package','install',36],
       ['authorNode','Component author','write the inbox view','build',1,43,'file','author'],
       ['source','inbox.jsx','JSX module on disk','build',1,104,'file','author'],
-      ['parser','Kessel','parse + check','build',2,72,'parse','parse',461],
-      ['ast','Syntax tree','nodes + source spans','build',3,72,'tree','parse',461],
-      ['analysis','extract_page','what can be HTML?','build',4,72,'branch','parse',521],
-      ['emitHtml','HTML template','targets + ranges','build',5,43,'html','emit',281],
-      ['emitJs','View module','exports __sabaAttach','build',5,104,'js','emit',275],
+      ['parser','Kessel','parse + check','build',2,72,'parse','parse',517],
+      ['ast','Syntax tree','nodes + source spans','build',3,72,'tree','parse',517],
+      ['analysis','extract_page','what can be HTML?','build',4,72,'branch','parse',577],
+      ['emitHtml','HTML template','targets + ranges','build',5,43,'html','emit',325],
+      ['emitJs','View module','exports __sabaAttach','build',5,104,'js','emit',319],
       ['core','HTTP core','request + deadline','server',0,236,'net','open'],
-      ['router','Page routes','match /inbox','server',1,236,'route','html',1050],
+      ['router','Page routes','match /inbox','server',1,236,'route','html',1113],
       ['handler','Unread handler','/api/unread','server',2,236,'worker','defer'],
       ['service','Surf client','outbound HTTP','server',3,236,'worker','defer'],
-      ['response','Response writer','status, type + body','server',4,236,'net','html',1093],
-      ['cache','Build generation','SHA-256 named files','server',5,236,'cache','stage',655],
+      ['response','Response writer','status, type + body','server',4,236,'net','html',1157],
+      ['cache','Build generation','SHA-256 named files','server',5,236,'cache','stage',707],
       ['network','HTTP client','send GET, read body','browser',0,397,'net','navigate'],
       ['parserHTML','HTML parser','bytes → DOM nodes','browser',1,370,'html','module-request'],
       ['loader','Module loader','one bundle file','browser',1,436,'module','module-request'],
@@ -1605,21 +1605,21 @@ const detailGraph = (() => {
       ['browser',178,166,'Browser','Load the shell and its bundle, start the page and mount it into #app.']
     ],
     nodes:[
-      ['source','inbox.jsx','source on disk','server',0,69,'file','checkout-discover',286],
-      ['scanner','JSX compiler','Kessel parse','server',1,69,'parse','checkout-transform',461],
-      ['emitter','JavaScript emitter','factory calls + import','server',2,42,'js','checkout-transform',534],
-      ['shellBuilder','Page build','entry + shell split','server',2,110,'html','checkout-prepare',754],
-      ['modules','Module mount','inbox.js · build input','server',3,42,'cache','checkout-cache',449],
-      ['pages','Build generation','document + bundle','server',3,110,'cache','checkout-prepare',775],
+      ['source','inbox.jsx','source on disk','server',0,69,'file','checkout-discover',287],
+      ['scanner','JSX compiler','Kessel parse','server',1,69,'parse','checkout-transform',517],
+      ['emitter','JavaScript emitter','factory calls + import','server',2,42,'js','checkout-transform',590],
+      ['shellBuilder','Page build','entry + shell split','server',2,110,'html','checkout-prepare',808],
+      ['modules','Module mount','inbox.js · build input','server',3,42,'cache','checkout-cache',452],
+      ['pages','Build generation','document + bundle','server',3,110,'cache','checkout-prepare',829],
       ['router','Page handler','lookup by path','server',4,110,'route','checkout-serve',216],
       ['http','HTTP response','content type + bytes','server',5,110,'net','checkout-serve',224],
       ['network','HTTP client','shell and bundle','browser',5,217,'net','checkout-serve',224],
       ['parserHTML','HTML parser','create empty #app','browser',4,217,'html','checkout-entry',6],
       ['entry','page-entry.js','startLegacyPage','browser',3,217,'module','checkout-entry',41],
       ['module','inbox.js','export Page + title','browser',2,217,'js','checkout-entry',44],
-      ['mount','mount() + jsx()','create real DOM','browser',1,217,'worker','checkout-mount',1740],
-      ['fragment','DOM fragment','detached <h1>','browser',0,217,'tree','checkout-mount',1742],
-      ['dom','Mounted page','#app contains <h1>','browser',0,287,'view','checkout-mount',1744],
+      ['mount','mount() + jsx()','create real DOM','browser',1,217,'worker','checkout-mount',2912],
+      ['fragment','DOM fragment','detached <h1>','browser',0,217,'tree','checkout-mount',2914],
+      ['dom','Mounted page','#app contains <h1>','browser',0,287,'view','checkout-mount',2916],
       ['runtime','dom.js','in the bundle','browser',2,295,'module','checkout-bootstrap'],
       ['scope','Page lifecycle','activate + dispose','browser',1,287,'scope','checkout-lifecycle',48]
     ],
@@ -1697,7 +1697,7 @@ const detailGraph = (() => {
     if ((n.id === 'handler' || n.id === 'service') && currentState.route === 'inline') key = 'lookup';
     let requested = typeof n.line === 'number' ? {line:n.line} : n.line || {};
     if (n.id === 'service') {
-      const line = {inline:2, surf:207, pool:103}[currentState.route];
+      const line = {inline:2, surf:206, pool:103}[currentState.route];
       requested = {line};
     }
     // Keep the chosen component in view while its sometimes distant peer is
@@ -2579,10 +2579,10 @@ const tracePrograms = (() => {
   const generated = (numbers, stops) => program('Browser', 'Compiler output', 'web/.saba-view-0-0.js · bundled into entry-0-0.mjs',
     '#client-module-response', numbers.map(n => [n, emittedLines[n - 1]]), stops);
   return {
-    "install": program("Build machine", "Repository source", ".krs/packages.json", "../.krs/packages.json", [[25, "    {"], [26, "      \"name\": \"kessel\","], [27, "      \"source\": \"https://github.com/dvrd/kessel.git\","], [28, "      \"tag\": \"v0.23.0\","], [29, "      \"commit\": \"1e1838aaccae7fd757c0b17d29c958bb8fd833b9\","], [30, "      \"hash\": \"7fcb5f68232f8d3f3ff0237d14bfd35f4fd2db4f4238e48b370fb240b9eeb96a\""], [31, "    },"]], [[0, 26, "krs reads the project lock. Each library is pinned by tag, commit and content hash."], [0.33, 28, "The JSX compiler parses with Kessel v0.23.0, the tag this lock records."], [0.62, 29, "krs install --frozen refuses a tag that now resolves to another commit, so a moved tag cannot change a build."], [0.95, 30, "The hash covers the installed package tree. The Odin root now holds exactly these sources."]]),
-    "parse": program("Build machine", "Repository source", "src/jsx/jsx.odin", "../src/jsx/jsx.odin", [[408, "compile_page_template :: proc("], [416, "  return compile_module(source, file, true, allocator, nil, source_map)"], [456, "  if !k.parse_job_open_inline(&job, source, config, file) {"], [461, "  k.parse_job_run(&job)"], [462, "  if len(job.parser.errors) == 0 {"], [463, "    k.checker_run_for_job(&job)"], [464, "  }"], [520, "  if template {"], [521, "    page = extract_page(&p, job.program, allocator)"]], [[0, 408, "prepare_templates calls compile_page_template with the source of web/inbox.jsx."], [0.36, 461, "Kessel parses the module into a syntax tree. Every node keeps its byte span in the original source."], [0.64, 463, "The checker resolves names, so the compiler knows which identifiers are the module’s own."], [0.95, 521, "Hand the tree to extract_page, which looks for the default export and the element it returns."]]),
-    "emit": program("Build machine", "Repository source", "src/jsx/template.odin", "../src/jsx/template.odin", [[253, "  setup := template_instance(&b, root, -1)"], [257, "  manifest, marshal_error := json.marshal(b.targets[:])"], [261, "  jsx_emit(p, fmt.tprintf(\"\\nimport * as %s from \\\"/__saba/attach.js\\\";\\n\", b.attach))"], [274, "  jsx_emit(p, strings.to_string(b.declarations))"], [275, "  jsx_emit(p, \"export function __sabaAttach(host, props) { return \")"], [276, "  jsx_emit(p, fmt.tprintf(\"%s.attach(host, %s, () => \", b.attach, string(manifest)))"], [279, "  return {"], [280, "    supported = true,"], [281, "    html = strings.clone(strings.to_string(b.html), allocator),"]], [[0, 253, "Walk the returned \u003cmain>. Proven markup goes to HTML with a numbered target per element; {label()} becomes an empty range."], [0.2, 257, "Record each target’s tag, parent and instance as a manifest for the browser to check."], [0.76, 275, "Append __sabaAttach to the module. It binds the component’s setup to the served targets."], [0.97, 281, "Return the HTML for the document. The author’s code stays in the module unchanged."]]),
-    "stage": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[447, "      linker.input[view] = template.javascript"], [453, "      linker.input[start] = fmt.aprintf("], [460, "      if !link_module(&linker, start) {"], [554, "    bundle, bundled := bundle_pages(linker.output, entries[:], minify = !development, allocator = allocator)"], [585, "      composed, composed_ok := compose_source_maps(file.map_json, name, input_maps, allocator)"], [603, "      document.html = fmt.aprintf("], [606, "        page_preloads(by_key, module_file, linker.mapped, prefix, entry, document.extra, document.urls),"], [625, "  sha2.init_256(&hasher)"], [655, "  id := hex_string(digest[:BUILD_ID_BYTES], allocator)"], [704, "    assets.prepare_variants_batch("], [712, "  cache.build = build"]], [[0, 447, "Store the compiled view and write a three-line entry that calls startPage with this route and language."], [0.18, 460, "Check every import and rewrite each bundled one to its build key. An unresolved build-owned import fails the build here."], [0.40, 554, "Bundle every page entry in one Kessel run. Shared code splits into chunks, unused exports are dropped, and a release is minified. The inbox needs one file: entry-0-0.mjs. Its source map, composed back to inbox.jsx, stays on the server to read error reports."], [0.62, 603, "Finish the document: head, preload links for the entry’s static imports, body, then the entry script. The inbox bundle imports nothing, so it gets no preloads."], [0.98, 655, "Name the generation after a SHA-256 of every file and document. Same sources, same name; any change, a new one."]]),
+    "install": program("Build machine", "Repository source", ".krs/packages.json", "../.krs/packages.json", [[32,"    {"],[33,"      \"name\": \"kessel\","],[34,"      \"source\": \"https://github.com/dvrd/kessel.git\","],[35,"      \"tag\": \"v0.24.1\","],[36,"      \"commit\": \"9b2131cbffd070805508a0b995029120d38df254\","],[37,"      \"hash\": \"bd05b7b530757b13ae42840456f7e091fbdc4b023539ac4f8a74582b7e2d7a46\""],[38,"    },"]], [[0,33,"krs reads the project lock. Each library is pinned by tag, commit and content hash."],[0.33,35,"The JSX compiler parses with Kessel v0.24.1, the tag this lock records."],[0.62,36,"krs install --frozen refuses a tag that now resolves to another commit, so a moved tag cannot change a build."],[0.95,37,"The hash covers the installed package tree. The Odin root now holds exactly these sources."]]),
+    "parse": program("Build machine", "Repository source", "src/jsx/jsx.odin", "../src/jsx/jsx.odin", [[445, "compile_page_template :: proc("], [453, "  return compile_module(source, file, true, allocator, nil, source_map)"], [512, "  if !k.parse_job_open_inline(&job, source, config, file) {"], [517, "  k.parse_job_run(&job)"], [518, "  if len(job.parser.errors) == 0 {"], [519, "    k.checker_run_for_job(&job)"], [520, "  }"], [576, "  if template {"], [577, "    page = extract_page(&p, job.program, allocator)"]], [[0, 445, "prepare_templates calls compile_page_template with the source of web/inbox.jsx."], [0.36, 517, "Kessel parses the module into a syntax tree. Every node keeps its byte span in the original source."], [0.64, 519, "The checker resolves names, so the compiler knows which identifiers are the module’s own."], [0.95, 577, "Hand the tree to extract_page, which looks for the default export and the element it returns."]]),
+    "emit": program("Build machine", "Repository source", "src/jsx/template.odin", "../src/jsx/template.odin", [[297, "  setup := template_instance(&b, root, -1)"], [301, "  manifest, marshal_error := json.marshal(b.targets[:])"], [305, "  jsx_emit(p, fmt.tprintf(\"\\nimport * as %s from \\\"/__saba/attach.js\\\";\\n\", b.attach))"], [318, "  jsx_emit(p, strings.to_string(b.declarations))"], [319, "  jsx_emit(p, \"export function __sabaAttach(host, props) { return \")"], [320, "  jsx_emit(p, fmt.tprintf(\"%s.attach(host, %s, () => \", b.attach, string(manifest)))"], [323, "  return {"], [324, "    supported = true,"], [325, "    html = strings.clone(strings.to_string(b.html), allocator),"]], [[0, 297, "Walk the returned \u003cmain>. Proven markup goes to HTML with a numbered target per element; {label()} becomes an empty range."], [0.2, 301, "Record each target’s tag, parent and instance as a manifest for the browser to check."], [0.76, 319, "Append __sabaAttach to the module. It binds the component’s setup to the served targets."], [0.97, 325, "Return the HTML for the document. The author’s code stays in the module unchanged."]]),
+    "stage": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[490, "      linker.input[view] = template.javascript"], [496, "      linker.input[start] = fmt.aprintf("], [503, "      if !link_module(&linker, start) {"], [604, "    bundle, bundled := bundle_pages(linker.output, entries[:], minify = !development, allocator = allocator)"], [637, "      composed, composed_ok := compose_source_maps(file.map_json, name, input_maps, allocator)"], [655, "      document.html = fmt.aprintf("], [658, "        page_preloads(by_key, module_file, linker.mapped, prefix, entry, document.extra, document.urls),"], [677, "  sha2.init_256(&hasher)"], [707, "  id := hex_string(digest[:BUILD_ID_BYTES], allocator)"], [758, "    assets.prepare_variants_batch("], [766, "  cache.build = build"]], [[0, 490, "Store the compiled view and write a three-line entry that calls startPage with this route and language."], [0.18, 503, "Check every import and rewrite each bundled one to its build key. An unresolved build-owned import fails the build here."], [0.40, 604, "Bundle every page entry in one Kessel run. Shared code splits into chunks, unused exports are dropped, and a release is minified. The inbox needs one file: entry-0-0.mjs. Its source map, composed back to inbox.jsx, stays on the server to read error reports."], [0.62, 655, "Finish the document: head, preload links for the entry’s static imports, body, then the entry script. The inbox bundle imports nothing, so it gets no preloads."], [0.98, 707, "Name the generation after a SHA-256 of every file and document. Same sources, same name; any change, a new one."]]),
     "navigate": program("Browser", "Example code", "Inbox navigation", "", [[1, "location.assign(\"/inbox\")"]], [[0, 1, "Navigate to /inbox. The browser sends a GET for that page to Saba."]]),
     "open.h1": program(
       "Saba server", "Repository source", "src/core/server.odin",
@@ -2599,32 +2599,32 @@ const tracePrograms = (() => {
         [0.78, 1229, "Call the configured handler through the shared wrapper and return its response."]
       ]
     ),
-    "open.h2": program("Saba server", "Repository source", "src/core/http2.odin", "../src/core/http2.odin", [[1941, "  task.request.body = task.request.body[:request.body_len]"], [1942, "  request.response_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.response)"], [1943, "  response := dispatch_request(task)"], [1944, ""], [1945, "  if !h2_queue_response(task, response) {"], [1946, "    request.failed = true"]], [[0, 1941, "Trim this stream’s request body to the bytes received. For this GET it is empty."], [0.34, 1942, "Set this stream’s response deadline: now plus the configured response timeout."], [0.78, 1943, "Dispatch the completed HTTP/2 request and queue its response on the stream."]]),
+    "open.h2": program("Saba server", "Repository source", "src/core/http2.odin", "../src/core/http2.odin", [[1930, "  task.request.body = task.request.body[:request.body_len]"], [1931, "  request.response_deadline = time.tick_add(time.tick_now(), task.runtime.timeouts.response)"], [1932, "  response := dispatch_request(task)"], [1943, ""], [2400, "  if !h2_queue_response(task, response) {"], [2401, "    request.failed = true"]], [[0, 1930, "Trim this stream’s request body to the bytes received. For this GET it is empty."], [0.34, 1931, "Set this stream’s response deadline: now plus the configured response timeout."], [0.78, 1932, "Dispatch the completed HTTP/2 request and queue its response on the stream."]]),
     "open.h3": program(
       "Saba server", "Repository source", "src/core/http3.odin",
       "../src/core/http3.odin", [
-        [565, "state := cast(^Http3_Request)wire.user_data"],
-        [566, ""],
-        [567, "if state == nil {"],
-        [568, "  state = http3_create_request(owner, wire)"],
-        [569, "  if state == nil {"],
-        [570, "    return .Failed"],
-        [571, "  }"],
-        [572, "  wire.user_data = state"],
-        [573, "}"],
-        [600, "      response = call_request_handler(task, owner.config.handler, owner.config.handler_data)"]
+        [567, "state := cast(^Http3_Request)wire.user_data"],
+        [568, ""],
+        [569, "if state == nil {"],
+        [570, "  state = http3_create_request(owner, wire)"],
+        [571, "  if state == nil {"],
+        [572, "    return .Failed"],
+        [573, "  }"],
+        [574, "  wire.user_data = state"],
+        [575, "}"],
+        [602, "      response = call_request_handler(task, owner.config.handler, owner.config.handler_data)"]
       ], [
-        [0, 565, "Read the Saba request state attached to this HTTP/3 exchange. On the first poll, the pointer is empty."],
-        [0.34, 568, "Create the server-side request state for this new HTTP/3 exchange."],
-        [0.78, 600, "Call the configured handler for this HTTP/3 request and save the response it returns."]
+        [0, 567, "Read the Saba request state attached to this HTTP/3 exchange. On the first poll, the pointer is empty."],
+        [0.34, 570, "Create the server-side request state for this new HTTP/3 exchange."],
+        [0.78, 602, "Call the configured handler for this HTTP/3 request and save the response it returns."]
       ]
     ),
-    "html": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[1050, "serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {"], [1052, "    denial, allowed := authorize(doc.config.data, request)"], [1072, "    if selected := select_language(doc.config.data, request); selected in doc.variants {"], [1079, "    policy = .Private_No_Store if doc.config.authorize != nil else .No_Store"], [1093, "  return assets.prepared_representation_response(request, &rep, policy, vary)"]], [[0, 1050, "serve_prepared_pages matched /inbox to a compiled document of the active build."], [0.25, 1052, "Run the page’s authorize callback first, when it has one. This example has none."], [0.5, 1072, "Pick the language variant the application selects; otherwise the first, English."], [0.8, 1093, "Send the prepared bytes with no-store. “Inbox” and the reload link work before any script runs."]]),
+    "html": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[1113,"serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {"],[1115,"    denial, allowed := authorize(doc.config.data, request)"],[1135,"    if selected := select_language(doc.config.data, request); selected in doc.variants {"],[1142,"    policy = .Private_No_Store if doc.config.authorize != nil else .No_Store"],[1157,"    return with_speculation_rules(request, doc, assets.prepared_representation_response(request, &rep, policy, vary))"]], [[0,1113,"serve_prepared_pages matched /inbox to a compiled document of the active build."],[0.25,1115,"Run the page’s authorize callback first, when it has one. This example has none."],[0.5,1135,"Pick the language variant the application selects; otherwise the first, English."],[0.8,1157,"Send the prepared bytes with no-store. “Inbox” and the reload link work before any script runs."]]),
     "module-request": program("Browser", "Compiled page document", "inbox.html", "#client-document", [[1, ""]], [[0, 1, "The parser meets the recovery stylesheet and the entry script, and requests both. The bundle imports no other file, so the document has no modulepreload links."]]),
-    "module": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[1027, "serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {"], [1034, "  path, valid := document_path(request.path, request.allocator)"], [1035, "  rep, found := cache.build.files[path]"], [1041, "        .Not_Found,"], [1047, "  return assets.prepared_representation_response(request, &rep, .Immutable), true"]], [[0, 1034, "Requests under /__saba/build/ reach serve_build_asset. Decode the path, generation included."], [0.3, 1035, "Look up the exact bytes this generation serves. A newer build never answers an older URL."], [0.6, 1047, "Return them as immutable. A generation this process does not hold answers 404 with no-store instead."]]),
+    "module": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[1090, "serve_build_asset :: proc(request: ^Request, cache: Page_Cache) -> (Response, bool) {"], [1097, "  path, valid := document_path(request.path, request.allocator)"], [1098, "  rep, found := cache.build.files[path]"], [1104, "        .Not_Found,"], [1110, "  return assets.prepared_representation_response(request, &rep, .Immutable), true"]], [[0, 1097, "Requests under /__saba/build/ reach serve_build_asset. Decode the path, generation included."], [0.3, 1098, "Look up the exact bytes this generation serves. A newer build never answers an older URL."], [0.6, 1110, "Return them as immutable. A generation this process does not hold answers 404 with no-store instead."]]),
     "runtime": generated([1, 2, 3], [[0, 1, "The view imports Saba’s runtime by its build key. The bundler put both in entry-0-0.mjs, so no request follows."], [0.5, 3, "http.js is in the same file, reached as a namespace object."]]),
     "bind": program("Browser", "Repository source", "src/pages/template-entry.js", "../src/pages/template-entry.js", [[24, "export function startPage(generation, route, locale, attach) {"], [28, "    reveal(document.querySelector(\"[data-saba-recover]\"));"], [33, "function start(generation, route, locale, attach) {"], [36, "  if (!host || host.dataset.generation !== generation || host.dataset.route !== route ||"], [37, "      document.documentElement.lang !== locale || !recovery) throw new Error(\"Incompatible page document.\");"], [63, "    dispose = attach(host, {params: Object.freeze(params), data});"], [65, "    // The static document stays as served. It is no longer waiting for anything."], [72, "  host.removeAttribute(\"data-saba-pending\");"], [73, "  recovery.hidden = true;"]], [[0, 36, "startPage checks that the document’s generation, route and language match this entry."], [0.25, 63, "attach() resolves every numbered target, runs the component’s setup and stages its first writes."], [0.58, 28, "If anything fails, the served document stays as it is and the reload link appears. The error is rethrown, so report.js, imported on the first line of this file, posts it to /__saba/errors unless client_errors.disabled turned reports off."], [0.94, 72, "On success the staged writes are committed, the host stops being pending, and effects start."]]),
-    "fetch": program("Browser", "Repository source", "src/modules/http.js", "../src/modules/http.js", [[31, "export function get(url, options = {}) {"], [32, "  return send(\"GET\", url, undefined, options);"], [37, "export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {"], [39, "  const controller = new AbortController();"], [42, "  signal?.addEventListener(\"abort\", cancel, { once: true });"], [43, "  const timer = Number.isFinite(timeoutMs)"], [44, "    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)"], [53, "    const response = await fetch(url, {"], [55, "      credentials: \"same-origin\","], [56, "      cache: \"no-store\","], [59, "      signal: controller.signal,"]], [[0, 31, "The component’s effect starts after activation and calls http.get(\"/api/unread\") with its abort signal."], [0.27, 44, "Abort the request if no response arrives within DEFAULT_TIMEOUT_MS, 20 seconds."], [0.52, 53, "Send the same-origin GET without the HTTP cache and wait for the response headers."]]),
+    "fetch": program("Browser", "Repository source", "src/modules/http.js", "../src/modules/http.js", [[31,"export function get(url, options = {}) {"],[32,"  return send(\"GET\", url, undefined, options);"],[37,"export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, headers: extra } = {}) {"],[39,"  const controller = new AbortController();"],[42,"  signal?.addEventListener(\"abort\", cancel, { once: true });"],[43,"  const timer = Number.isFinite(timeoutMs)"],[44,"    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)"],[53,"    const response = await fetch(url, {"],[55,"      credentials: \"same-origin\","],[56,"      cache: \"no-store\","],[59,"      signal: controller.signal,"]], [[0,31,"The component’s effect starts after activation and calls http.get(\"/api/unread\") with its abort signal."],[0.27,44,"Abort the request if no response arrives within DEFAULT_TIMEOUT_MS, 20 seconds."],[0.52,53,"Send the same-origin GET without the HTTP cache and wait for the response headers."]]),
     "lookup": program(
       "Saba server", "Example code", "inbox_handler.odin",
       "", [
@@ -2642,60 +2642,11 @@ const tracePrograms = (() => {
     ),
     "defer.surf": program(
       "Saba server", "Repository source", "src/upstream/response.odin",
-      "../src/upstream/response.odin", [
-        [206, "state.dispatcher, state.build, state.lease = d, build, lease"],
-        [207, "handle, cause := surf.client_submit(d.client, outbound, deadline)"],
-        [208, "if cause.kind != .None {"],
-        [209, "  dispose(state)"],
-        [210, "  return {status = failure_status(cause)}"],
-        [211, "}"],
-        [212, "state.handle = handle"],
-        [213, "sync.lock(&d.mu)"],
-        [214, "slot := &d.slots[handle.slot]"],
-        [228, "return {deferred = {data = state, poll = poll, drop = drop, timeout = timeout}}"],
-        [318, "poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],
-        [322, "  if !state.complete {"],
-        [327, "    if state.wake == (async.Signal{}) {"],
-        [329, "      state.wake, ok = async.signal_retain(io.wake)"],
-        [335, "    sync.unlock(&d.mu)"],
-        [336, "    return {}, .Waiting"]
-      ], [
-        [0, 206, "Keep the completion dispatcher, response builder and request lease together."],
-        [0.25, 207, "Submit outbound HTTP with a deadline. Surf can make progress on its own runtime."],
-        [0.55, 212, "Save the returned handle so this exchange can retrieve or cancel its upstream request."],
-        [0.78, 228, "Return the deferred continuation. The response owner can resume it when completion is published."],
-        [0.88, 329, "On the first owner poll, retain its wake signal for the dispatcher to use when Surf finishes."],
-        [0.96, 336, "Tell core this response is waiting. The connection worker can now run another exchange."]
-      ]
+      "../src/upstream/response.odin", [[205,"  state.dispatcher, state.build, state.lease = d, build, lease"],[206,"  handle, cause := surf.client_submit(d.client, outbound, deadline)"],[207,"  if cause.kind != .None {"],[208,"    dispose(state)"],[209,"    return {status = failure_status(cause)}"],[210,"  }"],[211,"  state.handle = handle"],[212,"  sync.lock(&d.mu)"],[213,"  slot := &d.slots[handle.slot]"],[227,"  return {deferred = {data = state, poll = poll, drop = drop, timeout = timeout}}"],[319,"poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],[323,"  if !state.complete {"],[328,"    if state.wake == (async.Signal{}) {"],[330,"      state.wake, retain_error = async.signal_retain(io.wake)"],[336,"    sync.unlock(&d.mu)"],[337,"    return {}, .Waiting"]], [[0,205,"Keep the completion dispatcher, response builder and request lease together."],[0.25,206,"Submit outbound HTTP with a deadline. Surf can make progress on its own runtime."],[0.55,211,"Save the returned handle so this exchange can retrieve or cancel its upstream request."],[0.78,227,"Return the deferred continuation. The response owner can resume it when completion is published."],[0.88,330,"On the first owner poll, retain its wake signal for the dispatcher to use when Surf finishes."],[0.96,337,"Tell core this response is waiting. The connection worker can now run another exchange."]]
     ),
     "defer.pool": program(
       "Saba server", "Repository source", "src/offload/response.odin",
-      "../src/offload/response.odin", [
-        [61, "  return {deferred = {data = state, poll = poll_result, drop = drop, timeout = timeout}}, true"],
-        [88, "start :: proc(state: ^State, io: ^server.Deferred_IO) -> async.Offload_Error {"],
-        [100, "notice.signal = retained"],
-        [101, "notification := async.Offload_Notification{notice, wake, drop_notice}"],
-        [102, "handle, admission := async.offload_submit_scoped("],
-        [103, "  state.lane,"],
-        [104, "  &state.work,"],
-        [105, "  &notification,"],
-        [106, "  server.request_deadline(io.cancellation),"],
-        [107, "  io.resources,"],
-        [108, "  state.unmanaged_bytes,"],
-        [109, ")"],
-        [116, "state.handle, state.started = handle, true"],
-        [132, "  view, error := async.offload_poll(state.handle)"],
-        [137, "  switch view.outcome {"],
-        [138, "  case .Pending:"],
-        [139, "    return {}, .Waiting"]
-      ], [
-        [0, 61, "Return the deferred descriptor with its poll and drop callbacks. Core will poll it to start the job."],
-        [0.16, 100, "Store the retained wake signal in the notice for this job."],
-        [0.3, 101, "Give async offload a notification containing the notice and its wake and cleanup callbacks."],
-        [0.48, 102, "Submit bounded work with the request deadline and resource scope."],
-        [0.72, 116, "Save the admitted job handle and mark it started so a later poll uses this same job."],
-        [0.96, 139, "The job is pending. Return Waiting so the worker can run another exchange."]
-      ]
+      "../src/offload/response.odin", [[61,"  return {deferred = {data = state, poll = poll_result, drop = drop, timeout = timeout}}, true"],[88,"start :: proc(state: ^State, io: ^server.Deferred_IO) -> async.Error {"],[100,"  notice.signal = retained"],[101,"  notification := async.Offload_Notification{notice, wake, drop_notice}"],[102,"  handle, admission := async.offload_submit_scoped("],[103,"    state.lane,"],[104,"    &state.work,"],[105,"    &notification,"],[106,"    server.request_deadline(io.cancellation),"],[107,"    io.resources,"],[108,"    state.unmanaged_bytes,"],[109,"  )"],[116,"  state.handle, state.started = handle, true"],[132,"  view, error := async.offload_poll(state.handle)"],[137,"  switch view.outcome {"],[138,"  case .Pending:"],[139,"    return {}, .Waiting"]], [[0,61,"Return the deferred descriptor with its poll and drop callbacks. Core will poll it to start the job."],[0.16,100,"Store the retained wake signal in the notice for this job."],[0.3,101,"Give async offload a notification containing the notice and its wake and cleanup callbacks."],[0.48,102,"Submit bounded work with the request deadline and resource scope."],[0.72,116,"Save the admitted job handle and mark it started so a later poll uses this same job."],[0.96,139,"The job is pending. Return Waiting so the worker can run another exchange."]]
     ),
     "sibling-request": program(
       "Browser", "Example code", "Separate health client",
@@ -2721,60 +2672,39 @@ const tracePrograms = (() => {
     "resume.surf": program(
       "Saba server", "Repository source", "src/upstream/response.odin",
       "../src/upstream/response.odin", [
-        [272, "d.pending -= 1"],
-        [273, "state.complete = true"],
-        [274, "abandoned := state.abandoned"],
-        [275, "wake, _ := async.signal_retain(state.wake)"],
-        [276, "sync.unlock(&d.mu)"],
-        [278, "if abandoned {"],
-        [279, "  _ = surf.client_release(d.client, handle)"],
-        [280, "  dispose(state)"],
-        [281, "} else {"],
-        [282, "  _ = async.signal_wake(wake)"],
-        [283, "}"],
-        [284, "async.signal_release(&wake)"],
-        [318, "poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],
-        [339, "  source: surf.Response"],
-        [340, "  cause := surf.client_take(d.client, state.handle, &source)"],
-        [345, "  defer surf.response_destroy(&source)"],
-        [346, "  result, ok := state.build(&source, io.allocator)"],
-        [351, "  return result, .Ready"]
+        [273, "d.pending -= 1"],
+        [274, "state.complete = true"],
+        [275, "abandoned := state.abandoned"],
+        [276, "wake, _ := async.signal_retain(state.wake)"],
+        [277, "sync.unlock(&d.mu)"],
+        [279, "if abandoned {"],
+        [280, "  _ = surf.client_release(d.client, handle)"],
+        [281, "  dispose(state)"],
+        [282, "} else {"],
+        [283, "  _ = async.signal_wake(wake)"],
+        [284, "}"],
+        [285, "async.signal_release(&wake)"],
+        [319, "poll :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],
+        [340, "  source: surf.Response"],
+        [341, "  cause := surf.client_take(d.client, state.handle, &source)"],
+        [346, "  defer surf.response_destroy(&source)"],
+        [347, "  result, ok := state.build(&source, io.allocator)"],
+        [352, "  return result, .Ready"]
       ], [
-        [0, 272, "Subtract the completed upstream request from the dispatcher’s pending count."],
-        [0.2, 273, "Mark this request complete so its continuation can retrieve the result."],
-        [0.4, 275, "Retain the downstream owner’s wake signal across the notification."],
-        [0.52, 282, "Signal the downstream owner to poll its continuation again. That poll can now collect the upstream result."],
-        [0.72, 340, "On the next owner poll, take the completed HTTP response from Surf using the saved handle."],
-        [0.84, 346, "Pass the upstream response and the request allocator to the application’s response builder."],
-        [0.96, 351, "Return the built downstream response to core and mark the poll ready."]
+        [0, 273, "Subtract the completed upstream request from the dispatcher’s pending count."],
+        [0.2, 274, "Mark this request complete so its continuation can retrieve the result."],
+        [0.4, 276, "Retain the downstream owner’s wake signal across the notification."],
+        [0.52, 283, "Signal the downstream owner to poll its continuation again. That poll can now collect the upstream result."],
+        [0.72, 341, "On the next owner poll, take the completed HTTP response from Surf using the saved handle."],
+        [0.84, 347, "Pass the upstream response and the request allocator to the application’s response builder."],
+        [0.96, 352, "Return the built downstream response to core and mark the poll ready."]
       ]
     ),
     "resume.pool": program(
       "Saba server", "Repository source", "src/offload/response.odin",
-      "../src/offload/response.odin", [
-        [79, "wake :: proc(data: rawptr) {"],
-        [80, "  _ = async.signal_wake((cast(^Notice)data).signal)"],
-        [81, "}"],
-        [121, "poll_result :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],
-        [132, "view, error := async.offload_poll(state.handle)"],
-        [133, "if error != .None {"],
-        [134, "  return {}, .Failed"],
-        [135, "}"],
-        [137, "switch view.outcome {"],
-        [138, "case .Pending:"],
-        [139, "  return {}, .Waiting"],
-        [140, "case .Succeeded:"],
-        [141, "  response, ok := state.build(view.data, io.allocator)"],
-        [148, "  return response, .Ready"]
-      ], [
-        [0, 80, "When async offload signals completion, this callback wakes the parked response owner."],
-        [0.3, 132, "After the completion notification, the response owner inspects its offload handle."],
-        [0.48, 140, "Select the success branch for this finished job. Its result is still accessible through the handle."],
-        [0.68, 141, "Build the response in request-owned storage while the job data is valid."],
-        [0.96, 148, "Return the built response and mark this deferred poll ready for core."]
-      ]
+      "../src/offload/response.odin", [[79,"wake :: proc(data: rawptr) {"],[80,"  _ = async.signal_wake((cast(^Notice)data).signal)"],[81,"}"],[121,"poll_result :: proc(data: rawptr, io: ^server.Deferred_IO) -> (server.Response, server.Deferred_Step) {"],[132,"  view, error := async.offload_poll(state.handle)"],[133,"  if error != nil {"],[134,"    return {}, .Failed"],[135,"  }"],[137,"  switch view.outcome {"],[138,"  case .Pending:"],[139,"    return {}, .Waiting"],[140,"  case .Succeeded:"],[141,"    response, ok := state.build(view.data, io.allocator)"],[148,"    return response, .Ready"]], [[0,80,"When async offload signals completion, this callback wakes the parked response owner."],[0.3,132,"After the completion notification, the response owner inspects its offload handle."],[0.48,140,"Select the success branch for this finished job. Its result is still accessible through the handle."],[0.68,141,"Build the response in request-owned storage while the job data is valid."],[0.96,148,"Return the built response and mark this deferred poll ready for core."]]
     ),
-    "data": program("Browser", "Repository source", "src/modules/http.js", "../src/modules/http.js", [[61, "    const json = response.headers.get(\"Content-Type\")?.includes(\"application/json\");"], [65, "        data = await response.json();"], [71, "    if (signal?.aborted) return result({ status: \"cancelled\", reason: signal.reason });"], [72, "    if (!response.ok) {"], [73, "      return result({ status: \"rejected\", httpStatus: response.status, code: data?.error, data });"], [74, "    }"], [75, "    return result({ status: \"ok\", httpStatus: response.status, data });"]], [[0, 65, "The response is JSON, so read and parse its body."], [0.5, 71, "If the effect was cleaned up meanwhile, its abort signal makes the result cancelled."], [0.73, 72, "A 200 skips the rejected branch."], [0.95, 75, "Return an ok result. The effect’s then() checks result.status and writes result.data.unread into the signal."]]),
+    "data": program("Browser", "Repository source", "src/modules/http.js", "../src/modules/http.js", [[61,"    const json = response.headers.get(\"Content-Type\")?.includes(\"application/json\");"],[65,"        data = await response.json();"],[71,"    if (signal?.aborted) return result({ status: \"cancelled\", reason: signal.reason });"],[72,"    if (!response.ok) {"],[73,"      const rejected = { status: \"rejected\", httpStatus: response.status, code: data?.error, data };"],[77,"      return result(rejected);"],[78,"    }"],[79,"    return result({ status: \"ok\", httpStatus: response.status, data });"]], [[0,65,"The response is JSON, so read and parse its body."],[0.5,71,"If the effect was cleaned up meanwhile, its abort signal makes the result cancelled."],[0.73,72,"A 200 skips the rejected branch."],[0.95,79,"Return an ok result. The effect’s then() checks result.status and writes result.data.unread into the signal."]]),
     "patch": generated([26, 39], [[0, 26, "The signal now holds 2, so the computed label becomes “2 unread”."], [0.26, 26, "An equal result would stop here: computed values only notify readers when the value changes."], [0.55, 39, "The binding created by __sabaAttach owns the range between the paragraph’s comment markers."], [0.95, 39, "Write the text into that range. The heading’s node is never touched."]]),
     "message": generated([34, 35, 26, 39], [[0, 35, "An inbox-message event arrives in this document."], [0.04, 34, "Increment unread. Its readers are marked for checking."], [0.41, 26, "The computed label reads the new count."], [0.68, 26, "The new label differs from the one on screen, so the binding continues."], [0.89, 39, "Replace the text in the same range. The heading stays in place."]]),
   };
@@ -2805,32 +2735,32 @@ const checkoutStages = [
     phase: "Startup",
     title: "Read the page module",
     file: "src/modules/modules.odin",
-    lines: [[257, "    relative := file.fullpath[len(root) + 1:]"], [258, "    is_jsx := strings.has_suffix(relative, \".jsx\")"], [271, "    url := relative"], [272, "    if is_jsx {"], [273, "      url = fmt.aprintf(\"%s.js\", relative[:len(relative) - 4], allocator = allocator)"], [274, "    }"], [286, "    source, read := assets.read_limited(resolved, max(1, min(l.max_file_bytes, remaining)), allocator)"], [311, "    if !store_module(cache, url, string(source), resolved, is_jsx, l, counts, allocator) {"]],
-    stops: [[258, "Recognize the .jsx suffix on pages/inbox.jsx while walking the module mount.", "input", "inbox.jsx"], [273, "Name the module inbox.js. Pages import it by the mount prefix and that name; it gets no URL of its own.", "cache", "key: inbox.js"], [286, "Read the JSX source within the mount’s size limits at startup.", "input", "source bytes"], [311, "Hand those bytes and the resolved path to store_module, which calls Saba’s JSX transform.", "transform", "transform_jsx", "scan"]]
+    lines: [[257,"    relative := file.fullpath[len(root) + 1:]"],[258,"    suffix := assets.source_suffix(relative)"],[259,"    compiled := suffix != \"\""],[272,"    url := relative"],[273,"    if compiled {"],[274,"      url = fmt.aprintf(\"%s.js\", relative[:len(relative) - len(suffix)], allocator = allocator)"],[275,"    }"],[287,"    source, read := assets.read_limited(resolved, max(1, min(l.max_file_bytes, remaining)), allocator)"],[312,"    if !store_module(cache, url, string(source), resolved, compiled, l, counts, allocator) {"]],
+    stops: [[258,"Take the source suffix of pages/inbox.jsx while walking the module mount. .tsx and .ts sources compile the same way.","input","inbox.jsx"],[274,"Name the module inbox.js. Pages import it by the mount prefix and that name; it gets no URL of its own.","cache","key: inbox.js"],[287,"Read the JSX source within the mount’s size limits at startup.","input","source bytes"],[312,"Hand those bytes and the resolved path to store_module, which compiles them with Saba’s JSX transform.","transform","transform_jsx","scan"]]
   },
   {
     key: "checkout-transform",
     phase: "Startup",
     title: "Turn JSX into JavaScript",
     file: "src/jsx/jsx.odin",
-    lines: [[396, "transform_jsx :: proc("], [404, "  page, failure := compile_module(source, file, false, allocator, nil, source_map)"], [461, "  k.parse_job_run(&job)"], [534, "      strings.write_string(&result, \"import { \")"], [542, "    fmt.sbprintf(&result, \" } from \\\"%s\\\";\\n\", JSX_RUNTIME_URL)"], [551, "  strings.write_string(&result, strings.to_string(p.output))"], [552, "  page.javascript = strings.to_string(result)"]],
-    stops: [[404, "transform_jsx compiles the module without template extraction.", "transform", "compile_module"], [461, "Kessel parses the module; each JSX element becomes a call to the runtime factory.", "transform", "JSX → JS calls"], [534, "Start the import of the runtime helpers this module uses.", "transform", "helper import"], [551, "Append the rewritten module body after that import.", "transform", "JS module"], [552, "The JavaScript goes back to the module preparer. The markup will be built in the browser.", "transform", "JS returned"]]
+    lines: [[433, "transform_jsx :: proc("], [441, "  page, failure := compile_module(source, file, false, allocator, nil, source_map)"], [517, "  k.parse_job_run(&job)"], [590, "      strings.write_string(&result, \"import { \")"], [598, "    fmt.sbprintf(&result, \" } from \\\"%s\\\";\\n\", JSX_RUNTIME_URL)"], [608, "  strings.write_string(&result, strings.to_string(p.output))"], [609, "  page.javascript = strings.to_string(result)"]],
+    stops: [[441, "transform_jsx compiles the module without template extraction.", "transform", "compile_module"], [517, "Kessel parses the module; each JSX element becomes a call to the runtime factory.", "transform", "JSX → JS calls"], [590, "Start the import of the runtime helpers this module uses.", "transform", "helper import"], [608, "Append the rewritten module body after that import.", "transform", "JS module"], [609, "The JavaScript goes back to the module preparer. The markup will be built in the browser.", "transform", "JS returned"]]
   },
   {
     key: "checkout-cache",
     phase: "Startup",
     title: "Hold the compiled module",
     file: "src/modules/modules.odin",
-    lines: [[412, "    javascript, transform_error := transform_jsx(output, name, allocator)"], [434, "    output = javascript"], [442, "  key, key_error := strings.clone(url, allocator)"], [449, "  cache.files[key] = output"]],
-    stops: [[434, "Use the transformed JavaScript as the module’s text.", "cache", "JS text"], [442, "Own a copy of the module key.", "cache", "inbox.js"], [449, "Store the text under inbox.js. The mount is build input only: nothing serves it.", "cache", "build input"]]
+    lines: [[415, "    javascript, transform_error := transform_jsx(output, name, allocator)"], [437, "    output = javascript"], [445, "  key, key_error := strings.clone(url, allocator)"], [452, "  cache.files[key] = output"]],
+    stops: [[437, "Use the transformed JavaScript as the module’s text.", "cache", "JS text"], [445, "Own a copy of the module key.", "cache", "inbox.js"], [452, "Store the text under inbox.js. The mount is build input only: nothing serves it.", "cache", "build input"]]
   },
   {
     key: "checkout-prepare",
     phase: "Startup",
     title: "Bundle the page into its shell",
     file: "src/pages/build.odin",
-    lines: [[740, "  at := strings.index(cache.shell, marker)"], [751, "    start := fmt.aprintf(\"/__saba/legacy-%d.js\", n)"], [753, "    linker.input[start] = fmt.aprintf("], [754, "      \"import {{startLegacyPage}} from %s;\\nimport * as page from %s;\\nstartLegacyPage(page);\", "], [760, "    configs[route] = {path = route, variants = variants, revalidate = true}"], [761, "    if !link_module(linker, start) {"], [775, "        head = cache.shell[:head_end], "], [776, "        body = cache.shell[head_end:at], "], [777, "        tail = cache.shell[at + len(marker):], "], [778, "        script_attributes = fmt.aprintf("], [779, "          ` data-saba-page data-generation=\"%s\" data-route=\"%s\"%s`, "]],
-    stops: [[751, "Name an entry for /inbox: /__saba/legacy-0.js.", "shell", "/inbox → legacy-0"], [754, "Write the entry: import startLegacyPage from the page entry, import the page module as a namespace, and pass it on.", "shell", "entry written"], [761, "Link the entry. An import that resolves to nothing fails the build, or the route answers 503 under isolate_page_failures.", "shell", "entry linked"], [775, "Split the shell at \u003c/head> and at \u003c!--saba:page-->. Preloads close the head, and the entry script stands at the marker. Kessel then bundles this entry with every other page.", "shell", "shell split"], [779, "The script carries the generation, the route and data-saba-report. The inbox bundle is one file, legacy-0.mjs, so the head gains no preloads.", "shell", "document ready"]]
+    lines: [[794,"  at := strings.index(cache.shell, marker)"],[805,"    start := fmt.aprintf(\"/__saba/legacy-%d.js\", n)"],[807,"    linker.input[start] = fmt.aprintf("],[808,"      \"import {{startLegacyPage}} from %s;\\nimport * as page from %s;\\nstartLegacyPage(page);\","],[814,"    configs[route] = {path = route, variants = variants}"],[815,"    if !link_module(linker, start) {"],[829,"        head = cache.shell[:head_end],"],[830,"        body = cache.shell[head_end:at],"],[831,"        tail = cache.shell[at + len(marker):],"],[832,"        script_attributes = fmt.aprintf("],[833,"          ` data-saba-page data-generation=\"%s\" data-route=\"%s\"%s`,"]],
+    stops: [[805,"Name an entry for /inbox: /__saba/legacy-0.js.","shell","/inbox → legacy-0"],[808,"Write the entry: import startLegacyPage from the page entry, import the page module as a namespace, and pass it on.","shell","entry written"],[815,"Link the entry. An import that resolves to nothing fails the build, or the route answers 503 under isolate_page_failures.","shell","entry linked"],[829,"Split the shell at \u003c/head> and at \u003c!--saba:page-->. Preloads close the head, and the entry script stands at the marker. Kessel then bundles this entry with every other page.","shell","shell split"],[833,"The script carries the generation, the route and data-saba-report. The inbox bundle is one file, legacy-0.mjs, so the head gains no preloads.","shell","document ready"]]
   },
   {
     key: "checkout-serve",
@@ -2861,8 +2791,8 @@ const checkoutStages = [
     phase: "Browser",
     title: "Mount real DOM nodes",
     file: "src/modules/dom.js",
-    lines: [[1736, "export function mount(parent, Component, properties = {}) {"], [1737, "  parent = resolveElement(parent);"], [1739, "  const content = document.createDocumentFragment();"], [1740, "  withContext(activeScope, parent, () => append(content, jsx(Component, properties)));"], [1742, "  const nodes = [...content.childNodes];"], [1744, "  parent.append(content);"], [1745, "  activate(nodes);"], [1747, "  let disposed = false;"], [1749, "  return () => {"]],
-    stops: [[1737, "Resolve the existing #app element as the mount parent.", "dom", "#app · empty"], [1739, "Allocate a detached DocumentFragment for the new page.", "dom", "empty fragment"], [1740, "Run the component through jsx() in its own scope and append its nodes to the fragment.", "dom", "fragment › h1"], [1742, "Keep references to the new root nodes for activation and disposal.", "dom", "roots: [h1]"], [1744, "Append the fragment into #app. The heading becomes visible here, after the script ran.", "dom", "#app › h1 Inbox"], [1745, "Activate the mounted nodes; their scope now follows the page lifecycle.", "dom", "#app › h1 Inbox"]]
+    lines: [[2907, "export function mount(parent, Component, properties = {}) {"], [2908, "  parent = resolveElement(parent);"], [2911, "  const content = document.createDocumentFragment();"], [2912, "  withContext(activeScope, parent, () => append(content, jsx(Component, properties)));"], [2914, "  const nodes = [...content.childNodes];"], [2916, "  parent.append(content);"], [2917, "  activate(nodes);"], [2919, "  let disposed = false;"], [2921, "  return () => {"]],
+    stops: [[2908, "Resolve the existing #app element as the mount parent.", "dom", "#app · empty"], [2911, "Allocate a detached DocumentFragment for the new page.", "dom", "empty fragment"], [2912, "Run the component through jsx() in its own scope and append its nodes to the fragment.", "dom", "fragment › h1"], [2914, "Keep references to the new root nodes for activation and disposal.", "dom", "roots: [h1]"], [2916, "Append the fragment into #app. The heading becomes visible here, after the script ran.", "dom", "#app › h1 Inbox"], [2917, "Activate the mounted nodes; their scope now follows the page lifecycle.", "dom", "#app › h1 Inbox"]]
   },
   {
     key: "checkout-lifecycle",
@@ -2903,8 +2833,8 @@ function makeCheckoutTrace() {
                     {at:.82,changes:{served:true, entryRequested:true, shell:'#app + script'}},
                     {at:1,changes:{entryReceived:true}});
     } else if (stage.key === 'checkout-mount') {
-      receipts.push({at:stops.find(stop => stop.n === 1740).at, changes:{scope:'created'}},
-                    {at:stops.find(stop => stop.n === 1745).at, changes:{scope:'active'}});
+      receipts.push({at:stops.find(stop => stop.n === 2912).at, changes:{scope:'created'}},
+                    {at:stops.find(stop => stop.n === 2917).at, changes:{scope:'active'}});
     }
     return {key:stage.key, checkout:true, phase:stage.phase, title:stage.title,
       start, end:duration, length, travels, receipts};

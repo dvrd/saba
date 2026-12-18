@@ -544,6 +544,8 @@ watched_content :: proc(name: string) -> bool {
 	for known in ([]string {
 			".js",
 			".jsx",
+			".ts",
+			".tsx",
 			".mjs",
 			".css",
 			".html",

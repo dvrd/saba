@@ -34,7 +34,7 @@ export function get(url, options = {}) {
 
 // body is sent as JSON, except URLSearchParams, which is sent as a form.
 // The request carries same-origin credentials and bypasses the HTTP cache.
-export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, headers: extra } = {}) {
   if (signal?.aborted) return result({ status: "cancelled", reason: signal.reason });
   const controller = new AbortController();
   let timedOut = false;
@@ -43,7 +43,7 @@ export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIME
   const timer = Number.isFinite(timeoutMs)
     ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)
     : null;
-  const headers = { Accept: "application/json" };
+  const headers = { ...extra, Accept: "application/json" };
   if (body !== undefined) {
     headers["Content-Type"] = body instanceof URLSearchParams
       ? "application/x-www-form-urlencoded"
@@ -70,7 +70,11 @@ export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIME
     }
     if (signal?.aborted) return result({ status: "cancelled", reason: signal.reason });
     if (!response.ok) {
-      return result({ status: "rejected", httpStatus: response.status, code: data?.error, data });
+      const rejected = { status: "rejected", httpStatus: response.status, code: data?.error, data };
+      // An action's refusal also names a message and the fields it refused.
+      if (typeof data?.message === "string") rejected.message = data.message;
+      if (data?.fields && typeof data.fields === "object") rejected.fields = data.fields;
+      return result(rejected);
     }
     return result({ status: "ok", httpStatus: response.status, data });
   } catch (error) {
@@ -84,8 +88,82 @@ export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIME
   }
 }
 
+// A server action by name, as "saba/actions" exports it. Calling it sends the
+// input as JSON to /__saba/actions/<name> and returns the results send()
+// returns: ok with the action's output, or rejected with its code, message and
+// fields ({name: message} for each input field it refused).
+//
+// Given as a form's action (<form action={renameNote}>), the form posts to the
+// action without script, and with script the runtime calls submit() instead.
+export function action(name) {
+  const url = "/__saba/actions/" + name;
+  const call = (input = {}, options = {}) =>
+    send("POST", url, input, { ...options, headers: { ...options.headers, "Saba-Action": "1" } });
+  Object.defineProperties(call, {
+    url: { value: url },
+    actionName: { value: name },
+    submit: { value: (form, submitter) => submitForm(call, form, submitter) },
+  });
+  return Object.freeze(call);
+}
+
+// Sends the form's fields as the browser would, then writes the outcome into
+// it as the server does for a form sent without script: each <FieldError
+// name> shows its field's message and the field is marked aria-invalid; the
+// form's own <FieldError> shows the rest. A form that succeeded is reset. The
+// form then gets a "result" event whose detail is the result. One submission
+// runs at a time: the form is aria-busy until it is answered.
+async function submitForm(call, form, submitter) {
+  if (form.getAttribute("aria-busy") === "true") return;
+  const body = new URLSearchParams();
+  for (const [key, value] of new FormData(form, submitter)) {
+    if (typeof value === "string") body.append(key, value);
+  }
+  form.setAttribute("aria-busy", "true");
+  let result;
+  try {
+    result = await call(body);
+  } finally {
+    form.removeAttribute("aria-busy");
+  }
+  showResult(form, result);
+  if (result.status === "ok") form.reset();
+  form.dispatchEvent(new CustomEvent("result", { detail: result }));
+}
+
+function showResult(form, result) {
+  const slots = new Map();
+  for (const slot of form.querySelectorAll("[data-saba-error]")) {
+    if (slot.closest("form") !== form) continue;
+    slot.textContent = "";
+    slots.set(slot.getAttribute("data-saba-error"), slot);
+  }
+  for (const element of form.elements) {
+    if (element.hasAttribute("aria-invalid")) element.removeAttribute("aria-invalid");
+  }
+  if (result.status === "ok" || result.status === "cancelled") return;
+  const fields = (result.status === "rejected" && result.fields) || {};
+  const rest = [];
+  let first = null;
+  for (const [name, message] of Object.entries(fields)) {
+    const slot = name !== "" && slots.get(name);
+    if (slot) slot.textContent = message;
+    else rest.push(message);
+    const element = form.elements.namedItem(name);
+    for (const field of element instanceof RadioNodeList ? element : element ? [element] : []) {
+      field.setAttribute("aria-invalid", "true");
+      first ??= field;
+    }
+  }
+  const general = Object.keys(fields).length ? result.message ?? "" : messageFor(result);
+  const own = [general, ...rest].filter(Boolean).join(" ");
+  if (slots.has("")) slots.get("").textContent = own;
+  first?.focus();
+}
+
 // A sentence for the user. messages maps a server error code (the JSON body's
-// "error" field) to the caller's own wording. A cancelled request has none.
+// "error" field) to the caller's own wording; without one, the server's own
+// message is used when it sent one. A cancelled request has none.
 export function messageFor(result, messages = {}) {
   switch (result?.status) {
     case "ok":
@@ -93,6 +171,7 @@ export function messageFor(result, messages = {}) {
       return "";
     case "rejected":
       if (result.code !== undefined && messages[result.code]) return messages[result.code];
+      if (typeof result.message === "string" && result.message) return result.message;
       return result.httpStatus === 429
         ? "Too many attempts. Wait a minute, then try again."
         : "We couldn’t complete that right now. Please try again.";

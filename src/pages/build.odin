@@ -20,6 +20,7 @@ import "core:strings"
 BUILD_PATH :: "/__saba/build/"
 BUILD_START :: #load("template-entry.js", string)
 REPORT_URL :: "/__saba/report.js"
+ACTIONS_URL :: "/__saba/actions.js"
 REPORT :: #load("report.js", string)
 
 Template_Variant :: struct {
@@ -83,13 +84,14 @@ STARTS_MAX :: 16
 
 // The recovery link is in the document before any script runs, so it still
 // works when the entry never loads. It stays invisible for four seconds
-// unless startup fails first; a page that starts in time never shows it.
+// unless startup fails first; a page that starts in time never shows it. A
+// reader without script never sees it: reloading would not start the page.
 // The rule is a build file, not an inline <style>, so a Content-Security-Policy
 // of style-src 'self' allows it. Like the build's modules it is immutable under
 // the generation's URL, and the page links it from the head so it applies
 // before the link is first painted.
 RECOVERY_STYLESHEET_PATH :: "/__saba/recover.css"
-RECOVERY_STYLESHEET :: `@keyframes saba-recover{from{visibility:hidden}to{visibility:visible}}[data-saba-recover]{animation:saba-recover 0s 4s both}`
+RECOVERY_STYLESHEET :: `@keyframes saba-recover{from{visibility:hidden}to{visibility:visible}}[data-saba-recover]{animation:saba-recover 0s 4s both}@media (scripting:none){[data-saba-recover]{display:none}}`
 // A navigation between two of the build's pages cross-fades; a reader who
 // asks for reduced motion sees the new page at once.
 VIEW_TRANSITION_RULES :: `@view-transition{navigation:auto}@media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}`
@@ -114,6 +116,10 @@ HEAD_MAX_BYTES :: 64 * 1024
 
 Template_Build :: struct {
 	pages:               []Compiled_Page,
+	// The module pages import as "saba/actions". The application sets it from
+	// its actions (see actions.client_module); empty exports nothing, so an
+	// import of any action fails the build.
+	actions_module:      string,
 	// HTML added to the head of every compiled page: stylesheets, favicons,
 	// color-scheme, font preloads, a script that must run before first paint.
 	// It is trusted markup and is not escaped. Each page and variant may add
@@ -317,6 +323,7 @@ prepare_templates :: proc(
 	linker.input[modules.EDITOR_URL] = modules.EDITOR
 	linker.input[modules.ATTACH_URL] = modules.ATTACH
 	linker.input[modules.PAGE_ENTRY_URL] = modules.PAGE_ENTRY
+	linker.input[ACTIONS_URL] = config.actions_module
 	linker.input["/__saba/template-entry.js"] = BUILD_START
 	linker.input[REPORT_URL] = REPORT
 	recovery_stylesheet := fmt.aprintf(
@@ -550,7 +557,7 @@ prepare_templates :: proc(
 					body = fmt.aprintf(
 						`</head>%sdata-saba-pending%s data-generation="%s" data-route="%s"%s>%s%s<a data-saba-recover href="">%s</a>%s`,
 						host_open,
-						"" if page.host == .Body else ` aria-busy="true"`,
+						"" if page.host == .Body || no_script_page(template.html) else ` aria-busy="true"`,
 						placeholder,
 						page_attribute(pattern, allocator),
 						"" if config.client_errors.disabled else " data-saba-report",
@@ -845,8 +852,8 @@ Mount_Origin :: struct {
 	key:   string,
 }
 
-// The map of a mount module's compilation from JSX. The JSX is read again
-// from the mount; a module written as JavaScript has none.
+// The map of a mount module's compilation from JSX or TypeScript. The source
+// is read again from the mount; a module written as JavaScript has none.
 mount_input_map :: proc(
 	mount: modules.Module_Cache,
 	key, url: string,
@@ -859,27 +866,33 @@ mount_input_map :: proc(
 	if !strings.has_suffix(key, ".js") {
 		return {}, false
 	}
-	relative := fmt.tprintf("%s.jsx", key[:len(key) - len(".js")])
-	path := relative
+	stem := key[:len(key) - len(".js")]
+	relative, path: string
 	source: []u8
-	if len(mount.mount.files) > 0 {
-		found := false
-		for file in mount.mount.files {
-			if file.name == relative {
-				source, found = file.data, true
-				break
+	found := false
+	// At most one source compiles to a name: the mount refuses a collision.
+	for suffix in ([]string{".jsx", ".tsx", ".ts"}) {
+		relative = fmt.tprintf("%s%s", stem, suffix)
+		path = relative
+		if len(mount.mount.files) > 0 {
+			for file in mount.mount.files {
+				if file.name == relative {
+					source, found = file.data, true
+					break
+				}
 			}
+		} else {
+			path = fmt.tprintf("%s/%s", mount.mount.directory, relative)
+			read: assets.Read_Error
+			source, read = assets.read_limited(path, max_bytes, allocator)
+			found = read.kind == .None
 		}
-		if !found {
-			return {}, false
+		if found {
+			break
 		}
-	} else {
-		path = fmt.tprintf("%s/%s", mount.mount.directory, relative)
-		read: assets.Read_Error
-		source, read = assets.read_limited(path, max_bytes, allocator)
-		if read.kind != .None {
-			return {}, false
-		}
+	}
+	if !found {
+		return {}, false
 	}
 	compiled: jsx.Source_Map
 	if _, error := jsx.transform_jsx(string(source), path, allocator, &compiled); error.message != "" {
@@ -1277,4 +1290,11 @@ start_url_ok :: proc(url: string) -> bool {
 		}
 	}
 	return true
+}
+
+// A page whose served markup posts a form to a server action works without
+// script, so its host is not announced as busy: without script nothing would
+// ever clear the mark.
+no_script_page :: proc(html: string) -> bool {
+	return strings.contains(html, ` data-saba-form="`)
 }

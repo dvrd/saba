@@ -137,6 +137,8 @@ saba_specifier :: proc(specifier: string) -> (string, bool) {
 		return modules.SLOT_WINDOW_URL, true
 	case "saba/scalar-records":
 		return modules.SCALAR_RECORDS_URL, true
+	case "saba/actions":
+		return ACTIONS_URL, true
 	}
 	return "", false
 }

@@ -277,12 +277,21 @@ below.
   one; no per-module URL exists. A single page with no dynamic import is one
   file.
 - **Module mounts.** A `Module_Mount` is build input only. Its modules are
-  named by the mount's prefix and their path, with `.jsx` named `.js`, and
-  pages import them by that name; none has a URL, and neither have Saba's own
-  modules. A script in HTML the application handler writes itself is an
-  ordinary file, served by an asset mount or the handler, and the build does
-  not touch it.
-- **Legacy pages.** Each `.jsx` under `Page_Mount.directory` (or
+  named by the mount's prefix and their path, with `.jsx`, `.tsx` and `.ts`
+  named `.js`, and pages import them by that name; none has a URL, and
+  neither have Saba's own modules. A script in HTML the application handler
+  writes itself is an ordinary file, served by an asset mount or the handler,
+  and the build does not touch it.
+- **TypeScript.** A `.tsx` or `.ts` source has its types stripped by Kessel
+  before Saba compiles its JSX, so it behaves exactly like the same `.jsx` or
+  `.js` without types. Nothing checks the types: run `tsc --noEmit` for that.
+  `enum` and `namespace` compile to JavaScript; `import x = require()` and
+  `export =` are refused. Source maps and compile errors name lines and
+  columns in the TypeScript. A `.d.ts` file is never loaded or served. Two
+  sources that compile to the same name (`view.jsx` and `view.tsx`) refuse
+  the mount. A compiled page's `Template_Variant.source_file` may be `.tsx`;
+  `Template_Variant.source` is always JSX.
+- **Legacy pages.** Each `.jsx` or `.tsx` under `Page_Mount.directory` (or
   `Page_Mount.files`) names a route, and its module must be in a module mount
   under `Page_Mount.module_prefix`. The page's document is the shell: the
   preloads of every file its entry imports statically close the shell's
@@ -294,8 +303,8 @@ below.
   revalidate by ETag.
 - **Imports.** A page imports Saba's modules by name: `saba` (the runtime in
   `/__saba/dom.js`), `saba/http`, `saba/data`, `saba/mutations`,
-  `saba/editor`, `saba/attach`, `saba/sliding-window`, `saba/slot-window` and
-  `saba/scalar-records`. An application alias or import map entry of the same
+  `saba/editor`, `saba/attach`, `saba/sliding-window`, `saba/slot-window`,
+  `saba/scalar-records` and `saba/actions`. An application alias or import map entry of the same
   name wins. A build import may leave off `.js`, or name a directory for its
   `index.js`. An import that resolves to nothing fails the build with the
   module, line and column.
@@ -343,7 +352,8 @@ below.
 - **Recovery link.** The served document carries a reload link with the
   variant's `recovery_label`, so a reader still has a way out when the entry
   script never loads. It stays invisible for four seconds and shows at once if
-  startup fails. A page that starts in time hides it before it shows. Its rule
+  startup fails. A page that starts in time hides it before it shows, and a
+  browser with script turned off never shows it. Its rule
   is a stylesheet in the build generation, linked from the head, so a page
   holds no inline style or script and works under `style-src 'self'` and
   `script-src 'self'`.
@@ -399,14 +409,91 @@ below.
   path then belongs to the application handler, like every method other than
   GET and HEAD under `/__saba/`. A report's text comes from the browser:
   treat it as untrusted.
-- **HTTP results.** `/__saba/http.js` has `get(url, {signal, timeoutMs})` and
-  `send(method, url, body, options)`. They never throw for an expected
+- **HTTP results.** `/__saba/http.js` has `get(url, {signal, timeoutMs})`,
+  `send(method, url, body, options)` and `action(name)`. They never throw for an expected
   failure: the result is `{status: "ok", data}`, `"rejected"` (with
   `httpStatus`, `code` and `data`), `"offline"`, `"timeout"`, `"cancelled"`
   (with the signal's `reason`) or `"unreadable"`. The default timeout is
   `DEFAULT_TIMEOUT_MS` (20 s); `Infinity` waits without one.
   `messageFor(result, messages)` gives a sentence for the user, using
-  `messages[code]` when the server sent that error code.
+  `messages[code]` when the server sent that error code, else the server's
+  `message`.
+- **Server actions.** `actions.list` on the server config (or
+  `application.Config`) names typed procedures a page calls like functions:
+
+  ```odin
+  rename :: proc(call: ^saba.Call, input: Note) -> saba.Outcome(Renamed) {
+  	if input.title == "" {
+  		return saba.invalid("title", "Give the note a title")
+  	}
+  	return Renamed{title = input.title, by = call.caller}
+  }
+  actions = {list = {saba.action("renameNote", rename)}, identify = who}
+  ```
+
+  ```ts
+  import { renameNote } from "saba/actions";
+  const result = await renameNote({ title: "Plan" }); // an http result
+  ```
+
+  Each is `POST /__saba/actions/<name>` with a JSON or urlencoded body, decoded
+  strictly into the input struct: an unknown field or a value of the wrong
+  type is a 422 naming the field. The answer is the output as JSON, enums by
+  name, or the rejection: `{"error": code, "message", "fields": {name:
+  message}}`, which `saba/http` returns as `code`, `message` and `fields`.
+  `identify(data, request)` names the caller, in `Call.caller`; returning
+  false answers 401 `signed_out` before the input is read. A call from
+  another site is refused with 403 like any other write. An action runs on
+  the worker, so it must not block; one given `lane` runs on that offload
+  pool, where it may wait, with its input copied into the job.
+  `Call.allocator` is the request heap inline and the job's arena on a lane.
+  The list is checked at startup: names are unique JavaScript identifiers,
+  inputs and outputs are named structs of strings, numbers, booleans, enums,
+  `Maybe`, slices, fixed arrays and other such structs. A page importing a
+  name that is not declared fails the build. `types_file` writes TypeScript
+  declarations for `saba/actions` there at startup, for editors and `tsc`.
+- **Forms.** A form whose `action` is an imported action posts to it:
+
+  ```jsx
+  import { FieldError } from "saba";
+  import { renameNote } from "saba/actions";
+
+  <form action={renameNote} onResult={(event) => event.detail /* the result */}>
+    <input name="title" />
+    <FieldError name="title" />
+    <FieldError />
+    <button>Save</button>
+  </form>
+  ```
+
+  The fields are sent as a urlencoded form (dotted names for nested structs,
+  repeated names for slices). `<FieldError name>` renders `<output
+  data-saba-error>` for that field's message, and `<FieldError />` for the
+  rejection's own message and any field without a slot. With script, the
+  runtime sends the form with `Saba-Action`. While the form waits for the
+  answer it is `aria-busy`, and a second submission is ignored. Messages are
+  then written into the slots and refused fields get `aria-invalid`. A form
+  that succeeded is reset. A `result` event follows, whose `detail` is the
+  result. A submit handler that calls `preventDefault()` keeps the form from
+  being sent.
+
+  In a compiled page the form and its slots are in the served document, so
+  the form also works when no script runs. The browser posts it without
+  `Saba-Action`, and the server answers like a classic form endpoint:
+  - Success is a 303 back to the page (the same-origin `Referer`, or `/`).
+  - A refusal answers with the rejection's status and the page again, with
+    the submitted values (never passwords or files) and the messages written
+    into the first form of that action.
+  - If that page cannot be shown, the refusal is answered in JSON.
+
+  A page with such a form is not served `aria-busy`, since without script
+  nothing would clear it. The recovery link stays hidden for any reader
+  without script (`@media (scripting: none)`), since reloading would not
+  start the page.
+
+  Only an import named directly in `action={...}`, and `<FieldError>` with a
+  literal name, are written into the page. A legacy page renders in the
+  browser, so its forms need script.
 - **Server data.** `createDataCache({load, groupOf, ...})` in `/__saba/data.js`
   is one cache per signed-in session. `load(key, signal)` returns an http
   result, the value, or throws; a 401 closes the cache and a 403 or 404 denies
@@ -473,7 +560,8 @@ below.
   In-memory files go through what a directory's files go through: the same
   limits, content types, JSX compile, exclusions, encodings and validators,
   so a request or a build gets the same bytes. Hidden names (a `.DS_Store`
-  that `#load_directory` picked up) and `.jsx` sources in an asset mount are
+  that `#load_directory` picked up) and `.jsx`, `.tsx` and `.ts` sources in
+  an asset mount are
   skipped, as in a directory. A name no directory could hold (empty,
   absolute, a trailing slash, an empty, `.` or `..` segment, a backslash, a
   colon or a control character) or a name given twice refuses the mount.

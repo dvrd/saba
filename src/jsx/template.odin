@@ -44,6 +44,11 @@ Template_Build :: struct {
 	staged:                          [dynamic]Staged_Origins,
 	// Status and Loading are the runtime's own, imported under those names.
 	status_branches:                 bool,
+	// Server actions imported from saba/actions, by local name. A form whose
+	// action is one of them is written to post to it before any script runs.
+	actions:                         map[string]string,
+	// The local name of the runtime's FieldError, or "".
+	field_error:                     string,
 }
 
 // An instance's code is built apart and placed among the declarations later.
@@ -190,6 +195,7 @@ extract_page :: proc(
 		components   = make(map[string]Template_Function),
 		names        = make(map[string]int),
 		expanding    = make(map[string]bool),
+		actions      = make(map[string]string),
 		attach       = jsx_helper_name(p.source, "__saba_template"),
 		setup_prefix = jsx_helper_name(p.source, "__saba_instance"),
 	}
@@ -197,12 +203,30 @@ extract_page :: proc(
 		status, loading := false, false
 		for statement in program.body {
 			imp, ok := statement^.(^k.ImportDeclaration)
-			if !ok || len(imp.attributes) != 0 || imp.phase != "" || imp.source.value != JSX_RUNTIME_URL {
+			if !ok || len(imp.attributes) != 0 || imp.phase != "" || imp.import_kind == .Type {
+				continue
+			}
+			from := imp.source.value
+			if from == "saba/actions" || from == ACTIONS_MODULE_URL {
+				for spec in imp.specifiers {
+					if named, is_named := spec^.(k.ImportSpecifier); is_named {
+						b.actions[named.local.name] = named.imported.name
+					}
+				}
+				continue
+			}
+			if from != JSX_RUNTIME_URL && from != "saba" {
 				continue
 			}
 			for spec in imp.specifiers {
 				named, is_named := spec^.(k.ImportSpecifier)
-				if !is_named || named.local.name != named.imported.name {
+				if !is_named {
+					continue
+				}
+				if named.imported.name == "FieldError" {
+					b.field_error = named.local.name
+				}
+				if named.local.name != named.imported.name || from != JSX_RUNTIME_URL {
 					continue
 				}
 				status ||= named.local.name == "Status"
@@ -639,6 +663,14 @@ template_element :: proc(b: ^Template_Build, el: ^k.JSXElement, parent: int) {
 	if local == 0 {
 		fmt.sbprintf(&b.html, " data-saba-instance=\"%d\"", b.instance)
 	}
+	if tag == "form" {
+		if name, found := form_action(b, el); found {
+			// The server refuses an action name that is not an identifier.
+			if javascript_name(name) {
+				fmt.sbprintf(&b.html, " method=\"post\" action=\"%s%s\" data-saba-form=\"%s\"", ACTIONS_PATH, name, name)
+			}
+		}
+	}
 	write_static_attributes(b, el.opening_element.attributes[:])
 	strings.write_byte(&b.html, '>')
 	jsx_emit(p, fmt.tprintf("%s.element(%d, ", b.attach, target))
@@ -682,6 +714,21 @@ template_child :: proc(b: ^Template_Build, child: k.JSXChild, parent: int, paren
 		if template_position(b, v, parent, parent_tag) {
 			jsx_emit(p, ", ")
 			template_element(b, v, parent)
+			return
+		}
+		if slot, is_slot := field_error_slot(b, v, parent_tag); is_slot {
+			target := len(b.targets)
+			local := b.next_local
+			b.next_local += 1
+			append(&b.targets, Template_Target{"output", parent, b.instance, local})
+			fmt.sbprintf(&b.html, "<output data-saba-node=\"%d\"", local)
+			if local == 0 {
+				fmt.sbprintf(&b.html, " data-saba-instance=\"%d\"", b.instance)
+			}
+			strings.write_string(&b.html, " data-saba-error=\"")
+			html_text(&b.html, slot)
+			strings.write_string(&b.html, "\" aria-live=\"polite\"></output>")
+			jsx_emit(p, fmt.tprintf(", %s.element(%d, {{}})", b.attach, target))
 			return
 		}
 		if fn, ok := b.components[name];
@@ -849,4 +896,85 @@ literal_child_text :: proc(expr: ^k.Expression) -> (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// Where saba/actions is linked from, and where its actions answer.
+ACTIONS_MODULE_URL :: "/__saba/actions.js"
+ACTIONS_PATH :: "/__saba/actions/"
+
+// The action a form posts to: its action attribute names an import from
+// saba/actions.
+form_action :: proc(b: ^Template_Build, el: ^k.JSXElement) -> (string, bool) {
+	for item in el.opening_element.attributes {
+		attr, plain := item.(k.JSXAttribute)
+		if !plain {
+			continue
+		}
+		name, named := attr.name.(k.JSXIdentifier)
+		value, present := attr.value.?
+		if !named || name.name != "action" || !present {
+			continue
+		}
+		container, is_container := value^.(^k.JSXExpressionContainer)
+		if !is_container {
+			return "", false
+		}
+		id, is_id := container.expression^.(^k.Identifier)
+		if !is_id {
+			return "", false
+		}
+		imported, found := b.actions[id.name]
+		return imported, found
+	}
+	return "", false
+}
+
+// <FieldError name="title"/> from the runtime, written as the slot it renders
+// so a page sent again without script can show the message in it. Only a
+// literal name (or none, for the form's own message) and no children.
+field_error_slot :: proc(b: ^Template_Build, el: ^k.JSXElement, parent_tag: string) -> (string, bool) {
+	if b.field_error == "" || tag_of(el) != b.field_error || len(el.children) > 0 {
+		return "", false
+	}
+	switch parent_tag {
+	case "ul", "ol", "table", "thead", "tbody", "tfoot", "tr":
+		return "", false
+	}
+	slot := ""
+	for item in el.opening_element.attributes {
+		attr, plain := item.(k.JSXAttribute)
+		if !plain {
+			return "", false
+		}
+		name, named := attr.name.(k.JSXIdentifier)
+		value, present := attr.value.?
+		if !named || name.name != "name" || !present {
+			return "", false
+		}
+		literal, is_literal := value^.(^k.StringLiteral)
+		if !is_literal {
+			return "", false
+		}
+		slot = literal.value
+	}
+	return slot, true
+}
+
+@(private)
+javascript_name :: proc(name: string) -> bool {
+	if name == "" {
+		return false
+	}
+	for c, i in name {
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '_', '$':
+		case '0' ..= '9':
+			if i == 0 {
+				return false
+			}
+		case:
+			return false
+		}
+	}
+	return true
 }

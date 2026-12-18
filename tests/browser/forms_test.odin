@@ -19,7 +19,8 @@ Forms_Report :: struct {
 	},
 	native: struct {
 		status, redirect:                       int,
-		refused, value, invalid, url, afterValue: string,
+		refused, value, invalid, url, afterValue, busy: string,
+		recoveryShown:                                 bool,
 	},
 }
 
@@ -149,4 +150,5 @@ forms_fixture :: proc(t: ^testing.T, engine: Engine) {
 	testing.expectf(t, report.native.value == "taken <b>" && report.native.invalid == "true", "%s: native values %v", name, report.native)
 	testing.expectf(t, report.native.redirect == 303 && report.native.url == "/notes", "%s: native save %v", name, report.native)
 	testing.expectf(t, report.native.afterValue == "", "%s: native page after save %v", name, report.native)
+	testing.expectf(t, report.native.busy == "" && !report.native.recoveryShown, "%s: the page told a reader without script to wait %v", name, report.native)
 }

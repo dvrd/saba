@@ -352,7 +352,8 @@ below.
 - **Recovery link.** The served document carries a reload link with the
   variant's `recovery_label`, so a reader still has a way out when the entry
   script never loads. It stays invisible for four seconds and shows at once if
-  startup fails. A page that starts in time hides it before it shows. Its rule
+  startup fails. A page that starts in time hides it before it shows, and a
+  browser with script turned off never shows it. Its rule
   is a stylesheet in the build generation, linked from the head, so a page
   holds no inline style or script and works under `style-src 'self'` and
   `script-src 'self'`.
@@ -484,6 +485,11 @@ below.
     the submitted values (never passwords or files) and the messages written
     into the first form of that action.
   - If that page cannot be shown, the refusal is answered in JSON.
+
+  A page with such a form is not served `aria-busy`, since without script
+  nothing would clear it. The recovery link stays hidden for any reader
+  without script (`@media (scripting: none)`), since reloading would not
+  start the page.
 
   Only an import named directly in `action={...}`, and `<FieldError>` with a
   literal name, are written into the page. A legacy page renders in the

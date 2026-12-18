@@ -140,7 +140,12 @@ async function sendForms(url, timeout) {
       redirect: posted ? (await posted.response())?.status() ?? 0 : 0,
       url: new URL(page.url()).pathname,
       afterValue: await page.inputValue("input[name=title]"),
+      busy: await page.getAttribute("[data-saba-host]", "aria-busy") ?? "",
     });
+    // The recovery link would appear after four seconds; reloading cannot
+    // start a page without script, so it stays hidden.
+    await page.waitForTimeout(4500);
+    report.native.recoveryShown = await page.isVisible("[data-saba-recover]");
     await context.close();
   }
   return report;

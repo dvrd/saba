@@ -1,6 +1,7 @@
 package server
 
 import async "shared:async"
+import actions "actions"
 import application "application"
 import assets "assets"
 import core "core"
@@ -365,6 +366,8 @@ Server :: struct {
 	// Size limits for module mounts; zero selects the module defaults.
 	module_limits:                        Asset_Limits,
 	pages:                                Page_Mount,
+	// Typed server actions. See actions.Actions and actions.action.
+	actions:                              Actions,
 	// Keeps prepared encodings across restarts. See application.Config.encoding_cache.
 	encoding_cache:                       string,
 	handler_routes:                       []string,
@@ -445,6 +448,7 @@ serve :: proc(config: Server) -> bool {
 			asset_limits = config.asset_limits,
 			module_limits = config.module_limits,
 			pages = config.pages,
+			actions = config.actions,
 			encoding_cache = config.encoding_cache,
 			handler_routes = config.handler_routes,
 			response_headers = config.response_headers,
@@ -491,6 +495,15 @@ DATA :: modules.DATA
 MUTATIONS_URL :: modules.MUTATIONS_URL
 EDITOR_URL :: modules.EDITOR_URL
 Page_Mount :: pages.Page_Mount
+Actions :: actions.Actions
+Action :: actions.Action
+Call :: actions.Call
+Outcome :: actions.Outcome
+Rejected :: actions.Rejected
+Field_Error :: actions.Field_Error
+action :: actions.action
+invalid :: actions.invalid
+reject :: actions.reject
 Template_Build :: pages.Template_Build
 Page_Host :: pages.Page_Host
 Compiled_Page :: pages.Compiled_Page

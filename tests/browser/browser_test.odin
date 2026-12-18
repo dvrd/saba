@@ -11,13 +11,14 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import actions "shared:saba/actions"
 import application "shared:saba/application"
 import assets "shared:saba/assets"
 import server "shared:saba/core"
 
 Browser_Report :: struct {
 	error:                              string,
-	data, control, keyed, windowed, slots, mutations, templates, detached, regressions, lowered: bool,
+	data, control, keyed, windowed, slots, mutations, templates, detached, regressions, lowered, actions: bool,
 	forwarded:                          struct {
 		initial, after, snapshot, finalDetachedText:       string,
 		sameNode, connectedAfterRemoval, callbackIdentity: bool,
@@ -108,6 +109,33 @@ harness_pages :: proc(allocator := context.allocator) -> []assets.Embedded_File 
 	return files
 }
 
+Note :: struct {
+	title: string,
+}
+Renamed_Note :: struct {
+	title, caller: string,
+}
+rename_note :: proc(call: ^actions.Call, input: Note) -> actions.Outcome(Renamed_Note) {
+	if input.title == "" {
+		return actions.invalid("title", "Give the note a title")
+	}
+	return Renamed_Note{title = strings.concatenate({input.title, "!"}, call.allocator), caller = call.caller}
+}
+Count :: struct {
+	from: int,
+}
+Counted :: struct {
+	next: int,
+}
+// Runs on the store's offload lane, where waiting is allowed.
+count_slowly :: proc(_: ^actions.Call, input: Count) -> actions.Outcome(Counted) {
+	time.sleep(5 * time.Millisecond)
+	return Counted{next = input.from + 1}
+}
+identify_caller :: proc(_: rawptr, request: ^server.Request) -> (string, bool) {
+	return test_identity(request).caller, true
+}
+
 test_identity :: proc(request: ^server.Request) -> store.Identity {
 	if strings.contains(server.header_value(request, "Cookie"), "saba-test-user=second") {
 		return {"other", "operator-2", .Allowed}
@@ -149,6 +177,13 @@ serve_fixture :: proc(s: ^Browser_Server) {
 			},
 			development = s.development,
 			hot_reload_directory = s.directory,
+			actions = {
+				list = {
+					actions.action("renameNote", rename_note),
+					actions.action("countSlowly", count_slowly, lane = &s.store.lane),
+				},
+				identify = identify_caller,
+			},
 			pages = {
 				files = pages,
 				shell_source = HARNESS_SHELL,
@@ -440,6 +475,7 @@ browser_fixture :: proc(t: ^testing.T, deployment: bool, engine := Engine.Chromi
 	testing.expect(t, report.detached, "receipt failed to update surviving searches after removing the submitting editor")
 	testing.expect(t, report.regressions, "runtime regression fixture did not complete")
 	testing.expect(t, report.lowered, "lowered lists and holes did not match the runtime path")
+	testing.expect(t, report.actions, "server actions fixture did not complete")
 	verify_native_history(t, &state, work, endpoint.port, "same-user", engine)
 	verify_native_history(t, &state, work, endpoint.port, "switch-user", engine)
 }

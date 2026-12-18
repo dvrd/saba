@@ -517,3 +517,31 @@ documents_name_the_builds_prefetch_rules :: proc(t: ^testing.T) {
 	style = quiet.build.files[fmt.tprintf("/__saba/build/%s/__saba/recover.css", quiet.build.id)]
 	testing.expect(t, !strings.contains(string(style.body), "view-transition"))
 }
+
+// A page imports actions by name from "saba/actions"; a name the application
+// does not declare fails the build instead of failing in the browser.
+@(test)
+compiled_pages_import_declared_actions_only :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	build :: proc(imported: string, allocator: mem.Allocator) -> bool {
+		source := fmt.tprintf(
+			"import {{%s}} from 'saba/actions'; export default function App() {{return <button onClick={{() => %s({{}})}}>Go</button>}}",
+			imported,
+			imported,
+		)
+		mount := pages.Page_Mount {
+			templates = {
+				actions_module = "import { action } from '/__saba/http.js';\nexport const renameNote = action('renameNote');\n",
+				pages = {{path = "/", variants = {{language = "en", module_url = "/ui/app.js", source = source, recovery_label = "Reload"}}}},
+			},
+		}
+		context.logger = log.nil_logger()
+		_, ok := pages.prepare_pages(mount, false, allocator, nil)
+		return ok
+	}
+	testing.expect(t, build("renameNote", allocator), "a declared action did not build")
+	testing.expect(t, !build("deleteEverything", allocator), "an undeclared action built")
+}

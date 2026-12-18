@@ -36,7 +36,9 @@ try {
   const lowered = await (await import("./lowered.js")).observeLowered(host);
   phase = "runtime regressions";
   const regressions = await (await import("./regressions.js")).verifyRegressions(host);
-  result.textContent = encodeURIComponent(JSON.stringify({forwarded, scheduler, dom, expressions, data, control, keyed, windowed, slots, mutations, templates, detached, regressions, lowered}));
+  phase = "server actions";
+  const actions = await (await import("./actions.js")).verifyActions();
+  result.textContent = encodeURIComponent(JSON.stringify({forwarded, scheduler, dom, expressions, data, control, keyed, windowed, slots, mutations, templates, detached, regressions, lowered, actions}));
 } catch (error) {
   result.textContent = encodeURIComponent(JSON.stringify({error: phase + ": " + describe(error)}));
 }

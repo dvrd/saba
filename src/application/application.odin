@@ -2,6 +2,7 @@
 package saba_application
 
 import core "../core"
+import actions_api "../actions"
 import assets_api "../assets"
 import modules_api "../modules"
 import pages_api "../pages"
@@ -11,6 +12,7 @@ import "core:fmt"
 import "core:log"
 import "core:mem"
 import "core:net"
+import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:sync"
@@ -24,6 +26,9 @@ Config :: struct {
 	assets:               []assets_api.Asset_Mount,
 	asset_limits:         assets_api.Asset_Limits,
 	pages:                pages_api.Page_Mount,
+	// Typed server actions, answered at POST /__saba/actions/<name> and
+	// imported by pages from "saba/actions". See actions.Actions.
+	actions:              actions_api.Actions,
 	// A directory where the Brotli and gzip encodings of modules, assets and
 	// pages are kept across restarts, so a start whose content did not change
 	// does not compress it again. Each file is checked against its body before
@@ -112,9 +117,11 @@ serve :: proc(config: Config) -> (ok: bool) {
 	return core.serve(server)
 }
 
-// The handler's own routes are never prefetched as pages.
+// The handler's own routes are never prefetched as pages. Pages import the
+// application's actions from "saba/actions".
 page_mount :: proc(config: Config, allocator: mem.Allocator) -> pages_api.Page_Mount {
 	mount := config.pages
+	mount.templates.actions_module = actions_api.client_module(config.actions.list, modules_api.HTTP_URL, allocator)
 	if len(config.handler_routes) > 0 {
 		excluded := make([]string, len(config.handler_routes) + len(mount.templates.prefetch_exclude), allocator)
 		copy(excluded, config.handler_routes)
@@ -153,6 +160,17 @@ prepare :: proc(state: ^State, allocator: mem.Allocator) -> bool {
 	}
 	if !assets_api.set_encoding_cache(config.encoding_cache) {
 		return false
+	}
+	if reason, accepted := actions_api.check_actions(config.actions.list); !accepted {
+		log.error(reason)
+		return false
+	}
+	if config.actions.types_file != "" {
+		declarations := actions_api.declarations(config.actions.list, context.temp_allocator)
+		if error := os.write_entire_file(config.actions.types_file, transmute([]u8)declarations); error != nil {
+			log.errorf("Could not write action types to %s: %v", config.actions.types_file, error)
+			return false
+		}
 	}
 	// Module mounts are read and compiled only as input to the page build.
 	build_modules, valid := modules_api.prepare_module_mounts(config.modules, allocator, config.module_limits)
@@ -337,8 +355,13 @@ builtin_response :: proc(state: ^State, request: ^core.Request) -> (core.Respons
 		defer if reloadable { sync.rw_mutex_shared_unlock(&state.page_lock) }
 		return pages_api.serve_error_report(request, state.pages), true
 	}
-	// Saba owns GET and HEAD under /__saba/, and the error reports above. Every
-	// other method there belongs to the application handler.
+	// Actions answer every method under their path, so a GET is told to POST.
+	if len(state.config.actions.list) > 0 && strings.has_prefix(request.path, actions_api.ACTIONS_PATH) {
+		_ = core.match_route(request, request.method, "/__saba/actions/:name")
+		return actions_api.serve_action(request, &state.config.actions)
+	}
+	// Saba owns GET and HEAD under /__saba/, the error reports above and the
+	// actions. Every other method there belongs to the application handler.
 	if request.path == "/__saba" || strings.has_prefix(request.path, "/__saba/") {
 		if request.method != .GET && request.method != .HEAD {
 			return {}, false

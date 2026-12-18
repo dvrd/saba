@@ -303,8 +303,8 @@ below.
   revalidate by ETag.
 - **Imports.** A page imports Saba's modules by name: `saba` (the runtime in
   `/__saba/dom.js`), `saba/http`, `saba/data`, `saba/mutations`,
-  `saba/editor`, `saba/attach`, `saba/sliding-window`, `saba/slot-window` and
-  `saba/scalar-records`. An application alias or import map entry of the same
+  `saba/editor`, `saba/attach`, `saba/sliding-window`, `saba/slot-window`,
+  `saba/scalar-records` and `saba/actions`. An application alias or import map entry of the same
   name wins. A build import may leave off `.js`, or name a directory for its
   `index.js`. An import that resolves to nothing fails the build with the
   module, line and column.
@@ -408,14 +408,49 @@ below.
   path then belongs to the application handler, like every method other than
   GET and HEAD under `/__saba/`. A report's text comes from the browser:
   treat it as untrusted.
-- **HTTP results.** `/__saba/http.js` has `get(url, {signal, timeoutMs})` and
-  `send(method, url, body, options)`. They never throw for an expected
+- **HTTP results.** `/__saba/http.js` has `get(url, {signal, timeoutMs})`,
+  `send(method, url, body, options)` and `action(name)`. They never throw for an expected
   failure: the result is `{status: "ok", data}`, `"rejected"` (with
   `httpStatus`, `code` and `data`), `"offline"`, `"timeout"`, `"cancelled"`
   (with the signal's `reason`) or `"unreadable"`. The default timeout is
   `DEFAULT_TIMEOUT_MS` (20 s); `Infinity` waits without one.
   `messageFor(result, messages)` gives a sentence for the user, using
-  `messages[code]` when the server sent that error code.
+  `messages[code]` when the server sent that error code, else the server's
+  `message`.
+- **Server actions.** `actions.list` on the server config (or
+  `application.Config`) names typed procedures a page calls like functions:
+
+  ```odin
+  rename :: proc(call: ^saba.Call, input: Note) -> saba.Outcome(Renamed) {
+  	if input.title == "" {
+  		return saba.invalid("title", "Give the note a title")
+  	}
+  	return Renamed{title = input.title, by = call.caller}
+  }
+  actions = {list = {saba.action("renameNote", rename)}, identify = who}
+  ```
+
+  ```ts
+  import { renameNote } from "saba/actions";
+  const result = await renameNote({ title: "Plan" }); // an http result
+  ```
+
+  Each is `POST /__saba/actions/<name>` with a JSON or urlencoded body, decoded
+  strictly into the input struct: an unknown field or a value of the wrong
+  type is a 422 naming the field. The answer is the output as JSON, enums by
+  name, or the rejection: `{"error": code, "message", "fields": {name:
+  message}}`, which `saba/http` returns as `code`, `message` and `fields`.
+  `identify(data, request)` names the caller, in `Call.caller`; returning
+  false answers 401 `signed_out` before the input is read. A call from
+  another site is refused with 403 like any other write. An action runs on
+  the worker, so it must not block; one given `lane` runs on that offload
+  pool, where it may wait, with its input copied into the job.
+  `Call.allocator` is the request heap inline and the job's arena on a lane.
+  The list is checked at startup: names are unique JavaScript identifiers,
+  inputs and outputs are named structs of strings, numbers, booleans, enums,
+  `Maybe`, slices, fixed arrays and other such structs. A page importing a
+  name that is not declared fails the build. `types_file` writes TypeScript
+  declarations for `saba/actions` there at startup, for editors and `tsc`.
 - **Server data.** `createDataCache({load, groupOf, ...})` in `/__saba/data.js`
   is one cache per signed-in session. `load(key, signal)` returns an http
   result, the value, or throws; a 401 closes the cache and a 403 or 404 denies

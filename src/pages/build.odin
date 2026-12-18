@@ -20,6 +20,7 @@ import "core:strings"
 BUILD_PATH :: "/__saba/build/"
 BUILD_START :: #load("template-entry.js", string)
 REPORT_URL :: "/__saba/report.js"
+ACTIONS_URL :: "/__saba/actions.js"
 REPORT :: #load("report.js", string)
 
 Template_Variant :: struct {
@@ -114,6 +115,10 @@ HEAD_MAX_BYTES :: 64 * 1024
 
 Template_Build :: struct {
 	pages:               []Compiled_Page,
+	// The module pages import as "saba/actions". The application sets it from
+	// its actions (see actions.client_module); empty exports nothing, so an
+	// import of any action fails the build.
+	actions_module:      string,
 	// HTML added to the head of every compiled page: stylesheets, favicons,
 	// color-scheme, font preloads, a script that must run before first paint.
 	// It is trusted markup and is not escaped. Each page and variant may add
@@ -317,6 +322,7 @@ prepare_templates :: proc(
 	linker.input[modules.EDITOR_URL] = modules.EDITOR
 	linker.input[modules.ATTACH_URL] = modules.ATTACH
 	linker.input[modules.PAGE_ENTRY_URL] = modules.PAGE_ENTRY
+	linker.input[ACTIONS_URL] = config.actions_module
 	linker.input["/__saba/template-entry.js"] = BUILD_START
 	linker.input[REPORT_URL] = REPORT
 	recovery_stylesheet := fmt.aprintf(

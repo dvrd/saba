@@ -211,3 +211,23 @@ test('a selector wakes only the rows for the old and the new key', () => {
   assert.equal(runs.get(9), 2);
   for (const stop of stops) stop();
 });
+
+test('a selector forgets a key nobody reads and wakes a later reader of it', () => {
+  const selected = signal(0);
+  const isSelected = selector(selected);
+  // Rows come and go, as a list does: none of the old ones may wake.
+  for (let round = 0; round < 5; round++) {
+    const stops = [];
+    for (let id = 1; id <= 50; id++) stops.push(effect(() => { isSelected(round * 50 + id); }));
+    for (const stop of stops) stop();
+  }
+  let woke = 0;
+  const stop = effect(() => { isSelected(3); woke++; });
+  selected.set(3);
+  assert.equal(woke, 2, 'a reader of a forgotten key still wakes');
+  selected.set(4);
+  assert.equal(woke, 3);
+  stop();
+  selected.set(3);
+  assert.equal(woke, 3, 'a stopped reader does not wake');
+});

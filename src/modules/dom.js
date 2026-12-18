@@ -378,9 +378,10 @@ function disconnect(source, sink) {
   else if (sinks instanceof Set && sinks.delete(sink)) {
     if (sinks.size === 0) source.sinks = null;
   } else return;
-  if (source.sinks === null && source.deps !== undefined) {
-    disconnectDeps(source);
-  }
+  if (source.sinks !== null) return;
+  if (source.deps !== undefined) disconnectDeps(source);
+  // A selector's entry for a key nobody reads any more leaves its map.
+  else if (source.selection !== undefined) source.selection.delete(source.key);
 }
 
 function invalidateSinks(sinks, level) {
@@ -619,11 +620,13 @@ export function linkedSignal(compute) {
 // the bindings that asked about the old or the new key run again, so a list of
 // n rows that each ask "am I selected?" does two updates instead of n.
 export function selector(source) {
+  // One entry per key that something reads; an entry leaves when its last
+  // reader does (see disconnect), so the map holds only live keys.
   const keys = new Map();
-  let current, started = false, swept = 64;
+  let current, started = false;
   const wake = (key) => {
     const entry = keys.get(key);
-    if (!entry) return;
+    if (entry === undefined) return;
     if (entry.sinks !== null) changed(entry);
     else keys.delete(key);
   };
@@ -635,14 +638,10 @@ export function selector(source) {
     if (!started) { started = true; return; }
     wake(previous);
     wake(next);
-    if (keys.size > swept) {
-      for (const [key, entry] of keys) if (entry.sinks === null) keys.delete(key);
-      swept = Math.max(64, keys.size * 2);
-    }
   });
   return (key) => {
     let entry = keys.get(key);
-    if (!entry) keys.set(key, entry = { version: 0, sinks: null, mark: 0 });
+    if (entry === undefined) keys.set(key, entry = { version: 0, sinks: null, mark: 0, selection: keys, key });
     observe(entry);
     return Object.is(key, untrack(source));
   };

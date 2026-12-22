@@ -65,8 +65,8 @@ Optional tools, each skipped with a notice when missing:
 - Node (`SABA_NODE`) and Chrome or Chromium (`SABA_CHROME`) for `browser/` and
   `javascript/`; Firefox and WebKit through the Playwright package in
   `browser/driver`, which `task test` installs with `npm ci`. The action
-  forms tests drive the `SABA_CHROME` browser through Playwright as well, to
-  send forms with script turned off.
+  forms and layouts tests drive the `SABA_CHROME` browser through Playwright
+  as well, to send forms and follow links with script turned off.
   `SABA_REQUIRE_NODE=1` (set in CI) turns a missing Node into a failure, and
   the JavaScript suite fails if Node ran no tests.
 - pkg-config with libcurl, OpenSSL, ngtcp2 and nghttp3 for `interop/`. On

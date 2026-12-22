@@ -190,6 +190,19 @@ test('a module that does not load, or throws as it runs, opens the document', as
   }
 });
 
+test('an answer that takes too long opens the document', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const world = await started();
+  world.press('/items/7');
+  t.mock.timers.tick(9_999);
+  assert.deepEqual(world.assigned, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual([world.assigned, world.sent[0].init.signal.aborted], [['https://app.test/items/7'], true]);
+  t.mock.timers.reset();
+  await tick(5);
+  assert.deepEqual([world.assigned.length, world.pushed, world.shown], [1, [], []]);
+});
+
 test('a newer press cancels the one before, whose late answer changes nothing', async () => {
   const world = await started();
   world.press('/items/7');

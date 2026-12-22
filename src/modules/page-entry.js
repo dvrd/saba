@@ -8,7 +8,7 @@ const entry = document.querySelector('script[data-saba-page]');
 // A page module can throw while it loads or starts. Leave the reader a native
 // way out instead of an empty document, then let the error reach the console
 // and reporters.
-function unavailable(error) {
+export function unavailable(error) {
   const recovery = document.querySelector('[data-saba-recover]');
   const app = document.getElementById('app');
   if (recovery) recovery.hidden = false;

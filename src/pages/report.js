@@ -2,7 +2,8 @@
 // stack back to the sources through the generation's maps. Each page's entry
 // imports this module before the application's, so errors thrown while those
 // load are reported too. A page reports when an element carries
-// data-saba-report, with its generation and route.
+// data-saba-report, with its generation and route. A page is what the reader
+// opened: a page a layout opens in place starts a new count, as a document does.
 const REPORTS_PER_PAGE = 8;
 const reported = new Set();
 
@@ -24,6 +25,10 @@ function sendReport(kind, error) {
   } catch {
     // Reporting never adds an error of its own.
   }
+}
+
+export function countReportsAgain() {
+  reported.clear();
 }
 
 addEventListener("error", event => sendReport("error", event.error ?? event.message));

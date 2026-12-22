@@ -18,6 +18,9 @@ import "core:sync"
 import "core:thread"
 import compress "shared:async/compress"
 
+// Where a mount that names no prefix answers.
+DEFAULT_ASSET_PREFIX :: "/assets/"
+
 // Configured mounts own their URL prefix. Development reads current files so
 // edits and additions work with hot reload; production serves only preloaded data.
 serve_assets :: proc(request: ^Request, caches: []Asset_Cache, development := false) -> (Response, bool) {
@@ -1068,7 +1071,7 @@ preload_mount :: proc(
 	}
 	prefix := mount.prefix
 	if prefix == "" {
-		prefix = "/assets/"
+		prefix = DEFAULT_ASSET_PREFIX
 	}
 	if len(prefix) < 3 ||
 	   !strings.has_prefix(prefix, "/") ||

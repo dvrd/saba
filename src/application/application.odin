@@ -117,7 +117,8 @@ serve :: proc(config: Config) -> (ok: bool) {
 	return core.serve(server)
 }
 
-// The handler's own routes are never prefetched as pages. Pages import the
+// The handler's own routes are never prefetched as pages, and neither they nor
+// the asset mounts open in a layout. Pages import the
 // application's actions from "saba/actions".
 page_mount :: proc(config: Config, allocator: mem.Allocator) -> pages_api.Page_Mount {
 	mount := config.pages
@@ -127,6 +128,15 @@ page_mount :: proc(config: Config, allocator: mem.Allocator) -> pages_api.Page_M
 		copy(excluded, config.handler_routes)
 		copy(excluded[len(config.handler_routes):], mount.templates.prefetch_exclude)
 		mount.templates.prefetch_exclude = excluded
+	}
+	if len(mount.templates.layouts) > 0 {
+		reserved := make([dynamic]string, allocator)
+		append(&reserved, ..mount.templates.reserved_paths)
+		append(&reserved, ..config.handler_routes)
+		for asset in config.assets {
+			append(&reserved, asset.prefix if asset.prefix != "" else assets_api.DEFAULT_ASSET_PREFIX)
+		}
+		mount.templates.reserved_paths = reserved[:]
 	}
 	return mount
 }

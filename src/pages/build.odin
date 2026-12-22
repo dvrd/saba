@@ -8,7 +8,6 @@ import "core:crypto"
 import "core:crypto/sha2"
 import "core:encoding/base64"
 import "core:encoding/endian"
-import "core:encoding/json"
 import "core:fmt"
 import "core:log"
 import "core:mem"
@@ -50,6 +49,9 @@ Page_Host :: enum {
 Compiled_Page :: struct {
 	// Example: /items/[id]. A literal route such as /items/new takes precedence.
 	path:       string,
+	// The layout this page shows in, by its name in Template_Build.layouts,
+	// or "" for none. The layout is attached to its own host, so host is unset.
+	layout:     string,
 	variants:   []Template_Variant, // first is the default
 	// Both hooks receive data, as a core handler does.
 	language:   proc(data: rawptr, request: ^Request) -> string,
@@ -116,6 +118,13 @@ HEAD_MAX_BYTES :: 64 * 1024
 
 Template_Build :: struct {
 	pages:               []Compiled_Page,
+	// The layouts compiled and legacy pages name. A link between two pages of
+	// one layout opens in place: only the page is replaced.
+	layouts:             []Page_Layout,
+	// Paths no page answers, so a link to one is never opened in a layout: an
+	// exact path, or a prefix ending in /. The application adds its
+	// handler_routes and its asset mounts.
+	reserved_paths:      []string,
 	// The module pages import as "saba/actions". The application sets it from
 	// its actions (see actions.client_module); empty exports nothing, so an
 	// import of any action fails the build.
@@ -177,6 +186,8 @@ Compiled_Document :: struct {
 	variants: map[string]assets.Prepared_Representation,
 	// The URL of the build's prefetch rules; empty without them.
 	speculation_rules: string,
+	// By language, for a page in a layout.
+	placements: map[string]Page_Placement,
 }
 
 Build_Cache :: struct {
@@ -206,6 +217,10 @@ Pending_Document :: struct {
 	start:                  string, // the page's entry module
 	extra:                  []string, // build modules from Compiled_Page.preload
 	urls:                   []string, // preloads outside the build
+	// Of a page in a layout, for its description.
+	layout, title, data:    string,
+	frame:                  int,
+	description:            string,
 }
 
 @(private)
@@ -326,6 +341,15 @@ prepare_templates :: proc(
 	linker.input[ACTIONS_URL] = config.actions_module
 	linker.input["/__saba/template-entry.js"] = BUILD_START
 	linker.input[REPORT_URL] = REPORT
+	if len(config.layouts) > 0 {
+		linker.input[NAVIGATION_URL] = NAVIGATION
+		linker.input[NAVIGATION_TABLE_URL] = "export const table = {};\n"
+	}
+	layouts, layouts_ok := build_layouts(&linker, &input_maps, config, l, allocator)
+	if !layouts_ok {
+		return false
+	}
+	frames := make([dynamic]Page_Frame)
 	recovery_stylesheet := fmt.aprintf(
 		`<link rel="stylesheet" href="%s">`,
 		page_attribute(build_asset_url(prefix, RECOVERY_STYLESHEET_PATH, allocator), allocator),
@@ -359,6 +383,15 @@ prepare_templates :: proc(
 		}
 		if len(page.variants) == 0 {
 			log.errorf("Compiled page %s declares no template variant", page.path)
+			return false
+		}
+		layout, has_layout := layouts[page.layout]
+		if page.layout != "" && !has_layout {
+			log.errorf("Compiled page %s names layout %q, which Template_Build.layouts does not declare", page.path, page.layout)
+			return false
+		}
+		if has_layout && page.host != .Element {
+			log.errorf("Compiled page %s: layout %s places it, so the page names no host", page.path, page.layout)
 			return false
 		}
 		pattern, shape, valid := page_pattern(page.path, allocator)
@@ -423,7 +456,19 @@ prepare_templates :: proc(
 				return false
 			}
 			languages[variant.language] = true
-			head := strings.concatenate({config.head, page.head, variant.head})
+			frame: ^Built_Layout_Variant
+			if has_layout {
+				found: bool
+				frame, found = layout_variant(layout, variant.language)
+				if !found {
+					log.errorf("Layout %s has no variant for language %s of compiled page %s", page.layout, variant.language, page.path)
+					return false
+				}
+				if frame.failed {
+					failed = true
+				}
+			}
+			head := strings.concatenate({config.head, frame.head if frame != nil else "", page.head, variant.head})
 			if len(config.import_map) > 0 && strings.contains(strings.to_lower(head, context.temp_allocator), "importmap") {
 				log.errorf("Compiled page %s (%s): the head holds an import map; use Template_Build.import_map", page.path, variant.language)
 				return false
@@ -439,13 +484,15 @@ prepare_templates :: proc(
 			}
 			data_script := ""
 			if variant.data != "" {
-				if !json.is_valid(transmute([]u8)variant.data, .JSON) {
+				script, valid_data := embedded_json(variant.data, "data-saba-data", allocator)
+				if !valid_data {
 					log.errorf("Compiled page %s (%s): data is not valid JSON", page.path, variant.language)
 					return false
 				}
-				// Valid JSON has < only inside strings, where \u003c means the same.
-				safe, _ := strings.replace_all(variant.data, "<", `\u003c`)
-				data_script = fmt.aprintf(`<script type="application/json" data-saba-data>%s</script>`, safe)
+				data_script = script
+			}
+			if frame != nil {
+				data_script = strings.concatenate({data_script, frame.data_script})
 			}
 			if (variant.source_file == "") == (variant.source == "") {
 				log.errorf(
@@ -493,7 +540,21 @@ prepare_templates :: proc(
 					input_maps[view] = decoded
 				}
 			}
-			linker.input[start] = fmt.aprintf(
+			placement := 0
+			if frame != nil {
+				placement = frame_index(&frames, {page.layout, variant.language, head, false})
+				linker.input[start] = fmt.aprintf(
+					"import {{openPage}} from %s;\nimport {{table}} from %s;\nimport {{__sabaAttach as attachLayout}} from %s;\nimport Page, {{__sabaAttach as attachPage}} from %s;\nopenPage({{generation: %s, route: %s, language: %s, frame: %d, table, attachLayout, attachPage, Page}});",
+					js_literal(NAVIGATION_URL, allocator),
+					js_literal(NAVIGATION_TABLE_URL, allocator),
+					js_literal(frame.view, allocator),
+					js_literal(view, allocator),
+					js_literal(placeholder, allocator),
+					js_literal(pattern, allocator),
+					js_literal(variant.language, allocator),
+					placement,
+				)
+			} else do linker.input[start] = fmt.aprintf(
 				"import {{startPage}} from '/__saba/template-entry.js';\nimport {{__sabaAttach}} from %s;\nstartPage(%s,%s,%s,__sabaAttach);",
 				js_literal(view, allocator),
 				js_literal(placeholder, allocator),
@@ -536,8 +597,13 @@ prepare_templates :: proc(
 				if content_failed(config.isolate_page_failures, &failed) {continue}
 				return false
 			}
+			html := template.html
+			if frame != nil {
+				html = strings.concatenate({frame.html_before, html, frame.html_after})
+			}
+			host := layout.config.host if frame != nil else page.host
 			host_open, host_close := `<body><div id="app" data-saba-host `, `</div>`
-			if page.host == .Body {
+			if host == .Body {
 				// The recovery link is inside body, so body is never announced as busy.
 				host_open, host_close = `<body data-saba-host `, ``
 			}
@@ -557,11 +623,11 @@ prepare_templates :: proc(
 					body = fmt.aprintf(
 						`</head>%sdata-saba-pending%s data-generation="%s" data-route="%s"%s>%s%s<a data-saba-recover href="">%s</a>%s`,
 						host_open,
-						"" if page.host == .Body || no_script_page(template.html) else ` aria-busy="true"`,
+						"" if host == .Body || no_script_page(html) else ` aria-busy="true"`,
 						placeholder,
 						page_attribute(pattern, allocator),
 						"" if config.client_errors.disabled else " data-saba-report",
-						template.html,
+						html,
 						host_close,
 						page_attribute(variant.recovery_label, allocator),
 						data_script,
@@ -570,6 +636,10 @@ prepare_templates :: proc(
 					start = start,
 					extra = extra[:],
 					urls = urls[:],
+					layout = page.layout,
+					title = template.title,
+					data = variant.data,
+					frame = placement,
 				},
 			)
 		}
@@ -580,7 +650,7 @@ prepare_templates :: proc(
 		}
 		configs[pattern] = page
 	}
-	if !add_legacy_pages(cache, &linker, &pending, &configs, &failed_pages, placeholder, config, allocator) {
+	if !add_legacy_pages(cache, &linker, &pending, &configs, &failed_pages, layouts, &frames, placeholder, config, allocator) {
 		return false
 	}
 
@@ -594,6 +664,18 @@ prepare_templates :: proc(
 	prefetched := config.prefetch == .Hover && len(configs) > len(failed_pages)
 	if prefetched {
 		served[SPECULATION_RULES_PATH] = speculation_rules(configs, failed_pages, config.prefetch_exclude, allocator)
+	}
+	routes: []string
+	if len(frames) > 0 {
+		routes = routes_in_order(configs, patterns[:], allocator)
+		if NAVIGATION_TABLE_URL in linker.output {
+			linker.output[NAVIGATION_TABLE_URL] = navigation_table(routes, pending[:], config, allocator)
+		}
+		if prefetched {
+			for _, i in frames {
+				served[layout_rules_path(i, allocator)] = layout_speculation_rules(routes, failed_pages, pending[:], i, config.prefetch_exclude, allocator)
+			}
+		}
 	}
 	kept_maps := make(map[string]string)
 	if len(pending) > 0 {
@@ -652,12 +734,17 @@ prepare_templates :: proc(
 		}
 		for &document in pending {
 			entry := entry_file[document.start]
+			entry_url := build_asset_url(prefix, entry, allocator)
+			preloads := page_preloads(by_key, module_file, linker.mapped, prefix, entry, document.extra, document.urls)
+			if document.layout != "" {
+				document.description = page_description(document, placeholder, entry_url, preloads, allocator)
+			}
 			document.html = fmt.aprintf(
 				`%s%s%s<script type="module" src="%s"%s></script>%s`,
 				document.head,
-				page_preloads(by_key, module_file, linker.mapped, prefix, entry, document.extra, document.urls),
+				preload_tags(preloads),
 				document.body,
-				page_attribute(build_asset_url(prefix, entry, allocator), allocator),
+				page_attribute(entry_url, allocator),
 				document.script_attributes,
 				document.tail,
 			)
@@ -697,6 +784,10 @@ prepare_templates :: proc(
 		hash_text(&hasher, document.language)
 		hash_generation_text(&hasher, document.html, placeholder)
 		total += len(document.html)
+		if document.layout != "" {
+			hash_generation_text(&hasher, document.description, placeholder)
+			total += len(document.description)
+		}
 	}
 	if total > l.max_total_bytes {
 		log.errorf("Compiled pages exceed the limit of %d bytes: %d", l.max_total_bytes, total)
@@ -723,6 +814,7 @@ prepare_templates :: proc(
 			failed            = failed_pages[pattern],
 			variants          = make(map[string]assets.Prepared_Representation),
 			speculation_rules = rules,
+			placements        = make(map[string]Page_Placement),
 		}
 	}
 	// Identity first; the encodings of the whole generation then share threads.
@@ -733,6 +825,13 @@ prepare_templates :: proc(
 			transmute([]u8)html,
 			"text/html; charset=utf-8",
 		)
+		if document.layout != "" {
+			description, _ := strings.replace_all(document.description, placeholder, id)
+			doc.placements[document.language] = {
+				description       = description,
+				speculation_rules = fmt.aprintf("%s%s%s", BUILD_PATH, id, layout_rules_path(document.frame, allocator)) if prefetched else "",
+			}
+		}
 	}
 	for key in keys {
 		source, _ := strings.replace_all(served[key], placeholder, id)
@@ -781,10 +880,15 @@ add_legacy_pages :: proc(
 	pending: ^[dynamic]Pending_Document,
 	configs: ^map[string]Compiled_Page,
 	failed_pages: ^map[string]bool,
+	layouts: map[string]Built_Layout,
+	frames: ^[dynamic]Page_Frame,
 	placeholder: string,
 	config: Template_Build,
 	allocator: mem.Allocator,
 ) -> bool {
+	if len(cache.modules) == 0 {
+		return true
+	}
 	routes := make([dynamic]string, 0, len(cache.modules), allocator)
 	for route in cache.modules {
 		append(&routes, route)
@@ -795,6 +899,23 @@ add_legacy_pages :: proc(
 	head_end := strings.index(strings.to_lower(cache.shell, context.temp_allocator), "</head>")
 	if head_end < 0 || head_end > at {
 		head_end = at
+	}
+	layout, has_layout := layouts[cache.mount.layout]
+	if cache.mount.layout != "" && !has_layout {
+		log.errorf("Pages name layout %q, which Template_Build.layouts does not declare", cache.mount.layout)
+		return false
+	}
+	head := cache.shell[:head_end]
+	before_entry := cache.shell[head_end:at]
+	frame: ^Built_Layout_Variant
+	if has_layout {
+		frame, _ = layout_variant(layout, LEGACY_LANGUAGE)
+		if layout.config.host != .Element {
+			log.errorf("Layout %s attaches to body, but the pages of a shell mount in #app", cache.mount.layout)
+			return false
+		}
+		head = strings.concatenate({head, frame.head})
+		before_entry = strings.concatenate({before_entry, frame.data_script})
 	}
 	for route, n in routes {
 		if route in configs {
@@ -809,10 +930,24 @@ add_legacy_pages :: proc(
 			js_literal(modules.PAGE_ENTRY_URL, allocator),
 			js_literal(module, allocator),
 		)
+		placement := 0
+		if has_layout {
+			placement = frame_index(frames, {cache.mount.layout, LEGACY_LANGUAGE, head, true})
+			linker.input[start] = fmt.aprintf(
+				"import {{openPage}} from %s;\nimport {{table}} from %s;\nimport Layout from %s;\nimport * as page from %s;\nopenPage({{legacy: true, generation: %s, route: %s, language: \"\", frame: %d, table, Layout, Page: page.default, title: page.title}});",
+				js_literal(NAVIGATION_URL, allocator),
+				js_literal(NAVIGATION_TABLE_URL, allocator),
+				js_literal(frame.view, allocator),
+				js_literal(module, allocator),
+				js_literal(placeholder, allocator),
+				js_literal(route, allocator),
+				placement,
+			)
+		}
 		variants := make([]Template_Variant, 1, allocator)
 		variants[0] = {language = LEGACY_LANGUAGE}
 		configs[route] = {path = route, variants = variants}
-		if !link_module(linker, start) {
+		if (has_layout && frame.failed) || !link_module(linker, start) {
 			log.errorf("Could not link page %s (%s)%s", route, module, ISOLATED_SUFFIX if config.isolate_page_failures else "")
 			if !config.isolate_page_failures {
 				return false
@@ -826,8 +961,8 @@ add_legacy_pages :: proc(
 			Pending_Document {
 				pattern = route,
 				language = LEGACY_LANGUAGE,
-				head = cache.shell[:head_end],
-				body = cache.shell[head_end:at],
+				head = head,
+				body = before_entry,
 				tail = cache.shell[at + len(marker):],
 				script_attributes = fmt.aprintf(
 					` data-saba-page data-generation="%s" data-route="%s"%s`,
@@ -836,6 +971,8 @@ add_legacy_pages :: proc(
 					"" if config.client_errors.disabled else " data-saba-report",
 				),
 				start = start,
+				layout = cache.mount.layout,
+				frame = placement,
 			},
 		)
 	}
@@ -914,17 +1051,17 @@ page_preloads :: proc(
 	mapped: map[string][]string,
 	prefix, entry: string,
 	extra, urls: []string,
-) -> string {
+) -> []string {
 	visited := make(map[string]bool, context.temp_allocator)
 	order := make([dynamic]string, context.temp_allocator)
-	tags := strings.builder_make()
+	preloads := make([dynamic]string)
 	linked := make(map[string]bool, context.temp_allocator)
-	link :: proc(tags: ^strings.Builder, linked: ^map[string]bool, url: string) {
+	link :: proc(preloads: ^[dynamic]string, linked: ^map[string]bool, url: string) {
 		if url in linked {
 			return
 		}
 		linked[url] = true
-		fmt.sbprintf(tags, `<link rel="modulepreload" href="%s">`, page_attribute(url, context.temp_allocator))
+		append(preloads, url)
 	}
 	visit :: proc(files: map[string]^Bundled_File, visited: ^map[string]bool, order: ^[dynamic]string, key: string) {
 		if key in visited^ {
@@ -945,19 +1082,27 @@ page_preloads :: proc(
 		}
 	}
 	for key in order[1:] {
-		link(&tags, &linked, build_asset_url(prefix, key, context.temp_allocator))
+		link(&preloads, &linked, build_asset_url(prefix, key, context.allocator))
 	}
 	for key in order {
 		if file, found := files[key]; found {
 			for module in file.modules {
 				for url in mapped[module] {
-					link(&tags, &linked, url)
+					link(&preloads, &linked, url)
 				}
 			}
 		}
 	}
 	for url in urls {
-		link(&tags, &linked, url)
+		link(&preloads, &linked, url)
+	}
+	return preloads[:]
+}
+
+preload_tags :: proc(urls: []string) -> string {
+	tags := strings.builder_make()
+	for url in urls {
+		fmt.sbprintf(&tags, `<link rel="modulepreload" href="%s">`, page_attribute(url, context.temp_allocator))
 	}
 	return strings.to_string(tags)
 }
@@ -1078,7 +1223,7 @@ head_ok :: proc(head: string) -> bool {
 }
 
 build_content_type :: proc(key: string) -> string {
-	if key == SPECULATION_RULES_PATH {
+	if key == SPECULATION_RULES_PATH || strings.has_prefix(key, "/__saba/speculation-rules-") {
 		return "application/speculationrules+json"
 	}
 	if module_script(key) {
@@ -1149,38 +1294,41 @@ serve_document :: proc(request: ^Request, doc: Compiled_Document, development :=
 		// routes must instead declare their selectors at build time.
 		vary = "*"
 	}
+	placement, placed := doc.placements[lang]
+	if placed {
+		// The same address also answers moves within the layout.
+		if vary != "*" {
+			vary = NAVIGATE_HEADER if vary == "" else fmt.aprintf("%s, %s", vary, NAVIGATE_HEADER, allocator = request.allocator)
+		}
+		if request.method == .GET && core.header_value(request, NAVIGATE_HEADER) != "" {
+			return serve_description(request, doc, placement.description, vary)
+		}
+	}
+	rules := placement.speculation_rules if placed else doc.speculation_rules
 	if development {
 		// The application inserts its reload client before core content coding.
 		rep = {body = rep.body, content_type = rep.content_type}
 	}
 	if doc.config.starts == nil {
-		return with_speculation_rules(request, doc, assets.prepared_representation_response(request, &rep, policy, vary))
+		return with_speculation_rules(request, rules, assets.prepared_representation_response(request, &rep, policy, vary))
 	}
 	if vary != "*" {
 		vary = "Sec-CH-UA" if vary == "" else fmt.aprintf("%s, Sec-CH-UA", vary, allocator = request.allocator)
 	}
-	response := with_speculation_rules(request, doc, assets.prepared_representation_response(request, &rep, policy, vary))
+	response := with_speculation_rules(request, rules, assets.prepared_representation_response(request, &rep, policy, vary))
 	if response.status != .OK || core.header_value(request, "sec-ch-ua") == "" {
 		return response
 	}
 	link := strings.builder_make(request.allocator)
-	count := 0
-	for url in doc.config.starts(doc.config.data, request) {
-		if !start_url_ok(url) {
-			log.warnf("Page %s: start %q is not a same-origin path; it is not preloaded", doc.config.path, url)
-			continue
-		}
-		if count == STARTS_MAX {
-			break
-		}
-		if count > 0 {
+	starts := page_starts(request, doc)
+	if len(starts) == 0 {
+		return response
+	}
+	for url, i in starts {
+		if i > 0 {
 			strings.write_string(&link, ", ")
 		}
 		fmt.sbprintf(&link, "<%s>; rel=preload; as=fetch; crossorigin", url)
-		count += 1
-	}
-	if count == 0 {
-		return response
 	}
 	headers := make([]core.Header, len(response.headers) + 1, request.allocator)
 	copy(headers, response.headers)
@@ -1189,14 +1337,33 @@ serve_document :: proc(request: ^Request, doc: Compiled_Document, development :=
 	return response
 }
 
-with_speculation_rules :: proc(request: ^Request, doc: Compiled_Document, response: Response) -> Response {
-	if doc.speculation_rules == "" || response.status != .OK {
+// The page's starts for a request, less any that is not a same-origin path.
+page_starts :: proc(request: ^Request, doc: Compiled_Document) -> []string {
+	if doc.config.starts == nil {
+		return nil
+	}
+	starts := make([dynamic]string, request.allocator)
+	for url in doc.config.starts(doc.config.data, request) {
+		if !start_url_ok(url) {
+			log.warnf("Page %s: start %q is not a same-origin path; it is not preloaded", doc.config.path, url)
+			continue
+		}
+		if len(starts) == STARTS_MAX {
+			break
+		}
+		append(&starts, url)
+	}
+	return starts[:]
+}
+
+with_speculation_rules :: proc(request: ^Request, rules: string, response: Response) -> Response {
+	if rules == "" || response.status != .OK {
 		return response
 	}
 	response := response
 	headers := make([]core.Header, len(response.headers) + 1, request.allocator)
 	copy(headers, response.headers)
-	headers[len(response.headers)] = {"Speculation-Rules", fmt.aprintf(`"%s"`, doc.speculation_rules, allocator = request.allocator)}
+	headers[len(response.headers)] = {"Speculation-Rules", fmt.aprintf(`"%s"`, rules, allocator = request.allocator)}
 	response.headers = headers
 	return response
 }
@@ -1216,12 +1383,7 @@ speculation_rules :: proc(
 		}
 	}
 	slice.sort(routes[:])
-	excluded := make([dynamic]string, context.temp_allocator)
-	append(&excluded, "/__saba/*")
-	for path in exclude {
-		escaped := url_pattern_literal(path)
-		append(&excluded, strings.concatenate({escaped, "*"}, context.temp_allocator) if strings.has_suffix(path, "/") else escaped)
-	}
+	excluded := excluded_patterns(exclude)
 	out := strings.builder_make(allocator)
 	write_any :: proc(out: ^strings.Builder, paths: []string) {
 		strings.write_string(out, `{"or":[`)
@@ -1238,9 +1400,20 @@ speculation_rules :: proc(
 	strings.write_string(&out, `{"prefetch":[{"source":"document","where":{"and":[`)
 	write_any(&out, routes[:])
 	strings.write_string(&out, `,{"not":`)
-	write_any(&out, excluded[:])
+	write_any(&out, excluded)
 	strings.write_string(&out, `},{"not":{"selector_matches":"[data-saba-no-prefetch]"}}]},"eagerness":"moderate"}]}`)
 	return strings.to_string(out)
+}
+
+// The path patterns no rule prefetches.
+excluded_patterns :: proc(exclude: []string) -> []string {
+	excluded := make([dynamic]string, context.temp_allocator)
+	append(&excluded, "/__saba/*")
+	for path in exclude {
+		escaped := url_pattern_literal(path)
+		append(&excluded, strings.concatenate({escaped, "*"}, context.temp_allocator) if strings.has_suffix(path, "/") else escaped)
+	}
+	return excluded[:]
 }
 
 url_pattern_literal :: proc(path: string) -> string {

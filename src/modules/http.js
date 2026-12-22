@@ -28,6 +28,38 @@ export function isResult(value) {
 // Used when a call gives no timeoutMs. Pass Infinity to wait without a limit.
 export const DEFAULT_TIMEOUT_MS = 20_000;
 
+// Requests sent ahead of the code that reads them, by URL: a page's starts,
+// asked for while its module still loads. The first plain get() of the URL
+// takes the answer instead of asking again.
+const ahead = new Map();
+
+export function askAhead(url) {
+  const controller = new AbortController();
+  const response = fetch(url, { ...requestInit("GET"), signal: controller.signal });
+  response.catch(() => {}); // the get() that takes it sees the failure
+  ahead.set(new URL(url, location.href).href, { controller, response });
+}
+
+// Lets go of every answer nothing took, so a later get() asks for a new one.
+export function dropAhead() {
+  for (const { controller } of ahead.values()) controller.abort();
+  ahead.clear();
+}
+
+function takeAhead(url, signal) {
+  if (!ahead.size) return null;
+  const key = new URL(url, location.href).href;
+  const sent = ahead.get(key);
+  if (!sent) return null;
+  ahead.delete(key);
+  signal.addEventListener("abort", () => sent.controller.abort(), { once: true });
+  return sent.response;
+}
+
+function requestInit(method, headers = {}) {
+  return { method, credentials: "same-origin", cache: "no-store", headers: { ...headers, Accept: "application/json" } };
+}
+
 export function get(url, options = {}) {
   return send("GET", url, undefined, options);
 }
@@ -43,21 +75,19 @@ export async function send(method, url, body, { signal, timeoutMs = DEFAULT_TIME
   const timer = Number.isFinite(timeoutMs)
     ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)
     : null;
-  const headers = { ...extra, Accept: "application/json" };
+  const init = requestInit(method, extra);
   if (body !== undefined) {
-    headers["Content-Type"] = body instanceof URLSearchParams
+    init.headers["Content-Type"] = body instanceof URLSearchParams
       ? "application/x-www-form-urlencoded"
       : "application/json";
   }
   try {
-    const response = await fetch(url, {
-      method,
-      credentials: "same-origin",
-      cache: "no-store",
-      headers,
+    const taken = method === "GET" && !extra ? takeAhead(url, controller.signal) : null;
+    const response = await (taken ?? fetch(url, {
+      ...init,
       body: body === undefined || body instanceof URLSearchParams ? body : JSON.stringify(body),
       signal: controller.signal,
-    });
+    }));
     const json = response.headers.get("Content-Type")?.includes("application/json");
     let data = null;
     if (json) {

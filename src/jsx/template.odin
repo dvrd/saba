@@ -13,6 +13,8 @@ Page_Template :: struct {
 	supported:                         bool,
 	html, javascript, title, manifest: string,
 	reason:                            string,
+	// Where a page's html goes in a layout's (see compile_layout_template).
+	outlet:                            int,
 }
 
 Template_Function :: struct {
@@ -49,6 +51,13 @@ Template_Build :: struct {
 	actions:                         map[string]string,
 	// The local name of the runtime's FieldError, or "".
 	field_error:                     string,
+	// In a layout, the local name of the runtime's Page, how many <Page />
+	// were written, and where the last one's page goes in html.
+	page:                            string,
+	outlets, outlet:                 int,
+	// How often the import itself writes that name. More means a local
+	// binding shadows it somewhere.
+	page_names:                      int,
 }
 
 // An instance's code is built apart and placed among the declarations later.
@@ -179,6 +188,7 @@ extract_page :: proc(
 	p: ^Emitter,
 	program: ^k.Program,
 	allocator: mem.Allocator,
+	layout := false,
 ) -> (
 	page: Page_Template,
 ) {
@@ -225,6 +235,12 @@ extract_page :: proc(
 				}
 				if named.imported.name == "FieldError" {
 					b.field_error = named.local.name
+				}
+				if layout && named.imported.name == "Page" {
+					b.page = named.local.name
+					declared := make(map[string]int)
+					visit_tree(imp, nil, nil, &declared)
+					b.page_names = declared[b.page]
 				}
 				if named.local.name != named.imported.name || from != JSX_RUNTIME_URL {
 					continue
@@ -298,6 +314,13 @@ extract_page :: proc(
 	if p.error.message != "" {
 		return
 	}
+	if layout && b.outlets != 1 {
+		page.reason = "a layout places its page with one <Page /> from \"saba\", in its own markup and not inside a branch or an imported component"
+		if b.outlets > 1 {
+			page.reason = "a layout has one <Page />, and this one has more"
+		}
+		return
+	}
 	manifest, marshal_error := json.marshal(b.targets[:])
 	if marshal_error != nil {
 		jsx_fail(p, "Could not encode the template targets"); return
@@ -325,6 +348,7 @@ extract_page :: proc(
 		html = strings.clone(strings.to_string(b.html), allocator),
 		title = strings.clone(title, allocator),
 		manifest = strings.clone(string(manifest), allocator),
+		outlet = b.outlet,
 	}
 }
 
@@ -711,6 +735,10 @@ template_child :: proc(b: ^Template_Build, child: k.JSXChild, parent: int, paren
 		return
 	case ^k.JSXElement:
 		name := tag_of(v)
+		if b.page != "" && name == b.page && b.names[name] == b.page_names {
+			page_outlet(b, v, parent)
+			return
+		}
 		if template_position(b, v, parent, parent_tag) {
 			jsx_emit(p, ", ")
 			template_element(b, v, parent)
@@ -927,6 +955,44 @@ form_action :: proc(b: ^Template_Build, el: ^k.JSXElement) -> (string, bool) {
 		return imported, found
 	}
 	return "", false
+}
+
+// <Page /> in a layout: two comments the page's nodes go between. Any page may
+// go there, so it stands where the HTML parser keeps every root a page can
+// have: in a block element, outside a form, a link or a button.
+page_outlet :: proc(b: ^Template_Build, el: ^k.JSXElement, parent: int) {
+	p := b.p
+	p.position = int(el.loc.start)
+	if len(el.opening_element.attributes) > 0 {
+		jsx_fail(p, "<Page /> takes no attributes: it is where the layout's page goes")
+		return
+	}
+	for child in el.children {
+		if text, is_text := child.(^k.JSXText); is_text && strings.trim_space(p.source[text.loc.start:text.loc.end]) == "" {
+			continue
+		}
+		jsx_fail(p, "<Page /> takes no children: it is where the layout's page goes")
+		return
+	}
+	placed := false
+	switch b.targets[parent].tag {
+	case "main", "div", "section", "article", "aside", "header", "footer", "nav":
+		placed = true
+	}
+	for i := parent; i >= 0; i = b.targets[i].parent {
+		switch b.targets[i].tag {
+		case "form", "a", "button":
+			placed = false
+		}
+	}
+	if !placed {
+		jsx_fail(p, "<Page /> goes in a block element such as main or div, outside any form, link or button")
+		return
+	}
+	strings.write_string(&b.html, "<!--saba-page-->")
+	b.outlet = strings.builder_len(b.html)
+	b.outlets += 1
+	strings.write_string(&b.html, "<!--/saba-page-->")
 }
 
 // <FieldError name="title"/> from the runtime, written as the slot it renders

@@ -260,9 +260,10 @@ below.
   timers, and the page before is disposed. Links stay links, so a modified
   press, `target`, `download`, `rel="external"` and a press the page prevented
   are the browser's, and `data-saba-reload` on a link always opens a document.
-  The server decides every move: the request goes to the page's own address
-  with a `Saba-Navigate` header, `authorize`, `language` and `starts` run as
-  for a document, and the answer is a short JSON description, never stored.
+  By default the server decides every move: the request goes to the page's own
+  address with a `Saba-Navigate` header, `authorize`, `language` and `starts`
+  run as for a document, and the answer is a short JSON description, never
+  stored.
   A redirect, a refusal, another build, a module that fails, a page that
   throws as it starts, or no answer in 10 seconds opens the address as a
   document instead. So does a page whose language or head differs from the one
@@ -272,9 +273,51 @@ below.
   `autofocus` element, else the page's first heading, and a polite live region
   says the title. Back and Forward also swap in place and restore the scroll of the
   document and of what scrolls around the page, also after a reload. An entry
-  the page itself pushes at its own path is left to the page. `beforeunload`
-  does not fire on a move, since the document stays: a page with a draft keeps
-  it, or cleans up, in `onCleanup`.
+  the page itself pushes at its own path is left to the page. Saba keeps its
+  own `saba` field beside the page's state in `history.state`, also in the
+  entries the page writes with `pushState` and `replaceState`.
+- **Static hosting.** With `Template_Build.navigation = .Files` the build also
+  writes each description as a file, one per route and language, such as
+  `entry-0-0.json` beside the entry `entry-0-0.mjs`, and the browser reads that
+  instead of the page's address; it takes the captures from the address
+  itself. Any host that serves files can then open pages in place, with no
+  Saba process. An export calls `application.prepare`, copies every entry of
+  `state.pages.build.files` to its own path, and writes the document of each
+  address a reader can open from `state.pages.build.documents`. The host serves the
+  documents at the routes' addresses, without a trailing slash, `.mjs` as
+  `text/javascript`, `.css` as `text/css` and `.json` as `application/json`;
+  the files under `/__saba/build/` never change, so they can be cached for
+  good. Keep the files of the last deploy for the pages still open. A file
+  that is missing, a redirect or an HTML answer opens the document. A file
+  cannot answer for one request, so the build fails, and names the page, when
+  a page in a layout has `authorize`, `language` or `starts`. Pages without a
+  layout are not affected. A Saba server serves such a build as any other and
+  still answers `Saba-Navigate`, though its pages do not ask. What a server
+  adds to a document is not there on a static host: no `Speculation-Rules`, so
+  no prefetch of other documents, and no `/__saba/errors`, so set
+  `client_errors.disabled`.
+- **Holding a move.** `beforeunload` does not fire on a move in place, since
+  the document stays. A page with a draft calls `onLeave(callback)` from
+  `saba` as it is built, like `onCleanup`, and is asked until it is disposed;
+  a layout cannot. The callback returns `true` to go on or `false` to stay, or
+  a promise of either, such as a dialog's. It is asked for a link, and for
+  Back and Forward, whose address changes first and is put back on a refusal,
+  with the entries before and after as they were. Several callbacks are asked
+  in order until one refuses. While one is open, other presses and steps are
+  dropped, `navigating()` is false and no time limit runs. A callback that
+  throws, rejects or answers anything else keeps the page and is reported as
+  an uncaught error. It holds moves in place only: closing the tab, a reload,
+  and any link or step that opens a document ask just `beforeunload`, which
+  Saba does not register. A page that wants both writes both:
+
+  ```jsx
+  onLeave(() => !dirty() || confirm("Discard the draft?"));
+  run(() => {
+    const ask = (event) => { if (dirty()) event.preventDefault(); };
+    addEventListener("beforeunload", ask);
+    return () => removeEventListener("beforeunload", ask);
+  });
+  ```
 - **Page head.** `Template_Build.head`, `Page_Layout.head`,
   `Layout_Variant.head`, `Compiled_Page.head` and `Template_Variant.head` add
   trusted HTML to the document head in that order, after the title and before Saba's module preloads: stylesheets,

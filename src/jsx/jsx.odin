@@ -453,6 +453,21 @@ compile_page_template :: proc(
 	return compile_module(source, file, true, allocator, nil, source_map)
 }
 
+// Compiles a layout as a page is compiled, and finds its one <Page />: html
+// holds <!--saba-page--><!--/saba-page--> there, and outlet is the offset
+// between the two, where a page's html goes. A layout without exactly one
+// <Page /> in markup the build can serve is not supported.
+compile_layout_template :: proc(
+	source, file: string,
+	allocator := context.allocator,
+	source_map: ^Source_Map = nil,
+) -> (
+	Page_Template,
+	JSX_Error,
+) {
+	return compile_module(source, file, true, allocator, nil, source_map, true)
+}
+
 // A source written in TypeScript (see source_language) has its types stripped
 // first; positions in the result, its source map and its diagnostics name the
 // TypeScript source.
@@ -462,14 +477,15 @@ compile_module :: proc(
 	allocator := context.allocator,
 	warnings: ^[dynamic]JSX_Error = nil,
 	source_map: ^Source_Map = nil,
+	layout := false,
 ) -> (
 	Page_Template,
 	JSX_Error,
 ) {
 	if source_language(file) == .TypeScript {
-		return compile_typescript_module(source, file, template, allocator, warnings, source_map)
+		return compile_typescript_module(source, file, template, allocator, warnings, source_map, layout)
 	}
-	return compile_javascript_module(source, file, template, allocator, warnings, source_map)
+	return compile_javascript_module(source, file, template, allocator, warnings, source_map, layout)
 }
 
 compile_javascript_module :: proc(
@@ -478,6 +494,7 @@ compile_javascript_module :: proc(
 	allocator := context.allocator,
 	warnings: ^[dynamic]JSX_Error = nil,
 	source_map: ^Source_Map = nil,
+	layout := false,
 ) -> (
 	Page_Template,
 	JSX_Error,
@@ -574,7 +591,7 @@ compile_javascript_module :: proc(
 	}
 
 	if template {
-		page = extract_page(&p, job.program, allocator)
+		page = extract_page(&p, job.program, allocator, layout)
 		if p.error.message != "" {
 			return {}, p.error
 		}

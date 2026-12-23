@@ -32,6 +32,7 @@ compile_typescript_module :: proc(
 	allocator: mem.Allocator,
 	warnings: ^[dynamic]JSX_Error,
 	source_map: ^Source_Map,
+	layout: bool,
 ) -> (
 	Page_Template,
 	JSX_Error,
@@ -57,6 +58,7 @@ compile_typescript_module :: proc(
 		allocator,
 		&staged if warnings != nil else nil,
 		&inner_map if source_map != nil else nil,
+		layout,
 	)
 	shift := Typed_Positions{stripped, source, records}
 	if err.message != "" {

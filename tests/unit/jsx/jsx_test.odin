@@ -484,6 +484,46 @@ template_unsupported_page_says_why :: proc(t: ^testing.T) {
 	testing.expect(t, page.supported && page.reason == "")
 }
 
+// A layout compiles as a page does, with one place for the page that uses it.
+@(test)
+layout_templates_hold_one_page :: proc(t: ^testing.T) {
+	sources := []string {
+		"import { Page } from 'saba';\nexport default function Desk(props) { return <div class=\"desk\"><nav>{props.data.name}</nav><main><Page /></main></div> }",
+		"import { Page as Body } from \"/__saba/dom.js\";\nfunction Main() { return <main><Body></Body></main> }\nexport default function Desk() { return <div><Main/></div> }",
+	}
+	for source in sources {
+		layout, err := compile_layout_template(source, "desk.jsx", context.temp_allocator)
+		testing.expect_value(t, err.message, "")
+		if !testing.expectf(t, layout.supported, "%s", layout.reason) {
+			continue
+		}
+		testing.expectf(t, strings.has_suffix(layout.html[:layout.outlet], "<!--saba-page-->"), "%s", layout.html)
+		testing.expectf(t, strings.has_prefix(layout.html[layout.outlet:], "<!--/saba-page--></main>"), "%s", layout.html)
+	}
+	Refused :: struct {
+		markup, message: string,
+		reason:          bool,
+	}
+	refused := []Refused {
+		{"<div><main/></div>", "a layout places its page with one <Page />", true},
+		{"<div><Show when={open()}><Page/></Show></div>", "a layout places its page with one <Page />", true},
+		{"<div><main><Page/></main><aside><Page/></aside></div>", "a layout has one <Page />", true},
+		{"<form><div><Page/></div></form>", "<Page /> goes in a block element", false},
+		{"<div><p><Page/></p></div>", "<Page /> goes in a block element", false},
+		{"<main><Page name=\"x\"/></main>", "<Page /> takes no attributes", false},
+		{"<main><Page>text</Page></main>", "<Page /> takes no children", false},
+	}
+	for c in refused {
+		source := fmt.tprintf("import {{ Page, Show }} from 'saba';\nexport default function Desk() {{ return %s }}", c.markup)
+		layout, err := compile_layout_template(source, "desk.jsx", context.temp_allocator)
+		testing.expectf(t, !layout.supported, "%s compiled", c.markup)
+		testing.expectf(t, strings.has_prefix(layout.reason if c.reason else err.message, c.message), "%s: %q %q", c.markup, layout.reason, err.message)
+	}
+	// In a page the name means nothing to the compiler: the runtime refuses it.
+	page, _ := compile_page_template(sources[0], "page.jsx", context.temp_allocator)
+	testing.expect(t, page.supported && !strings.contains(page.html, "saba-page"))
+}
+
 @(test)
 template_preserves_recursive_components_and_html_parser_structure :: proc(t: ^testing.T) {
 	source :: `function Tree(props) { return <b>{props.deep && <Tree/>}</b> }

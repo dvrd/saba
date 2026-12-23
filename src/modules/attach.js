@@ -21,15 +21,42 @@ function owningTarget(node, host) {
   return host;
 }
 
+const commentWalker = (host) => host.ownerDocument.createTreeWalker(host, NodeFilter.SHOW_COMMENT);
+
+// The two comments a layout's page goes between, or null.
+export function findOutlet(host) {
+  const walker = commentWalker(host);
+  let start = null;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.data === "saba-page") start ??= node;
+    else if (start && node.data === "/saba-page" && node.parentNode === start.parentNode) return { start, end: node };
+  }
+  return null;
+}
+
+function between(node, { start, end }) {
+  return Boolean(start.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING &&
+    end.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_PRECEDING);
+}
+
 // Every marked node under the host in document order: the marked elements from
 // a selector and the marked comments from a walk that shows only comments, so
-// a static subtree is crossed natively instead of node by node here.
-function markedNodes(host) {
-  const elements = host.querySelectorAll("[data-saba-node]");
-  const comments = [];
-  const walker = host.ownerDocument.createTreeWalker(host, NodeFilter.SHOW_COMMENT);
+// a static subtree is crossed natively instead of node by node here. A layout
+// and its page are attached apart: the page's nodes are those within its
+// outlet, and the layout's the others.
+function markedNodes(host, within) {
+  let elements = host.querySelectorAll("[data-saba-node]");
+  let comments = [];
+  let outlet = within;
+  const walker = commentWalker(host);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (marked(node)) comments.push(node);
+    else if (!outlet && node.data === "saba-page") outlet = findOutlet(host);
+  }
+  if (outlet) {
+    const mine = (node) => between(node, outlet) === Boolean(within);
+    elements = [...elements].filter(mine);
+    comments = comments.filter(mine);
   }
   const nodes = [];
   let e = 0, c = 0;
@@ -47,11 +74,11 @@ function markedNodes(host) {
 // Validate the browser's parsed DOM and resolve every target before entering
 // any application setup. HTML parsing can insert parents or reparent children.
 // A marked node that is missing, duplicated, misplaced or altered still fails.
-function resolveTargets(host, manifest) {
+function resolveTargets(host, manifest, within) {
   const found = [];
   const instances = new Map();
   let open;
-  for (const node of markedNodes(host)) {
+  for (const node of markedNodes(host, within)) {
     if (open) {
       // Foreign siblings between the boundaries are replaced by the range's
       // first write. The boundaries themselves must still be siblings.
@@ -139,21 +166,25 @@ function activationJournal(host) {
   };
 }
 
+// host is an element, or a layout's outlet ({start, end}) for the page in it.
 export function attach(host, manifest, setup) {
   if (!host || mounted.has(host)) throw new Error("Missing or already active Saba template host.");
-  const resolved = resolveTargets(host, manifest);
+  const within = host.start ? host : undefined;
+  if (within) host = within.start.parentNode;
+  const resolved = resolveTargets(host, manifest, within);
   const journal = activationJournal(host);
   const previous = activation;
+  const key = within ?? host;
   activation = {targets: resolved, journal};
-  mounted.add(host);
+  mounted.add(key);
   try {
-    const release = templateRoot(host, setup, () => enable(host));
+    const release = within ? templateRoot(resolved[0], setup) : templateRoot(host, setup, () => enable(host));
     journal.close();
     return () => {
-      try { release(); } finally { mounted.delete(host); }
+      try { release(); } finally { mounted.delete(key); }
     };
   } catch (error) {
-    mounted.delete(host);
+    mounted.delete(key);
     journal.restore();
     throw error;
   } finally {

@@ -119,3 +119,21 @@ development_keeps_active_and_prior_compiled_generations :: proc(t: ^testing.T) {
 	expired, _ := builtin_response(&state, &req)
 	testing.expect_value(t, expired.status, core.HTTP_Status.Not_Found)
 }
+
+// A link to a path something else answers must not be taken as a page's, even
+// under a catch-all page of the layout.
+@(test)
+a_layout_leaves_the_applications_own_paths_alone :: proc(t: ^testing.T) {
+	config := Config {
+		handler_routes = {"/api/", "/logout"},
+		assets = {{directory = "a"}, {directory = "b", prefix = "/files/"}},
+	}
+	testing.expect_value(t, len(page_mount(config, context.temp_allocator).templates.reserved_paths), 0)
+	config.pages.templates.layouts = {{name = "desk"}}
+	config.pages.templates.reserved_paths = {"/mine"}
+	reserved := page_mount(config, context.temp_allocator).templates.reserved_paths
+	expected := [?]string{"/mine", "/api/", "/logout", "/assets/", "/files/"}
+	if testing.expect_value(t, len(reserved), len(expected)) {
+		for path, i in expected do testing.expect_value(t, reserved[i], path)
+	}
+}

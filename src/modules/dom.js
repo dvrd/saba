@@ -1523,6 +1523,43 @@ export function FieldError(props) {
   return jsx("output", { "data-saba-error": name, "aria-live": "polite" });
 }
 
+// What a layout shares with the pages it shows, made on first use. The page
+// entry (navigation.js) keeps it; a layout reads it through the accessors.
+let place = null;
+export function layoutPlace() {
+  return place ??= {
+    path: signal(location.pathname), params: signal(Object.freeze({})), navigating: signal(false),
+    open: false, outlet: null,
+  };
+}
+
+// Where the reader is: the path of the page shown. In a layout it changes as
+// a page of the same layout opens in place.
+export function currentPath() {
+  return layoutPlace().path();
+}
+
+// Whether a page of the layout is on its way, while the one before still shows.
+export function navigating() {
+  return layoutPlace().navigating();
+}
+
+// Where a layout's page goes: two comments, with the page's nodes between
+// them. A compiled layout's are in the served document, so this runs only for
+// a layout the browser builds.
+export function Page(props) {
+  if (props.children.some((child) => !blank(child))) {
+    throw new TypeError("<Page> takes no children: it is where the layout's page goes.");
+  }
+  if (!place?.open) throw new Error("<Page> belongs in a layout: a component named by Template_Build.layouts.");
+  if (place.outlet) throw new Error("A layout has one <Page>.");
+  const start = document.createComment("saba-page"), end = document.createComment("/saba-page");
+  place.outlet = { start, end };
+  const nodes = document.createDocumentFragment();
+  nodes.append(start, end);
+  return nodes;
+}
+
 // A form's action may be a server action from saba/actions: anything with a
 // url under /__saba/actions/ and a submit(form, submitter) method. The form
 // then posts to that url, and one listener on the document hands its
@@ -2889,6 +2926,13 @@ export function update(target, content) {
   }
 }
 
+// Releases and removes every node between two siblings.
+export function emptyBetween(start, end) {
+  const errors = [];
+  clearRange(start, end, errors);
+  if (errors.length) throw new AggregateError(errors, "Component cleanup failed.");
+}
+
 export function show(element, visible = true) {
   resolveElement(element).hidden = !visible;
 }
@@ -2905,7 +2949,11 @@ export function onCleanup(callback) {
 }
 
 export function mount(parent, Component, properties = {}) {
-  parent = resolveElement(parent);
+  return mountBefore(resolveElement(parent), null, Component, properties);
+}
+
+// mount(), before a node of the parent, or at its end when next is null.
+export function mountBefore(parent, next, Component, properties) {
   markRowsAround(parent);
 
   const content = document.createDocumentFragment();
@@ -2913,7 +2961,8 @@ export function mount(parent, Component, properties = {}) {
 
   const nodes = [...content.childNodes];
 
-  parent.append(content);
+  if (next) next.before(content);
+  else parent.append(content);
   activate(nodes);
 
   let disposed = false;

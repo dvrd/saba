@@ -240,9 +240,44 @@ below.
   With `Compiled_Page.host = .Body` it attaches to body itself, so the page's
   root nodes are body's children. The startup script finds the host by its
   `data-saba-host` attribute.
-- **Page head.** `Template_Build.head`, `Compiled_Page.head` and
-  `Template_Variant.head` add trusted HTML to the document head in that
-  order, after the title and before Saba's module preloads: stylesheets,
+- **Layouts.** `Template_Build.layouts` declares each `Page_Layout{name,
+  variants, host, head}`, and `Compiled_Page.layout`, or `Page_Mount.layout`
+  for the pages of a shell, names the one a page is drawn in. A layout is a
+  component compiled like a page, with one `<Page />` from `saba` where its
+  page goes. That must be in the layout's own markup, in a block element such
+  as `main` or `div`; a layout that holds none, or more than one, fails the
+  build. The document is served whole, with the page inside the layout, so it
+  reads the same without script. The layout has one variant per language of
+  its pages, or one without a language for all of them. It names the host, and
+  its compiled pages leave theirs unset; the shell's pages need the default
+  host. In the layout, `props.params` is the current page's captures and
+  `props.data` the layout variant's own data. `currentPath()` from `saba` is
+  the path shown, for `aria-current`, and `navigating()` is true while the
+  next page loads; both are tracked reads. A page without a layout is served
+  as before.
+- **In-place navigation.** A plain press on an `<a href>` to a page in the
+  same layout swaps only the page: the layout keeps its nodes, state and
+  timers, and the page before is disposed. Links stay links, so a modified
+  press, `target`, `download`, `rel="external"` and a press the page prevented
+  are the browser's, and `data-saba-reload` on a link always opens a document.
+  The server decides every move: the request goes to the page's own address
+  with a `Saba-Navigate` header, `authorize`, `language` and `starts` run as
+  for a document, and the answer is a short JSON description, never stored.
+  A redirect, a refusal, another build, a module that fails, a page that
+  throws as it starts, or no answer in 10 seconds opens the address as a
+  document instead. So does a page whose language or head differs from the one
+  shown, or a shell's page from a compiled one; the build warns when pages of
+  one layout and language have different heads. The address changes as the page
+  starts, the title is the page's, focus goes to the link's fragment, else an
+  `autofocus` element, else the page's first heading, and a polite live region
+  says the title. Back and Forward also swap in place and restore the scroll of the
+  document and of what scrolls around the page, also after a reload. An entry
+  the page itself pushes at its own path is left to the page. `beforeunload`
+  does not fire on a move, since the document stays: a page with a draft keeps
+  it, or cleans up, in `onCleanup`.
+- **Page head.** `Template_Build.head`, `Page_Layout.head`,
+  `Layout_Variant.head`, `Compiled_Page.head` and `Template_Variant.head` add
+  trusted HTML to the document head in that order, after the title and before Saba's module preloads: stylesheets,
   `color-scheme`, a favicon, font preloads, a script that runs before first
   paint. Saba refuses a head that sets title, base, charset, html, head or
   body, or that passes 64 KiB.
@@ -326,19 +361,26 @@ below.
   only as a prefetch, so no page's script runs before the reader opens it.
   `Template_Build.prefetch_exclude` adds paths (a prefix ends in `/`), a
   link with `data-saba-no-prefetch` is skipped, and `prefetch = .Off` sends
-  no rules. Other browsers ignore the header.
+  no rules. Other browsers ignore the header. In a layout, the rules leave out
+  the pages that open in place. For those, in every browser, a pointer that
+  rests on the link, or a press as it starts, asks for the page's description
+  and preloads its modules, under the same exclusions; the move that follows
+  takes that answer.
 - **Page transitions.** The build stylesheet turns on cross-document View
   Transitions, so moving between the build's pages cross-fades where the
   browser supports it, and switches at once under
-  `prefers-reduced-motion: reduce`. `view_transitions = .Off` leaves them to
-  the application's CSS.
+  `prefers-reduced-motion: reduce`. A move in place cross-fades the same way,
+  as a same-document transition. `view_transitions = .Off` leaves the first to
+  the application's CSS and makes a move in place switch at once.
 - **Data starts.** `Compiled_Page.starts(data, request)` returns the
   same-origin paths the page's script will `get()` as it starts, such as
   `/api/users/42`. It runs after `authorize`. A browser that sends `Sec-CH-UA`
   (Chromium and its kin) gets them as a `Link` preload on the document, so the
   data is on its way before the script has loaded, and the page's `get()`
   takes that answer. Firefox and WebKit fetch a preloaded `get()` a second
-  time, so they get no preload and ask from the page as before. The document
+  time, so they get no preload and ask from the page as before. On a move in
+  place every browser asks for them beside the page's module, and the first
+  plain `get()` of each address takes that answer, once. The document
   varies on `Sec-CH-UA`. A start that is not a root-absolute path outside
   `/__saba/`, or that holds a space, `<`, `>`, `"`, `,`, `;`, `#` or `\`, is
   logged and left out; at most 16 are sent.
@@ -399,7 +441,7 @@ below.
   embedded. A release never serves them: they embed the source.
 - **Error reports.** A page sends each uncaught error and unhandled
   rejection to `POST /__saba/errors`, at most eight different ones per page
-  load, including errors thrown while the application's modules load. The
+  shown, whether as a document or in place, including errors thrown while the application's modules load. The
   server reads every stack frame in the current generation's files back to
   the source the application wrote, through the kept maps, and logs the
   report as an error, or hands it to `Template_Build.client_errors.on_report`.

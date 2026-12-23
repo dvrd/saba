@@ -507,6 +507,8 @@ reject :: actions.reject
 Template_Build :: pages.Template_Build
 Page_Host :: pages.Page_Host
 Compiled_Page :: pages.Compiled_Page
+Page_Layout :: pages.Page_Layout
+Layout_Variant :: pages.Layout_Variant
 Template_Variant :: pages.Template_Variant
 prepare_pages :: pages.prepare_pages
 serve_prepared_pages :: pages.serve_prepared_pages

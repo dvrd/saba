@@ -27,6 +27,9 @@ Page_Mount :: struct {
 	files:         []assets.Embedded_File,
 	// Instead of the shell file, its text. Borrowed for the server's lifetime.
 	shell_source:  string,
+	// The layout of these pages, by its name in templates.layouts, or "" for
+	// none. The layout is mounted in #app and each page in the layout.
+	layout:        string,
 }
 
 // Legacy pages are present when a directory or in-memory sources name them.

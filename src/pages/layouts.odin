@@ -250,6 +250,7 @@ navigation_table :: proc(
 	routes: []string,
 	pending: []Pending_Document,
 	config: Template_Build,
+	placeholder: string,
 	allocator: mem.Allocator,
 ) -> string {
 	out := strings.builder_make(allocator)
@@ -270,7 +271,21 @@ navigation_table :: proc(
 				count += 1
 			}
 		}
-		strings.write_string(&out, "]]")
+		strings.write_string(&out, "]")
+		if config.navigation == .Files {
+			// The file that describes the route in each of those frames.
+			strings.write_string(&out, ",[")
+			count = 0
+			for document in pending {
+				if document.pattern == route && document.layout != "" {
+					url := fmt.tprintf("%s%s%s", BUILD_PATH, placeholder, description_path(document, context.temp_allocator))
+					fmt.sbprintf(&out, "%s%s", "," if count > 0 else "", js_literal(url, context.temp_allocator))
+					count += 1
+				}
+			}
+			strings.write_string(&out, "]")
+		}
+		strings.write_string(&out, "]")
 	}
 	strings.write_string(&out, "],")
 	write_list(&out, "reserved", config.reserved_paths)
@@ -294,6 +309,27 @@ routes_in_order :: proc(configs: map[string]Compiled_Page, patterns: []string, a
 	append(&routes, ..patterns)
 	slice.sort_by(routes[literals:], literal_first)
 	return routes[:]
+}
+
+// The hook of a page that only a request can answer, or "".
+@(private)
+request_hook :: proc(page: Compiled_Page) -> string {
+	switch {
+	case page.authorize != nil:
+		return "authorize"
+	case page.language != nil:
+		return "language"
+	case page.starts != nil:
+		return "starts"
+	}
+	return ""
+}
+
+// The build file that describes a page, named as its entry: entry-0-0.json
+// beside entry-0-0.mjs. The browser reads the params from the address.
+@(private)
+description_path :: proc(document: Pending_Document, allocator: mem.Allocator) -> string {
+	return fmt.aprintf("/%s.json", slashpath.name(document.start), allocator = allocator)
 }
 
 // The description of a page, open for the request's params and starts.

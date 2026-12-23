@@ -8,11 +8,20 @@ export default function Desk(props) {
     const timer = setInterval(() => ticks.set(ticks() + 1), 50);
     return () => clearInterval(timer);
   });
+  // A test may name a socket for the layout to hold open.
+  const live = signal(0);
+  run(() => {
+    if (!globalThis.liveAddress) return;
+    const socket = new WebSocket(globalThis.liveAddress);
+    socket.onmessage = (event) => live.set(Number(event.data));
+    return () => socket.close();
+  });
   const current = (path) => (currentPath() === path ? "page" : null);
   return <div class="desk">
     <nav aria-label="Modules">
       <button id="count" onClick={() => count.set(count() + 1)}>{count()}</button>
       <output id="ticks">{ticks()}</output>
+      <output id="live">{live()}</output>
       <output id="busy">{navigating() ? "yes" : "no"}</output>
       <output id="where">{currentPath()}</output>
       <output id="param">{props.params.id ?? "none"}</output>

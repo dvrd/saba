@@ -15,20 +15,24 @@
 //   node tests/browsers/driver.mjs ENGINE layouts ORIGIN [SECONDS [CHROMIUM]]
 //     Moves between the pages of a layout and prints what failed as JSON (see
 //     layouts.mjs and layouts_test.odin).
+//   node tests/browsers/driver.mjs ENGINE static DIRECTORY [SECONDS [CHROMIUM]]
+//     The same for a build exported to DIRECTORY, which the driver serves as
+//     plain files (see static.mjs and static_test.odin).
 //
-// ENGINE is firefox or webkit, or chromium for forms and layouts, with CHROMIUM naming the
+// ENGINE is firefox or webkit, or chromium for forms, layouts and static, with CHROMIUM naming the
 // browser to launch. Exits with 77 and a one-line reason when
 // Playwright or the engine's browser build is not installed.
 // PLAYWRIGHT_PATH can name a Playwright package outside tests/browsers.
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { checkLayouts } from "./layouts.mjs";
+import { checkStatic } from "./static.mjs";
 
 const SKIP = 77;
 const [engine, mode, url, seconds = "30", chromium] = process.argv.slice(2);
-const engines = mode === "forms" || mode === "layouts" ? ["chromium", "firefox", "webkit"] : ["firefox", "webkit"];
-if (!engines.includes(engine) || !["dump", "navigate", "probe", "forms", "layouts"].includes(mode) || (!url && mode !== "probe")) {
-  console.error("usage: driver.mjs firefox|webkit dump|navigate|probe|forms|layouts [URL [SECONDS [CHROMIUM]]]");
+const engines = ["forms", "layouts", "static"].includes(mode) ? ["chromium", "firefox", "webkit"] : ["firefox", "webkit"];
+if (!engines.includes(engine) || !["dump", "navigate", "probe", "forms", "layouts", "static"].includes(mode) || (!url && mode !== "probe")) {
+  console.error("usage: driver.mjs firefox|webkit dump|navigate|probe|forms|layouts|static [URL [SECONDS [CHROMIUM]]]");
   process.exit(2);
 }
 
@@ -75,6 +79,10 @@ try {
   }
   if (mode === "layouts") {
     process.stdout.write(JSON.stringify(await checkLayouts(browser, url, deadline)));
+    await close(0);
+  }
+  if (mode === "static") {
+    process.stdout.write(JSON.stringify(await checkStatic(browser, url, deadline)));
     await close(0);
   }
   const page = await browser.newPage();

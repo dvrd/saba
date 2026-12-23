@@ -112,6 +112,15 @@ View_Transitions :: enum {
 	Off, // the application's own CSS decides
 }
 
+// Where a move in a layout reads the description of the page it opens.
+Navigation :: enum {
+	// From the page's own route, which runs authorize, language and starts.
+	Server,
+	// From a build file, so the documents and the build files can be served by
+	// any static host. A page in a layout may then have none of the three.
+	Files,
+}
+
 // Saba writes these itself; an application head may not.
 HEAD_REFUSED :: [?]string{"<title", "<base", "<meta charset", "<html", "</head", "<body"}
 HEAD_MAX_BYTES :: 64 * 1024
@@ -177,6 +186,9 @@ Template_Build :: struct {
 	// Navigations between the build's pages cross-fade (cross-document View
 	// Transitions), except under prefers-reduced-motion.
 	view_transitions:    View_Transitions,
+	// What describes a page to a move in its layout: the running server, or a
+	// file of the build for each route and language.
+	navigation:          Navigation,
 }
 
 Compiled_Document :: struct {
@@ -393,6 +405,12 @@ prepare_templates :: proc(
 		if has_layout && page.host != .Element {
 			log.errorf("Compiled page %s: layout %s places it, so the page names no host", page.path, page.layout)
 			return false
+		}
+		if has_layout && config.navigation == .Files {
+			if hook := request_hook(page); hook != "" {
+				log.errorf("Compiled page %s: %s needs a request, and with navigation = .Files a move in layout %s makes none", page.path, hook, page.layout)
+				return false
+			}
 		}
 		pattern, shape, valid := page_pattern(page.path, allocator)
 		if !valid {
@@ -669,7 +687,7 @@ prepare_templates :: proc(
 	if len(frames) > 0 {
 		routes = routes_in_order(configs, patterns[:], allocator)
 		if NAVIGATION_TABLE_URL in linker.output {
-			linker.output[NAVIGATION_TABLE_URL] = navigation_table(routes, pending[:], config, allocator)
+			linker.output[NAVIGATION_TABLE_URL] = navigation_table(routes, pending[:], config, placeholder, allocator)
 		}
 		if prefetched {
 			for _, i in frames {
@@ -738,6 +756,9 @@ prepare_templates :: proc(
 			preloads := page_preloads(by_key, module_file, linker.mapped, prefix, entry, document.extra, document.urls)
 			if document.layout != "" {
 				document.description = page_description(document, placeholder, entry_url, preloads, allocator)
+				if config.navigation == .Files {
+					served[description_path(document, allocator)] = strings.concatenate({document.description, "}"})
+				}
 			}
 			document.html = fmt.aprintf(
 				`%s%s%s<script type="module" src="%s"%s></script>%s`,

@@ -360,3 +360,207 @@ a_page_without_a_layout_is_as_before :: proc(t: ^testing.T) {
 		testing.expectf(t, !strings.contains(string(file.body), "Saba-Navigate"), "%s holds the navigation runtime", path)
 	}
 }
+
+// The text of the build file that holds the navigation table.
+navigation_table_file :: proc(cache: pages.Page_Cache) -> string {
+	for path, file in cache.build.files {
+		if strings.has_suffix(path, ".mjs") && strings.contains(string(file.body), "/items/:id") && strings.contains(string(file.body), "reserved") {
+			return string(file.body)
+		}
+	}
+	return ""
+}
+
+description_files :: proc(cache: pages.Page_Cache) -> int {
+	count := 0
+	for path in cache.build.files {
+		count += 1 if strings.has_suffix(path, ".json") && !strings.contains(path, "speculation-rules") else 0
+	}
+	return count
+}
+
+// The option's default is the running server: the same build as without it,
+// with no file of a description and none named in the table.
+@(test)
+navigation_asks_the_server_by_default :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	mount := desk_mount(allocator)
+	unset, unset_ok := pages.prepare_pages(mount, false, allocator, nil)
+	mount.templates.navigation = .Server
+	server, server_ok := pages.prepare_pages(mount, false, allocator, nil)
+	mount.templates.navigation = .Files
+	files, files_ok := pages.prepare_pages(mount, false, allocator, nil)
+	if !testing.expect(t, unset_ok && server_ok && files_ok) {
+		return
+	}
+	testing.expect_value(t, unset.build.id, server.build.id)
+	testing.expect(t, files.build.id != server.build.id)
+	testing.expect_value(t, description_files(server), 0)
+	table := navigation_table_file(server)
+	testing.expect(t, table != "" && !strings.contains(table, "-0.json"), "the default table names description files")
+	testing.expect_value(t, len(files.build.files), len(server.build.files) + 3)
+}
+
+// With .Files each route and language has a file that says what the server
+// would, less the request's own params and starts, and the table names it.
+@(test)
+descriptions_are_build_files :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	mount := desk_mount(allocator)
+	mount.templates.navigation = .Files
+	item := &mount.templates.pages[1]
+	spanish := layout_variants("Pieza", allocator)[0]
+	spanish.language = "es"
+	spanish.data = `{"save":"guardar"}`
+	item.variants = slice.concatenate([][]pages.Template_Variant{item.variants, {spanish}}, allocator)
+	cache, ok := pages.prepare_pages(mount, false, allocator, nil)
+	if !testing.expect(t, ok) {
+		return
+	}
+	testing.expect_value(t, description_files(cache), 4)
+	table := navigation_table_file(cache)
+	titles := make(map[string]Description, allocator)
+	for path, file in cache.build.files {
+		if !strings.has_suffix(path, ".json") || strings.contains(path, "speculation-rules") {
+			continue
+		}
+		testing.expectf(t, strings.has_prefix(path, fmt.tprintf("/__saba/build/%s/", cache.build.id)), "%s is outside the generation", path)
+		testing.expectf(t, strings.contains(table, path), "the table does not name %s", path)
+		request := core.Request{method = .GET, path = path, allocator = allocator}
+		reply, matched := pages.serve_build_asset(&request, cache)
+		testing.expect(t, matched && reply.status == .OK)
+		testing.expect_value(t, field(reply, "Content-Type"), "application/json")
+		testing.expect(t, strings.contains(field(reply, "Cache-Control"), "immutable"))
+		page: Description
+		testing.expectf(t, json.unmarshal(file.body, &page, allocator = allocator) == nil, "%s", string(file.body))
+		titles[page.title] = page
+	}
+	for title in ([]string{"Home", "Item", "Pieza", "Docs"}) {
+		testing.expectf(t, title in titles, "%s has no file", title)
+	}
+	english, other := titles["Item"], titles["Pieza"]
+	testing.expect(t, english.generation == cache.build.id && english.layout == "desk" && english.route == "/items/:id" && english.language == "en")
+	testing.expect(t, other.language == "es" && other.frame != english.frame && other.route == english.route)
+	testing.expect_value(t, other.data.(json.Object)["save"].(json.String), "guardar")
+	testing.expect(t, english.entry in cache.build.files && len(english.preload) > 0)
+	// The server, which has the request, says the same and fills in the rest.
+	served := describe(t, cache, "/items/7", allocator)
+	testing.expect(t, served.entry == english.entry && served.frame == english.frame && slice.equal(served.preload, english.preload))
+	testing.expect(t, served.params["id"] == "7" && len(english.params) == 0)
+
+	// A description is part of the generation's name.
+	item.variants[1].data = `{"save":"grabar"}`
+	changed, changed_ok := pages.prepare_pages(mount, false, allocator, nil)
+	testing.expect(t, changed_ok && changed.build.id != cache.build.id)
+	again, again_ok := pages.prepare_pages(mount, false, allocator, nil)
+	testing.expect(t, again_ok && changed.build.id == again.build.id)
+}
+
+// What only a request can answer has no file, so the build names the page. A
+// page outside every layout is a document either way and keeps its hooks.
+@(test)
+description_files_refuse_what_needs_a_request :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	captured: Captured_Log
+	captured.text = strings.builder_make(allocator)
+	outer := context.logger
+	hooks := []struct {
+		name: string,
+		set:  proc(page: ^pages.Compiled_Page),
+	} {
+		{"authorize", proc(page: ^pages.Compiled_Page) {
+				page.authorize = proc(_: rawptr, _: ^core.Request) -> (core.Response, bool) {return {}, true}
+			}},
+		{"language", proc(page: ^pages.Compiled_Page) {
+				page.language = proc(_: rawptr, _: ^core.Request) -> string {return "en"}
+			}},
+		{"starts", proc(page: ^pages.Compiled_Page) {
+				page.starts = proc(_: rawptr, _: ^core.Request) -> []string {return nil}
+			}},
+	}
+	for hook in hooks {
+		mount := desk_mount(allocator)
+		mount.templates.navigation = .Files
+		// It is a fault of the configuration, which isolation does not hide.
+		mount.templates.isolate_page_failures = true
+		hook.set(&mount.templates.pages[1])
+		before := strings.builder_len(captured.text)
+		context.logger = capture_logger(&captured)
+		_, ok := pages.prepare_pages(mount, false, allocator, nil)
+		context.logger = outer
+		text := strings.to_string(captured.text)[before:]
+		reason := fmt.tprintf("Compiled page /items/[id]: %s needs a request", hook.name)
+		testing.expectf(t, !ok && strings.contains(text, reason), "expected %q in %q", reason, text)
+
+		mount = desk_mount(allocator)
+		mount.templates.navigation = .Files
+		hook.set(&mount.templates.pages[2])
+		cache, outside := pages.prepare_pages(mount, false, allocator, nil)
+		testing.expectf(t, outside, "%s was refused outside a layout", hook.name)
+		testing.expect_value(t, description_files(cache), 3)
+	}
+}
+
+// Without a page in a layout there is nothing to describe, and the option
+// changes no byte. A page that failed to build has no file.
+@(test)
+description_files_are_only_for_built_pages_of_a_layout :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	mount := desk_mount(allocator)
+	for &page in mount.templates.pages {
+		page.layout = ""
+	}
+	server, server_ok := pages.prepare_pages(mount, false, allocator, nil)
+	mount.templates.navigation = .Files
+	files, files_ok := pages.prepare_pages(mount, false, allocator, nil)
+	testing.expect(t, server_ok && files_ok && server.build.id == files.build.id)
+
+	mount = desk_mount(allocator)
+	mount.templates.navigation = .Files
+	mount.templates.isolate_page_failures = true
+	mount.templates.pages[1].variants[0].source = "export default function Broken() { return <p> }"
+	outer := context.logger
+	context.logger = log.nil_logger()
+	broken, broken_ok := pages.prepare_pages(mount, false, allocator, nil)
+	context.logger = outer
+	testing.expect(t, broken_ok)
+	testing.expect_value(t, description_files(broken), 2)
+}
+
+// A shell's pages have files too, without a title: the module names it.
+@(test)
+legacy_pages_have_description_files :: proc(t: ^testing.T) {
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena)
+	defer mem.dynamic_arena_destroy(&arena)
+	allocator := mem.dynamic_arena_allocator(&arena)
+	mount := pages.Page_Mount {
+		files         = {{"index.jsx", transmute([]u8)layout_page("Home")}, {"items/[id].jsx", transmute([]u8)layout_page("Item")}},
+		module_prefix = "/m/",
+		shell_source  = `<!doctype html><html><head><title>x</title></head><body><div id="app"></div><!--saba:page--></body></html>`,
+		layout        = "desk",
+		templates     = {layouts = desk_mount(allocator).templates.layouts, navigation = .Files},
+	}
+	cache, ok := legacy_build(mount, false, allocator)
+	if !testing.expect(t, ok) {
+		return
+	}
+	testing.expect_value(t, description_files(cache), 2)
+	table := navigation_table_file(cache)
+	for name in ([]string{"legacy-0.json", "legacy-1.json"}) {
+		path := fmt.tprintf("/__saba/build/%s/%s", cache.build.id, name)
+		testing.expectf(t, path in cache.build.files && strings.contains(table, path), "%s is missing", path)
+	}
+}

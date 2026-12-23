@@ -65,7 +65,7 @@ test('a modified, secondary or prevented press stays the browser\'s', async () =
 });
 
 // A started layout on "/", with every request and script held by the test.
-async function started({ script = () => {} } = {}) {
+async function started({ script = () => {}, table: routes = table } = {}) {
   const events = pageEvents();
   const listeners = new Map();
   class Node { static ELEMENT_NODE = 1; static TEXT_NODE = 3; static DOCUMENT_POSITION_FOLLOWING = 4; }
@@ -113,7 +113,7 @@ async function started({ script = () => {} } = {}) {
     return Object.assign(new Node(), { nodeType: 8, childNodes: [], remove() {} });
   };
   world.entry = (route, name) => ({
-    generation: 'g1', route, language: 'en', frame: 0, table, Page: page(name),
+    generation: 'g1', route, language: 'en', frame: 0, table: routes, Page: page(name),
     attachLayout: () => () => {}, attachPage: () => () => world.shown.push('home left'),
   });
   world.openPage = navigation.openPage;
@@ -264,4 +264,70 @@ test('get() takes an answer asked for ahead of it, once', async () => {
   await own;
   http.dropAhead();
   assert.equal(sent[3].init.signal.aborted, true);
+});
+
+// A build of files: the table names the file for each frame of a route.
+const file = (name) => `/__saba/build/g1/${name}.json`;
+const fileTable = {
+  ...table,
+  routes: [
+    ['/', [0], [file('home')]], ['/items/new', [], []], ['/items/:id', [1, 0], [file('item-es'), file('item')]],
+    ['/docs/*rest', [0], [file('docs')]], ['/all/*rest?', [0], [file('all')]],
+  ],
+  reserved: ['/docs/api/'],
+};
+const fileDescription = (fields = {}) => {
+  const { params, starts, ...rest } = description(fields);
+  return rest;
+};
+
+test('a build of files reads the description of the route in the shown frame', async () => {
+  const world = await started({ table: fileTable });
+  world.press('/items/7?tab=2#part');
+  assert.equal(world.sent[0].url, file('item'));
+  assert.equal(world.sent[0].init.headers['Saba-Navigate'], undefined);
+  assert.equal(world.sent[0].init.cache, undefined, 'an immutable file may come from the cache');
+  assert.equal(world.sent[0].init.redirect, 'manual');
+  // As a plain static host types it.
+  world.sent[0].resolve(new Response(JSON.stringify(fileDescription()), { headers: { 'Content-Type': 'application/json' } }));
+  await tick(5);
+  let props;
+  world.openPage({ ...world.entry('/items/:id', 'item'), Page: (given) => { props = given; return Object.assign(new Node(), { nodeType: 8, childNodes: [], remove() {} }); } });
+  world.scripts[0].onload();
+  await tick(5);
+  assert.deepEqual({ ...props.params }, { id: '7' });
+  assert.ok(Object.isFrozen(props.params));
+  assert.deepEqual([world.pushed, world.assigned, world.sent.length], [['https://app.test/items/7?tab=2#part'], [], 1]);
+});
+
+test('params read from the address are the ones the server sends', async () => {
+  globalThis.location = new URL('https://app.test/');
+  const { routeParams } = await load('template-entry.js');
+  // The same addresses are asked of a server and of files in tests/browser.
+  for (const [route, path, params] of [
+    ['/items/:id', '/items/a%20b', { id: 'a b' }], ['/items/:id', '/items/caf%C3%A9', { id: 'caf\u00e9' }],
+    ['/items/:id', '/items/50%25', { id: '50%' }], ['/items/:id', '/items/a+b', { id: 'a+b' }],
+    ['/docs/*rest', '/docs/guide/a%20b', { rest: 'guide/a b' }], ['/all/*rest?', '/all', { rest: '' }],
+    ['/all/*rest?', '/all/x/y', { rest: 'x/y' }],
+  ]) assert.deepEqual({ ...routeParams(route, path) }, params, path);
+  for (const [route, path] of [['/items/:id', '/items/a%2Fb'], ['/items/:id', '/items/7/'], ['/docs/*rest', '/docs'], ['/docs/*rest', '/docs/a//b']]) {
+    assert.equal(routeParams(route, path), null, path);
+  }
+});
+
+test('a missing file, a redirect or a page of HTML opens the document', async () => {
+  const cases = {
+    'a retired generation': (r) => r.resolve(new Response('Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } })),
+    'an expired sign-in': (r) => r.resolve({ ok: false, type: 'opaqueredirect', headers: new Headers(), body: null }),
+    'the fallback page of a host': (r) => r.resolve(new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } })),
+    'another build': (r) => r.resolve(answer(fileDescription({ generation: 'g2' }))),
+    'null': (r) => r.resolve(answer(null)),
+  };
+  for (const [name, settle] of Object.entries(cases)) {
+    const world = await started({ table: fileTable });
+    world.press('/items/7');
+    settle(world.sent[0]);
+    await tick(5);
+    assert.deepEqual([world.assigned, world.pushed, world.shown], [['https://app.test/items/7'], [], []], name);
+  }
 });

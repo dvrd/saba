@@ -1,8 +1,10 @@
 // A page in a layout: the document's first page is attached or mounted with
 // its layout, and a press on a link to another page of the same layout then
 // replaces only the page. The server decides every move: it is asked for the
-// page's description with the route's own checks, and whenever anything is not
-// as expected the browser opens the address as a document instead.
+// page's description with the route's own checks. A build with navigation =
+// .Files wrote the descriptions as files instead, for a host that only serves
+// files. Whenever anything is not as expected the browser opens the address as
+// a document.
 import { countReportsAgain } from "/__saba/report.js";
 import { batch, emptyBetween, layoutPlace, mount, mountBefore } from "/__saba/dom.js";
 import { findOutlet } from "/__saba/attach.js";
@@ -159,15 +161,22 @@ export function opensInPlace(link, table = session.table, frame = session.frame)
 
 const covers = (prefix, path) => prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix;
 
-// The frames of the page route that answers a path, chosen as the server
-// chooses it, or null where something else answers.
+// The frames of the page route that answers a path, or null where something
+// else answers.
 export function frameAt(table, pathname) {
+  return routeAt(table, pathname)?.frames ?? null;
+}
+
+// The page route that answers a path, chosen as the server chooses it: its
+// frames, the params, and in a build of files the one for each frame.
+function routeAt(table, pathname) {
   let path;
   try { path = decodeURIComponent(pathname); } catch { return null; }
   if (path === "/__saba" || path.startsWith("/__saba/")) return null;
   if (table.reserved.some((prefix) => covers(prefix, path) || covers(prefix, pathname))) return null;
-  for (const [route, frames] of table.routes) {
-    if (routeParams(route, pathname)) return frames;
+  for (const [route, frames, files] of table.routes) {
+    const params = routeParams(route, pathname);
+    if (params) return { frames, files, params };
   }
   return null;
 }
@@ -221,18 +230,25 @@ function warm(url) {
 // A description is of an address; the fragment is the browser's own.
 const pageHref = (url) => url.origin + address(url);
 
-// The server's description of a page, or null for any other answer: a
-// redirect, a refusal, another build, another layout.
+// The description of a page, from the server or the build's file for it, or
+// null for any other answer: a redirect, a refusal, a host's own HTML, another
+// build, another layout.
 async function describe(href, signal) {
-  const response = await fetch(href, {
-    credentials: "same-origin", cache: "no-store", redirect: "manual", signal,
-    headers: { Accept: "application/json", "Saba-Navigate": "1" },
-  });
+  const options = { credentials: "same-origin", redirect: "manual", signal };
+  const at = routeAt(session.table, new URL(href).pathname);
+  const file = at?.files?.[at.frames.indexOf(session.frame)];
+  if (at?.files && !file) return null;
+  // A file never changes in its generation, so any cached copy is right.
+  const response = await (file
+    ? fetch(file, { ...options, headers: { Accept: "application/json" } })
+    : fetch(href, { ...options, cache: "no-store", headers: { Accept: "application/json", "Saba-Navigate": "1" } }));
   if (!response.ok || !response.headers.get("Content-Type")?.startsWith("application/json")) {
     response.body?.cancel().catch(() => {});
     return null;
   }
   const page = await response.json();
+  // A file is the same for every address of its route.
+  if (file && page) Object.assign(page, { params: at.params, starts: [] });
   const files = `/__saba/build/${session.generation}/`;
   return page?.generation === session.generation && page.frame === session.frame &&
     typeof page.entry === "string" && page.entry.startsWith(files) ? page : null;

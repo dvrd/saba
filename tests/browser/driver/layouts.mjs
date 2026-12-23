@@ -2,7 +2,33 @@
 // makes them. Returns how many facts were checked and the ones that failed.
 const AT_ONCE = 4;
 
-export async function checkLayouts(browser, base, timeout) {
+// Addresses whose captures need decoding, and the captures. The server sends
+// them in one mode and the browser reads them in the other.
+const CAPTURES = [
+  ["/docs/guide/intro", { rest: "guide/intro" }], ["/docs/a%20b/caf%C3%A9", { rest: "a b/caf\u00e9" }],
+  ["/docs/50%25/%22q%22", { rest: '50%/"q"' }], ["/docs/a+b/%3Cc%3E?x=%20#y", { rest: "a+b/<c>" }],
+  ["/all", { rest: "" }], ["/all/x/y%2By", { rest: "x/y+y" }], ["/one/%E2%82%AC%26", { name: "\u20ac&" }],
+];
+
+export function checkParams({ scenario, check, open, sameDocument, text }) {
+  scenario("captures", {}, async (page) => {
+    await open(page, "/");
+    for (const [address, params] of CAPTURES) {
+      await page.evaluate((href) => {
+        document.querySelector("#docs")?.setAttribute("id", "before");
+        const link = Object.assign(document.createElement("a"), { href });
+        document.querySelector("nav").append(link);
+        link.click();
+      }, address);
+      await page.waitForSelector("#docs");
+      check(`the captures of ${address}`, [JSON.parse(await text(page, "#params")), await sameDocument(page)], [params, true]);
+    }
+  });
+}
+
+// What the scenarios of a layout share. run() plays them, and the function it
+// returns gives the result.
+export function createChecks(browser, base, timeout) {
   const failures = [];
   let checks = 0;
   const check = (what, actual, expected = true) => {
@@ -11,7 +37,6 @@ export async function checkLayouts(browser, base, timeout) {
       failures.push(`${what}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
     }
   };
-  const read = async (path) => (await fetch(base + path)).json();
   // Each scenario has its own browser context, so one that fails says so and
   // the rest run, a few at a time.
   const scenarios = [];
@@ -23,7 +48,7 @@ export async function checkLayouts(browser, base, timeout) {
     try {
       await body(page, context);
     } catch (error) {
-      failures.push(`${name}: ${error.message.split("\n")[0]} (${error.stack.match(/layouts\.mjs:\d+/g)?.at(-1)}) at ${page.url()}`);
+      failures.push(`${name}: ${error.message.split("\n")[0]} (${error.stack.match(/\w+\.mjs:\d+/g)?.at(-1)}) at ${page.url()}`);
     } finally {
       await context.close();
     }
@@ -36,8 +61,23 @@ export async function checkLayouts(browser, base, timeout) {
   const sameDocument = (page) => page.evaluate(() => globalThis.moved === true);
   const text = (page, selector) => page.textContent(selector);
   const path = (page) => new URL(page.url()).pathname + new URL(page.url()).hash;
+  const run = async () => {
+    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+      for (let next = scenarios.shift(); next; next = scenarios.shift()) await play(next);
+    }));
+    return () => ({ checks, failures });
+  };
+  return { check, scenario, open, sameDocument, text, path, run };
+}
+
+export async function checkLayouts(browser, base, timeout) {
+  const checks = createChecks(browser, base, timeout);
+  const { check, scenario, open, sameDocument, text, path } = checks;
+  const read = async (path) => (await fetch(base + path)).json();
   const scroll = (page) => page.evaluate(() => Math.round(scrollY));
   const scrolledTo = (page, top) => page.waitForFunction((top) => Math.abs(scrollY - top) <= 1, top);
+
+  checkParams(checks);
 
   scenario("a move", {}, async (page) => {
     const documents = [], reads = [];
@@ -322,8 +362,5 @@ export async function checkLayouts(browser, base, timeout) {
     check("links are documents without script", [path(page), await page.title()], ["/items/7", "Item"]);
   });
 
-  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    for (let next = scenarios.shift(); next; next = scenarios.shift()) await play(next);
-  }));
-  return { checks, failures };
+  return (await checks.run())();
 }

@@ -1530,6 +1530,9 @@ export function layoutPlace() {
   return place ??= {
     path: signal(location.pathname), params: signal(Object.freeze({})), navigating: signal(false),
     open: false, outlet: null,
+    // What onLeave registered, in order, and whether the layout itself is
+    // being built, which registers none.
+    leaving: new Set(), building: false,
   };
 }
 
@@ -2946,6 +2949,18 @@ export function onCleanup(callback) {
     throw new TypeError("Cleanup must be a function.");
   const scope = currentScope();
   (scope.cleanup ||= []).push(callback);
+}
+
+// Asks before a move in place takes the page away. The callback returns true
+// to go on or false to stay, or a promise of either. A document that unloads
+// (a closed tab, a reload, a link to another document) asks only beforeunload.
+export function onLeave(callback) {
+  if (typeof callback !== "function") throw new TypeError("onLeave requires a function.");
+  const { leaving, building } = layoutPlace();
+  if (building) throw new Error("onLeave belongs in a page: its layout stays when the page is left.");
+  const entry = { callback };
+  onCleanup(() => leaving.delete(entry));
+  leaving.add(entry);
 }
 
 export function mount(parent, Component, properties = {}) {

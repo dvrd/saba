@@ -2,7 +2,7 @@
 // which links open in place, and when a move becomes an ordinary navigation.
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { deferred, load, loadFresh, pageEvents, tick, unhandled } from './load.mjs';
+import { deferred, load, loadFresh, pageEvents, reported, tick, unhandled } from './load.mjs';
 
 // What the modules look for as they load.
 pageEvents();
@@ -94,10 +94,32 @@ async function started({ script = () => {}, table: routes = table } = {}) {
   };
   const place = new URL('https://app.test/');
   globalThis.location = Object.assign(place, { assign: (href) => world.assigned.push(href), reload: () => world.assigned.push('reload') });
+  // Entries as a browser keeps them; a step through them is not immediate.
+  const entries = [{ state: null, href: place.href }];
+  let index = 0;
+  const show = () => { place.href = entries[index].href; };
   globalThis.history = {
-    state: null, replaceState(state) { this.state = state; },
-    pushState(state, _, href) { this.state = state; world.pushed.push(href); place.href = href; },
+    get state() { return entries[index].state; },
+    replaceState(state, _, href) {
+      entries[index] = { state, href: href === undefined ? place.href : new URL(href, place.href).href };
+      show();
+    },
+    pushState(state, _, href) {
+      world.pushed.push(href);
+      entries.splice(++index, Infinity, { state, href: href === undefined ? place.href : new URL(href, place.href).href });
+      show();
+    },
+    go(by) {
+      setTimeout(() => {
+        if (!entries[index + by]) return;
+        index += by;
+        show();
+        events.dispatch('popstate', { state: this.state });
+      });
+    },
   };
+  world.at = () => [index, place.pathname + place.search + place.hash];
+  world.entries = () => entries.map((entry) => new URL(entry.href).pathname);
   globalThis.sessionStorage = { getItem: () => null, setItem() {} };
   globalThis.getComputedStyle = () => ({ overflow: 'visible' });
   globalThis.fetch = (url, init) => {
@@ -118,6 +140,19 @@ async function started({ script = () => {}, table: routes = table } = {}) {
   });
   world.openPage = navigation.openPage;
   world.navigating = dom.navigating;
+  world.leaving = dom.layoutPlace().leaving;
+  world.leaving.clear();
+  // Answers a request for /items/N and runs the page's entry.
+  world.land = async () => {
+    world.sent.at(-1).resolve(answer(description({ params: { id: world.sent.at(-1).url.match(/\d+$/)[0] } })));
+    await tick(5);
+    if (world.scripts.length && !world.ran) {
+      world.ran = true;
+      world.openPage(world.entry('/items/:id', 'item'));
+      world.scripts[0].onload();
+      await tick(5);
+    }
+  };
   navigation.openPage(world.entry('/', 'home'));
   world.press = (href) => {
     const event = press(link(href));
@@ -330,4 +365,186 @@ test('a missing file, a redirect or a page of HTML opens the document', async ()
     await tick(5);
     assert.deepEqual([world.assigned, world.pushed, world.shown], [['https://app.test/items/7'], [], []], name);
   }
+});
+
+// --- onLeave: what the page registers is asked before a move takes it away ---
+
+// Three pages deep: /, /items/7, /items/8, with questions on the last shown.
+async function deep() {
+  const world = await started();
+  for (const id of [7, 8]) { world.press(`/items/${id}`); await world.land(); }
+  assert.deepEqual(world.at(), [2, '/items/8']);
+  world.sent.length = 0;
+  world.shown.length = 0;
+  world.ask = (callback) => { const entry = { callback }; world.leaving.add(entry); return entry; };
+  return world;
+}
+
+test('callbacks are asked in order, and the first that refuses ends it', async () => {
+  const world = await deep();
+  const asked = [];
+  for (const [name, reply] of [['a', true], ['b', Promise.resolve(false)], ['c', true]]) world.ask(() => { asked.push(name); return reply; });
+  assert.equal(world.press('/items/7').defaultPrevented, true);
+  await tick(5);
+  assert.deepEqual([asked, world.sent.length, world.at(), world.assigned, world.navigating()], [['a', 'b'], 0, [2, '/items/8'], [], false]);
+  world.leaving.clear();
+  world.ask(() => Promise.resolve(true));
+  world.press('/items/7');
+  await tick(5);
+  assert.equal(world.sent.length, 1, 'an allowed move asks for its page');
+  await world.land();
+  assert.deepEqual(world.at(), [3, '/items/7']);
+});
+
+test('a callback that throws, rejects or gives no answer keeps the page and is reported', async () => {
+  const world = await deep();
+  reported.length = 0;
+  for (const callback of [() => { throw new Error('thrown'); }, () => Promise.reject(new Error('rejected')), () => undefined]) {
+    const entry = world.ask(callback);
+    world.press('/items/7');
+    await tick(5);
+    world.leaving.delete(entry);
+    assert.deepEqual([world.sent.length, world.assigned, world.at()], [0, [], [2, '/items/8']]);
+  }
+  assert.deepEqual(reported.splice(0).map((error) => error.message), ['thrown', 'rejected', 'An onLeave callback answers true or false.']);
+});
+
+test('the limit of a move starts after the answer, and its fallback is not asked again', async (t) => {
+  const world = await deep();
+  const reply = deferred();
+  let asked = 0;
+  world.ask(() => { asked++; return reply.promise; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  world.press('/items/7');
+  t.mock.timers.tick(60_000);
+  assert.deepEqual([world.assigned, world.sent.length], [[], 0]);
+  reply.resolve(true);
+  for (let turn = 0; turn < 10; turn++) await null;
+  assert.equal(world.sent.length, 1);
+  t.mock.timers.tick(9_999);
+  assert.deepEqual(world.assigned, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual([world.assigned, asked], [['https://app.test/items/7'], 1]);
+  t.mock.timers.reset();
+  await tick(5);
+});
+
+test('a refused Back is undone, and Back and Forward then go on as before', async () => {
+  const world = await deep();
+  let reply = false, asked = 0;
+  const entry = world.ask(() => { asked++; return reply; });
+  for (const by of [-1, -2]) {
+    history.go(by);
+    await tick(20);
+    assert.deepEqual([world.at(), world.sent.length, world.shown], [[2, '/items/8'], 0, []], `by ${by}`);
+  }
+  assert.equal(asked, 2, 'the way back asks nothing');
+  assert.deepEqual(world.entries(), ['/', '/items/7', '/items/8']);
+  reply = true;
+  history.go(-1);
+  await tick(20);
+  await world.land();
+  assert.deepEqual([world.at(), world.shown], [[1, '/items/7'], ['item']]);
+  world.leaving.delete(entry);
+  world.ask(() => false);
+  history.go(1);
+  await tick(20);
+  assert.deepEqual(world.at(), [1, '/items/7'], 'a refused Forward');
+  world.leaving.clear();
+  history.go(1);
+  await tick(20);
+  await world.land();
+  assert.deepEqual([world.at(), world.assigned], [[2, '/items/8'], []]);
+});
+
+test('one question at a time: a later press or traversal is dropped', async () => {
+  const world = await deep();
+  let reply = deferred(), asked = 0;
+  world.ask(() => { asked++; return reply.promise; });
+  world.press('/items/7');
+  assert.equal(world.press('/items/9').defaultPrevented, true);
+  history.go(-1);
+  await tick(20);
+  assert.deepEqual([asked, world.at()], [1, [2, '/items/8']], 'the traversal is put back while the question is open');
+  reply.resolve(true);
+  await tick(5);
+  assert.equal(world.sent[0].url, 'https://app.test/items/7', 'the first move goes on');
+  await world.land();
+  assert.deepEqual(world.at(), [3, '/items/7']);
+
+  // The same while the question is about a Back.
+  reply = deferred();
+  history.go(-1);
+  await tick(20);
+  world.press('/items/9');
+  history.go(-2);
+  await tick(20);
+  assert.deepEqual([asked, world.at()], [2, [2, '/items/8']], 'the asked entry stands');
+  reply.resolve(false);
+  await tick(20);
+  assert.deepEqual([world.at(), world.sent.length, world.assigned], [[3, '/items/7'], 1, []]);
+});
+
+test('Back pressed again before a refusal is undone is undone with it', async () => {
+  const world = await deep();
+  let asked = 0;
+  world.ask(() => { asked++; return false; });
+  history.go(-1);
+  history.go(-1);
+  await tick(40);
+  assert.deepEqual([world.at(), asked, world.entries()], [[2, '/items/8'], 1, ['/', '/items/7', '/items/8']]);
+});
+
+test('entries the page makes keep its state and their place', async () => {
+  const world = await deep();
+  let asked = 0;
+  world.ask(() => { asked++; return false; });
+  history.pushState({ mine: 1 }, '', '?tab=2');
+  assert.equal(history.state.mine, 1);
+  history.replaceState({ mine: 2 }, '', '?tab=3');
+  history.pushState(null, '', '#part');
+  history.go(-1);
+  await tick(20);
+  assert.deepEqual([world.at(), history.state.mine, asked], [[3, '/items/8?tab=3'], 2, 0], 'the page answers its own entries');
+  history.go(1);
+  await tick(20);
+  history.go(-3);
+  await tick(20);
+  assert.deepEqual([world.at(), asked], [[4, '/items/8?tab=3#part'], 1]);
+});
+
+test('an entry whose state holds no place costs the ones ahead, never the page', async () => {
+  const world = await deep();
+  world.ask(() => false);
+  // A page of another path left a state Saba cannot write beside.
+  history.go(-1);
+  await tick(20);
+  world.leaving.clear();
+  history.go(-1);
+  await tick(20);
+  await world.land();
+  assert.deepEqual(world.at(), [1, '/items/7']);
+  history.pushState([1, 2], '', '/elsewhere');
+  assert.deepEqual(history.state, [1, 2], 'an array is not rewritten');
+  world.press('/items/8');
+  await world.land();
+  world.ask(() => false);
+  history.go(-1);
+  await tick(20);
+  assert.equal(world.at()[1], '/items/8');
+  assert.deepEqual(world.assigned, []);
+});
+
+test('onLeave belongs to a page and ends with it', async () => {
+  const world = await started();
+  const dom = await load('dom.js');
+  assert.throws(() => dom.onLeave('no'), TypeError);
+  assert.throws(() => dom.onLeave(() => true), /while a component is constructed/);
+  dom.layoutPlace().building = true;
+  try {
+    assert.throws(() => dom.onLeave(() => true), /its layout stays/);
+  } finally {
+    dom.layoutPlace().building = false;
+  }
+  assert.equal(world.leaving.size, 0);
 });

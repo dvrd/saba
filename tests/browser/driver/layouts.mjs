@@ -1,5 +1,7 @@
 // Moves between the pages of a layout (tests/fixtures/ui_layout), as a reader
 // makes them. Returns how many facts were checked and the ones that failed.
+import { checkLeave } from "./leave.mjs";
+
 const AT_ONCE = 4;
 
 // Addresses whose captures need decoding, and the captures. The server sends
@@ -78,6 +80,7 @@ export async function checkLayouts(browser, base, timeout) {
   const scrolledTo = (page, top) => page.waitForFunction((top) => Math.abs(scrollY - top) <= 1, top);
 
   checkParams(checks);
+  checkLeave(checks);
 
   scenario("a move", {}, async (page) => {
     const documents = [], reads = [];

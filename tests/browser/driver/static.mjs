@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { checkParams, createChecks } from "./layouts.mjs";
+import { checkLeave } from "./leave.mjs";
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".css": "text/css", ".mjs": "text/javascript", ".js": "text/javascript",
@@ -131,6 +132,7 @@ export async function checkStatic(browser, root, timeout) {
     });
 
     checkParams(checks);
+    checkLeave(checks);
 
     for (const [what, server] of [["deleted files", without], ["a fallback page", fallback], ["an expired sign-in", signedOut]]) {
       scenario(what, {}, async (page) => {

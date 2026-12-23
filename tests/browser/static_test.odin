@@ -17,6 +17,7 @@ STATIC_DOCUMENTS :: [][2]string {
 	{"/items/7", "/items/:id"},
 	{"/items/8", "/items/:id"},
 	{"/form", "/form"},
+	{"/draft", "/draft"},
 	{"/plain", "/plain"},
 }
 

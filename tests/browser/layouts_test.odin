@@ -58,6 +58,7 @@ layout_fixture_build :: proc() -> pages.Template_Build {
 		layout_fixture_page("/items/[id]", "desk", "item"),
 		layout_fixture_page("/broken", "desk", "broken"),
 		layout_fixture_page("/form", "desk", "form"),
+		layout_fixture_page("/draft", "desk", "draft"),
 		layout_fixture_page("/docs/[...rest]", "desk", "docs"),
 		layout_fixture_page("/all/[[...rest]]", "desk", "docs"),
 		layout_fixture_page("/one/[name]", "desk", "docs"),

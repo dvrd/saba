@@ -32,6 +32,7 @@ export default function Desk(props) {
       <a id="to-private" href="/private">Private</a>
       <a id="to-broken" href="/broken">Broken</a>
       <a id="to-form" href="/form">Form</a>
+      <a id="to-draft" href="/draft">Draft</a>
       <a id="to-other" href="/other">Other</a>
       <a id="to-plain" href="/plain">Plain</a>
       <a id="to-reload" href="/items/9" data-saba-reload>Reload</a>

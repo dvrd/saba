@@ -25,6 +25,8 @@ const AHEAD_FOR_MS = 3_000;
 const RESTORE_FOR_MS = 3_000;
 const SCROLL_STORE = "saba.scroll";
 const SCROLL_ENTRIES = 50;
+// A step back to an entry has been taken by then, or there was none to take.
+const RETURN_TIMEOUT_MS = 3_000;
 
 // The pages whose entries have run, by route and language.
 const entries = new Map();
@@ -32,6 +34,9 @@ const entries = new Map();
 let session = null;
 let pending = null;
 let warmed = null;
+// The open question of onLeave, and the way back to an entry (see putBack).
+let question = null;
+let returning = null;
 
 const entryKey = (route, language) => language + " " + route;
 const address = (url = location) => url.pathname + url.search;
@@ -59,7 +64,9 @@ function startCompiled(entry) {
     place.params.set(params);
     place.outlet = findOutlet(host);
     if (!place.outlet) throw new Error("The layout has no <Page>.");
+    place.building = true;
     layout = entry.attachLayout(host, layoutProps(place));
+    place.building = false;
     page = entry.attachPage(place.outlet, { params, data: embeddedData("script[data-saba-data]") });
   } catch (error) {
     // The static document stays as served. It is no longer waiting for anything.
@@ -81,8 +88,9 @@ function startLegacy(entry) {
     document.title = legacyTitle(entry);
     const place = layoutPlace();
     place.params.set(params);
-    place.open = true;
+    place.open = place.building = true;
     layout = mount(document.getElementById("app"), entry.Layout, layoutProps(place));
+    place.building = false;
     if (!place.outlet) throw new Error("The layout has no <Page>.");
     begin(entry, script, layout, show(entry, { params }));
   } catch (error) {
@@ -111,14 +119,17 @@ function begin(entry, routeHolder, layout, page) {
     // The history entry the reader is at, and the one the page on screen was
     // shown for: they differ while Back or Forward loads a page.
     key: null, shownKey: null,
+    // The same two by place in the history: { position, href }.
+    at: null, shown: null,
     scrolled: null,
     announcer: announcer(),
   };
   // The browser would restore a position before the page it belongs to shows.
   history.scrollRestoration = "manual";
-  const returning = keyOf(history.state);
+  const visited = keyOf(history.state);
+  trackPositions();
   session.key = session.shownKey = currentKey(false);
-  if (returning) restoreScroll(savedScroll(returning));
+  if (visited) restoreScroll(savedScroll(visited));
   document.addEventListener("click", pressed);
   document.addEventListener("pointerover", rested);
   document.addEventListener("pointerdown", rested);
@@ -302,8 +313,9 @@ function openDocument(attempt) {
 // how: "push" for a new history entry, "replace" for the address already
 // shown, "traverse" when Back or Forward has already changed it.
 async function move(href, how) {
-  if (pending?.href === href && pending.how === how) return;
+  if (question || returning || (pending?.href === href && pending.how === how)) return;
   cancel();
+  if (layoutPlace().leaving.size && !await mayLeave()) return;
   const controller = new AbortController();
   const attempt = pending = { href, how, controller, entered: how === "traverse", timer: null };
   attempt.timer = setTimeout(openDocument, MOVE_TIMEOUT_MS, attempt);
@@ -370,6 +382,7 @@ function swap(attempt, page, entry) {
     session.address = address();
     session.path = location.pathname;
     session.key = session.shownKey = currentKey();
+    session.shown = session.at;
     session.routeHolder.dataset.route = page.route;
     countReportsAgain();
     const params = Object.freeze(Object.assign(Object.create(null), page.params));
@@ -404,10 +417,117 @@ function freeze(value) {
   return value ?? undefined;
 }
 
+// --- Leaving -----------------------------------------------------------------
+
+// Asks what the page registered with onLeave, in order, until one refuses. The
+// page before stays as it is, and no limit runs, while an answer is awaited.
+// Anything but an answer keeps the reader here, so a fault loses no draft.
+async function mayLeave() {
+  question = { at: session.at };
+  let leave = true;
+  try {
+    for (const { callback } of layoutPlace().leaving) {
+      leave = await callback();
+      if (typeof leave !== "boolean") throw new TypeError("An onLeave callback answers true or false.");
+      if (!leave) break;
+    }
+  } catch (error) {
+    leave = false;
+    reportError(error);
+  }
+  // Back or Forward has already moved the history: a refusal undoes that. An
+  // allowed move goes on from its own entry, should a dropped one have left it.
+  await putBack(leave ? question.at : session.shown);
+  question = null;
+  return leave;
+}
+
+// Returns the history to an entry it was at. The popstate events of the way
+// back are not the reader's moves: traversed() passes them to stepBack().
+function putBack(to) {
+  if (returning) returning.to = to;
+  else {
+    if (sameEntry(session.at, to)) return;
+    returning = { to, by: 0, timer: null };
+    returning.done = new Promise((resolve) => { returning.resolve = resolve; });
+    stepBack();
+  }
+  return returning?.done;
+}
+
+function stepBack() {
+  const { to, timer } = returning;
+  clearTimeout(timer);
+  if (sameEntry(session.at, to)) return arrived();
+  if (to.position === null || session.at.position === null) return placeAgain();
+  returning.by = to.position - session.at.position;
+  returning.timer = setTimeout(placeAgain, RETURN_TIMEOUT_MS);
+  history.go(returning.by);
+}
+
+// The entry cannot be found: a page wrote over what marks its place. Its
+// address is entered again, which only costs the entries ahead of it.
+function placeAgain() {
+  const { to } = returning;
+  history.pushState({ saba: { key: newKey() } }, "", to.href);
+  if (to === session.shown) session.shown = session.at;
+  if (to === question?.at) question.at = session.at;
+  arrived();
+}
+
+function arrived() {
+  const { resolve, timer } = returning;
+  clearTimeout(timer);
+  returning = null;
+  session.key = currentKey();
+  if (session.at === session.shown) session.shownKey = session.key;
+  resolve();
+}
+
 // --- History -----------------------------------------------------------------
 
 const newKey = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const keyOf = (state) => state?.saba?.key ?? null;
+
+// Every entry holds its place among those of this document, so a refused Back
+// or Forward knows the way back. The page's own pushState and replaceState are
+// followed for it, as routers do: the entry they write keeps the page's state,
+// with the place beside it. A state that is no plain object is left as it is.
+function trackPositions() {
+  session.at = session.shown = { position: positionOf(history.state) ?? 0, href: location.href };
+  for (const [name, step] of [["pushState", 1], ["replaceState", 0]]) {
+    const write = history[name];
+    history[name] = function (state, ...rest) {
+      const { at, shown } = session;
+      const position = at.position === null ? null : at.position + step;
+      write.call(this, plain(state) ? { ...state, saba: { ...state?.saba, position } } : state, ...rest);
+      session.at = { position, href: location.href };
+      // A dialog may push an entry while it asks about a Back: that move's own
+      // entry is still the one below it.
+      if (question?.at === at && (!step || at === shown)) question.at = session.at;
+      if (at === shown) session.shown = session.at;
+      // Entered over the shown page's entry, or below it, which ends it.
+      else if (step && position <= shown.position) shown.position = null;
+    };
+  }
+  if (positionOf(history.state) === null) history.replaceState(history.state, "");
+}
+
+const plain = (state) => state == null || Object.prototype.toString.call(state) === "[object Object]";
+const positionOf = (state) => state?.saba?.position ?? null;
+const sameEntry = (a, b) => a === b || (a.position !== null && a.position === b.position);
+
+// Notes the entry a popstate shows. One without any state is a fragment the
+// browser just opened: a new entry, or the same one for the same address.
+function standAt(state) {
+  const { at: from, shown } = session;
+  const opened = state === null && from.position !== null;
+  const position = opened ? from.position + (location.href === from.href ? 0 : 1) : positionOf(state);
+  const at = session.at = { position, href: location.href };
+  if (sameEntry(at, shown)) session.shown = at;
+  if (question && sameEntry(at, question.at)) question.at = at;
+  return { position, by: position - from.position };
+}
 
 // The key of the history entry the reader is at, given to it on first use. An
 // application's own state on the entry stays. One without a key was made by
@@ -415,25 +535,39 @@ const keyOf = (state) => state?.saba?.key ?? null;
 function currentKey(within = true) {
   const state = history.state;
   const key = keyOf(state) ?? newKey();
-  if (!keyOf(state) && (state === null || typeof state === "object")) {
+  if (!keyOf(state) && plain(state)) {
     history.replaceState({ ...state, saba: { key, within } }, "");
   }
   return key;
 }
 
 function traversed(event) {
+  const { position, by } = standAt(event.state);
+  if (returning) {
+    // Another Back may come first; the step back then lands beside its entry.
+    if (position === null || by === returning.by) stepBack();
+    return;
+  }
   const known = keyOf(event.state);
   const own = known && !event.state.saba.within;
+  // An entry the page made itself, at its own path, is the page's to answer.
+  const within = address() === session.address || (!own && location.pathname === session.path);
+  // The open question stands, where it was asked, and this move is dropped.
+  if (question && !(within && question.at === session.shown)) {
+    putBack(question.at);
+    return;
+  }
   // The browser may already have scrolled to a fragment it just opened, which
   // is an entry with no key yet: the last position seen is the one left.
   if (session.shownKey === session.key) {
     saveScroll(session.key, known ? scrollPositions() : session.scrolled ?? scrollPositions());
   }
   session.key = currentKey();
-  // An entry the page made itself, at its own path, is the page's to answer.
-  if (address() === session.address || (!own && location.pathname === session.path)) {
+  if (within) {
     cancel();
     session.shownKey = session.key;
+    if (question) question.at = session.at;
+    session.shown = session.at;
     if (known) restoreScroll(savedScroll(known));
     return;
   }

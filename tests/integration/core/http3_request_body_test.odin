@@ -264,3 +264,45 @@ http3_upload_past_the_requests_budget_is_answered :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.status, .Service_Unavailable)
 	testing.expect_value(t, sync.atomic_load(&server.calls), 1)
 }
+
+// The 503 is built from the budget the body filled, so the body goes first.
+// The fills end on both sides of the request arena's 16 KiB block: at some of
+// them the answer needs a new one.
+@(test)
+http3_refused_upload_is_answered_when_the_arena_is_full :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 60 * time.Second)
+	@(static) fill: int
+	server: H3_Body_Server
+	port := h3_body_start(
+		t,
+		&server,
+		{
+			resources = {operation_limits = async.Budget_Limits{200 * mem.Kilobyte, 1, 1}},
+			request_body_limit = proc(request: ^Request) -> int {
+				for left := sync.atomic_load(&fill); left > 0; left -= 64 {
+					_, _ = make([]u8, 64, request.allocator)
+				}
+				return mem.Megabyte
+			},
+		},
+	)
+	defer h3_body_stop(&server)
+	if !testing.expect(t, port > 0) {
+		return
+	}
+
+	for size := 15 * mem.Kilobyte; size <= 17 * mem.Kilobyte; size += 64 {
+		sync.atomic_store(&fill, size)
+		over := H3_Body_Upload{size = 400 * mem.Kilobyte}
+		result := h3_body_post(port, &over, true)
+		testing.expectf(
+			t,
+			result.error == .None && result.status == .Service_Unavailable,
+			"%d octets filled: %v %s",
+			size,
+			result.status,
+			h3_test_error(&result),
+		)
+	}
+	testing.expect_value(t, sync.atomic_load(&server.calls), 0)
+}

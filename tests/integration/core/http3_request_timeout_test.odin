@@ -206,8 +206,7 @@ http3_request_timeout_zero_keeps_native_thirty_second_default :: proc(t: ^testin
 
 			for conn in c._task.runtime.http3.live.peers {
 				if peer := http3.live_of(conn); peer != nil {
-					for index in 0 ..< http3.LIVE_STREAMS {
-						slot := http3.live_slot_at(peer, index) or_continue
+					for slot := peer.requests.first; slot != nil; slot = slot.next {
 						if slot.dispatched && !slot.released {
 							remaining := time.diff(time.now(), slot.request.deadline)
 							found = remaining > 29 * time.Second && remaining <= 30 * time.Second

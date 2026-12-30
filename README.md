@@ -170,7 +170,11 @@ dependencies, not sibling working copies. `--shared PATH` (or
   timeout even while PINGs continue (`request_idle_timeout` of 0; a negative
   value turns that off). A response the peer accepts slower than 500 bytes a
   second, after 20 seconds, is cancelled (`response_min_rate`; a negative
-  value turns that off). A burst of resets and refused requests closes the
+  value turns that off). A request body that arrives slower than 500 bytes a
+  second, after 20 seconds, is cancelled too (`body_min_rate`; a negative
+  value turns that off); it may hold `max_request_body` (default 8 MiB) at
+  most, whatever `request_body_limit` allows. `early_request_policy` decides
+  at the headers, before the body. A burst of resets and refused requests closes the
   connection after 200 of them, refilled at 50 a second (`unproductive_frames`;
   a negative value turns that off). One connection may carry 100 request
   streams at once (`max_request_streams`; at most 128).

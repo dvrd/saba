@@ -18,7 +18,9 @@ Http3_Config :: struct {
 	request_phases:          Http3_Phase_Config,
 	idle:                    http3.Idle_Config,
 	handshake_timeout:       time.Duration,
-	// Native H3 pending-handler budget, starting at first request bytes. Zero
+	// Native H3 pending-handler budget, starting at first request bytes and
+	// again whenever body bytes are taken, so it does not bound a whole upload
+	// (body_min_rate does). Zero
 	// selects 30s; unset phase policy closes the connection on expiry. An enabled
 	// phase policy instead expires only this request.
 	// With unset phase policy it also bounds CONNECT closing grace. This is not a header/body
@@ -66,6 +68,12 @@ Http3_Config :: struct {
 	// are exempt.
 	response_min_rate:       int,
 	response_rate_grace:     time.Duration,
+	// Octets a second a peer must send of a request body once body_rate_grace
+	// has passed. Only the time the server waits for octets counts. Zero
+	// selects http3.BODY_MIN_RATE (500) after http3.BODY_RATE_GRACE (20s).
+	// Negative turns the rule off.
+	body_min_rate:           int,
+	body_rate_grace:         time.Duration,
 	// Peer-provoked work that serves no request: a reset before the response
 	// is done, and a request turned away because every stream is taken. Zero
 	// selects http3.UNPRODUCTIVE_FRAMES (200), refilled at
@@ -74,6 +82,8 @@ Http3_Config :: struct {
 	unproductive_refill:     int,
 	// Never answer expect: 100-continue. Zero still sends 100 Continue.
 	no_continue:             bool,
+	// Decides at the request's headers: its body, trailers and cancellation are
+	// not there yet.
 	early_request_policy:    proc(_: rawptr, _: ^Request) -> bool,
 	early_request_data:      rawptr,
 	reset:                   ^async.QUIC_Reset_Secrets,
@@ -94,6 +104,8 @@ Http3_Config :: struct {
 	handler_data:            rawptr,
 	// Legacy response representation limit; zero uses the transport finite cap.
 	max_body:                int,
+	// The most any request body may have, whatever Server.request_body_limit
+	// allows. Zero selects 8 MiB (async.HTTP_DEFAULT_MAX_BODY_SIZE).
 	max_request_body:        int,
 }
 
@@ -126,6 +138,7 @@ http3_limits_valid :: proc(config: Http3_Config) -> bool {
 		config.max_request_streams <= http3.MAX_REQUEST_STREAMS &&
 		config.max_connection_duration >= 0 &&
 		config.response_rate_grace >= 0 &&
+		config.body_rate_grace >= 0 &&
 		config.unproductive_refill >= 0 &&
 		config.unproductive_refill <= http3.MAX_UNPRODUCTIVE_REFILL &&
 		http3.receive_buffer_valid(config.receive_buffer_bytes) \
@@ -221,6 +234,8 @@ Http3_Request :: struct {
 	connection:                         Connection_Task,
 	response:                           Response,
 	ready, failed, initialized, coding: bool,
+	// The request body is being taken, up to connection.body_target.
+	receiving:                          bool,
 	offset:                             int,
 	// The body `coding` replaced, kept so the owner can charge it after the
 	// worker installs the encoded bytes.
@@ -300,6 +315,8 @@ http3_listen :: proc(state: ^Http3) -> (port: int, ok: bool) {
 		max_connection_duration = state.config.max_connection_duration,
 		response_min_rate       = response_min_rate,
 		response_rate_grace     = state.config.response_rate_grace,
+		body_min_rate           = state.config.body_min_rate,
+		body_rate_grace         = state.config.body_rate_grace,
 		unproductive_frames     = unproductive_frames,
 		unproductive_refill     = state.config.unproductive_refill,
 		no_continue             = state.config.no_continue,
@@ -484,9 +501,6 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 		version            = "HTTP/3",
 		protocol           = wire.protocol,
 		early_data         = wire.early,
-		body               = wire.body,
-		content_length     = len(wire.body),
-		has_content_length = true,
 	}
 
 	headers, he := make([]Header, len(wire.headers) + 2, allocator)
@@ -527,12 +541,9 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 		task.request.authority = header_value(&task.request, "Host")
 	}
 
-	trailers, te := make([]Header, len(wire.trailers), allocator)
-
-	if te != nil {
-		state.failed = true
-	} else {
-		for field, i in wire.trailers {trailers[i] = {field.name, field.value}}; task.request.trailers = trailers
+	// The wire layer holds the body to a length its client declared.
+	if length, ok := strconv.parse_int(header_value(&task.request, "content-length"), 10); ok && length >= 0 {
+		task.request.content_length, task.request.has_content_length = length, true
 	}
 
 	if task.request.backing_allocator.procedure == nil {
@@ -548,18 +559,118 @@ http3_create_request :: proc(owner: ^Http3, wire: ^http3.Server_Request) -> ^Htt
 	task.request.request_id = owner.runtime.next_request_id
 	sync.unlock(&owner.runtime.observability_mutex)
 
-	if !begin_request_context(task) {
-		mem.dynamic_arena_destroy(&task.arena)
-		finish_operation_resources(task)
-		async.budget_release_scope(&task.resource_connection)
-		free(state, rt.heap_allocator())
-		return nil
-	}
-
 	sync.atomic_add(&owner.runtime.active_connections, 1)
 	owner.calls += 1
 
 	return state
+}
+
+Http3_Body :: enum {
+	// The whole body is in request.body, and the trailers beside it.
+	Whole,
+	Waiting,
+	// The request is answered without the handler: state.response is set.
+	Answered,
+	Failed,
+}
+
+// Sizes the body from the application's limit before any of it is taken.
+http3_body_begin :: proc(state: ^Http3_Request) -> Http3_Body {
+	task := &state.connection
+	request := &task.request
+	limit := REQUEST_BODY_LIMIT
+
+	if task.runtime.config.request_body_limit != nil {
+		limit = task.runtime.config.request_body_limit(request)
+	}
+
+	if limit < 0 || request.content_length > limit {
+		return http3_body_answer(state, .Content_Too_Large)
+	}
+
+	task.body_target = request.content_length if request.has_content_length else limit
+	state.receiving = true
+
+	return .Whole
+}
+
+// Takes what the stream holds of the body. Storage follows the octets that
+// arrived and is charged to the request, as on HTTP/1.1 and HTTP/2.
+http3_body_take :: proc(state: ^Http3_Request, wire: ^http3.Server_Request) -> Http3_Body {
+	task := &state.connection
+	request := &task.request
+
+	// Only a request a test built has no connection, and so no body.
+	for wire.live != nil {
+		taken, status := http3.request_body_read(wire, request.body[task.body_used:])
+		task.body_used += taken
+
+		switch status {
+		case .Chunk:
+			if task.body_used < len(request.body) {
+				continue
+			}
+		case .Pending:
+			// The first read with room for octets sends the 100 (Continue) a
+			// client may be waiting for.
+			if len(request.body) > 0 || task.body_target == 0 {
+				return .Waiting
+			}
+		case .Done:
+			return http3_body_finish(state, wire)
+		case .Refused:
+			return http3_body_answer(state, wire.refusal)
+		case .Failed:
+			return .Failed
+		}
+
+		if taken > 0 {
+			// The storage is full, which may be all there is: ask before growing.
+			continue
+		}
+
+		switch request_body_grow(task) {
+		case .Grown:
+		case .Full:
+			return http3_body_answer(state, .Content_Too_Large)
+		case .Refused:
+			// As on HTTP/1.1: the request's budget is spent.
+			return http3_body_answer(state, .Service_Unavailable)
+		case .Failed:
+			return .Failed
+		}
+	}
+
+	return http3_body_finish(state, wire)
+}
+
+http3_body_finish :: proc(state: ^Http3_Request, wire: ^http3.Server_Request) -> Http3_Body {
+	request := &state.connection.request
+	state.receiving = false
+	request.body = request.body[:state.connection.body_used]
+	request.content_length, request.has_content_length = len(request.body), true
+	trailers, error := make([]Header, len(wire.trailers), request.allocator)
+
+	if error != nil {
+		return .Failed
+	}
+
+	for field, i in wire.trailers {
+		trailers[i] = {field.name, field.value}
+	}
+	request.trailers = trailers
+
+	return .Whole
+}
+
+http3_body_answer :: proc(state: ^Http3_Request, status: HTTP_Status) -> Http3_Body {
+	state.receiving = false
+	state.response = {
+		status = status,
+	}
+	state.ready = true
+
+	return .Answered
 }
 
 http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server_Response) -> http3.Response_Status {
@@ -582,23 +693,41 @@ http3_poll :: proc(user: rawptr, wire: ^http3.Server_Request, out: ^http3.Server
 		return .Failed
 	}
 
-	if !state.initialized {
+	// The wire layer calls at the headers and again whenever octets arrive. The
+	// handler runs once the whole body is here, as on the other protocols.
+	if !state.initialized && !state.ready && task.request.protocol == "" {
+		body := Http3_Body.Whole
+		if !state.receiving {
+			body = http3_body_begin(state)
+		}
+		if body == .Whole {
+			body = http3_body_take(state, wire)
+		}
+
+		switch body {
+		case .Whole, .Answered:
+		case .Waiting:
+			return .Pending
+		case .Failed:
+			state.failed = true
+			return .Failed
+		}
+	}
+
+	if !state.initialized && !state.ready {
 		state.initialized = true
 		response: Response
-		limit := REQUEST_BODY_LIMIT
-		if owner.runtime.config.request_body_limit != nil {
-			limit = owner.runtime.config.request_body_limit(&task.request)
-		}
 
 		if task.request.protocol != "" && task.request.protocol != "websocket" {
 			response = {
 				status = .Not_Implemented,
 			}
-		} else if len(task.request.body) > limit {
-			response = {
-				status = .Content_Too_Large,
-			}
 		} else {
+			// handler_timeout starts here: the upload does not run it down.
+			if !begin_request_context(task) {
+				state.failed = true
+				return .Failed
+			}
 			response = call_request_handler(task, owner.config.handler, owner.config.handler_data)
 		}
 

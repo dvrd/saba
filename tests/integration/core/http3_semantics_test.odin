@@ -95,8 +95,9 @@ h3_semantics_poll :: proc(owner: ^Http3, request: ^http3.Server_Request) -> (htt
 	return response, status
 }
 
-// A body of exactly the configured limit reaches the handler; one octet more
-// is answered 413 without it. An extended CONNECT for a protocol Saba does not
+// A declared length of exactly the configured limit reaches the handler; one
+// octet more is answered 413 without it. http3_request_body_test.odin sends
+// the bodies themselves. An extended CONNECT for a protocol Saba does not
 // implement is answered 501 without it.
 @(test)
 http3_body_limit_boundary_and_unknown_protocols_are_answered_before_the_handler :: proc(t: ^testing.T) {
@@ -109,7 +110,7 @@ http3_body_limit_boundary_and_unknown_protocols_are_answered_before_the_handler 
 	at_limit := http3.Server_Request {
 		method = "POST",
 		target = "/",
-		body   = transmute([]u8)string("payload"),
+		headers = []http3.Field{{name = "content-length", value = "7"}},
 	}
 	response, status := h3_semantics_poll(&owner, &at_limit)
 	testing.expect_value(t, status, http3.Response_Status.Ready)
@@ -120,7 +121,7 @@ http3_body_limit_boundary_and_unknown_protocols_are_answered_before_the_handler 
 	over := http3.Server_Request {
 		method = "POST",
 		target = "/",
-		body   = transmute([]u8)string("payload!"),
+		headers = []http3.Field{{name = "content-length", value = "8"}},
 	}
 	response, status = h3_semantics_poll(&owner, &over)
 	testing.expect_value(t, status, http3.Response_Status.Ready)
@@ -309,7 +310,6 @@ http3_authority_is_the_only_host_and_trailers_reach_the_handler :: proc(t: ^test
 		authority = "fixture.invalid",
 		headers   = fields,
 		trailers  = trailers,
-		body      = transmute([]u8)string("abc"),
 	}
 	_, status := h3_semantics_poll(&owner, &request)
 	testing.expect_value(t, status, http3.Response_Status.Ready)

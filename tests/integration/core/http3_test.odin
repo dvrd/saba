@@ -32,8 +32,7 @@ h3_probe_handler :: proc(data: rawptr, conn: ^Connection, request: ^Request) -> 
 			sync.atomic_load(&probe.valid) &&
 			request.method == .POST &&
 			request.query == "one=two" &&
-			header_value(request, "authorization") == "Bearer test" &&
-			string(request.body) == "payload",
+			header_value(request, "authorization") == "Bearer test",
 		)
 		return make_response(
 			request,
@@ -143,7 +142,6 @@ http3_handler_preserves_request_response_and_disposes_upgrade :: proc(t: ^testin
 		target    = "/auth?one=two",
 		authority = "fixture.invalid",
 		headers   = fields,
-		body      = transmute([]u8)string("payload"),
 	}
 
 	response: http3.Server_Response

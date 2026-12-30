@@ -2603,20 +2603,20 @@ const tracePrograms = (() => {
     "open.h3": program(
       "Saba server", "Repository source", "src/core/http3.odin",
       "../src/core/http3.odin", [
-        [567, "state := cast(^Http3_Request)wire.user_data"],
-        [568, ""],
-        [569, "if state == nil {"],
-        [570, "  state = http3_create_request(owner, wire)"],
-        [571, "  if state == nil {"],
-        [572, "    return .Failed"],
-        [573, "  }"],
-        [574, "  wire.user_data = state"],
-        [575, "}"],
-        [602, "      response = call_request_handler(task, owner.config.handler, owner.config.handler_data)"]
+        [678, "state := cast(^Http3_Request)wire.user_data"],
+        [679, ""],
+        [680, "if state == nil {"],
+        [681, "  state = http3_create_request(owner, wire)"],
+        [682, "  if state == nil {"],
+        [683, "    return .Failed"],
+        [684, "  }"],
+        [685, "  wire.user_data = state"],
+        [686, "}"],
+        [731, "      response = call_request_handler(task, owner.config.handler, owner.config.handler_data)"]
       ], [
-        [0, 567, "Read the Saba request state attached to this HTTP/3 exchange. On the first poll, the pointer is empty."],
-        [0.34, 570, "Create the server-side request state for this new HTTP/3 exchange."],
-        [0.78, 602, "Call the configured handler for this HTTP/3 request and save the response it returns."]
+        [0, 678, "Read the Saba request state attached to this HTTP/3 exchange. On the first poll, the pointer is empty."],
+        [0.34, 681, "Create the server-side request state for this new HTTP/3 exchange."],
+        [0.78, 731, "Call the configured handler for this HTTP/3 request and save the response it returns."]
       ]
     ),
     "html": program("Saba server", "Repository source", "src/pages/build.odin", "../src/pages/build.odin", [[1279,"serve_document :: proc(request: ^Request, doc: Compiled_Document, development := false) -> Response {"],[1281,"    denial, allowed := authorize(doc.config.data, request)"],[1301,"    if selected := select_language(doc.config.data, request); selected in doc.variants {"],[1308,"    policy = .Private_No_Store if doc.config.authorize != nil else .No_Store"],[1334, "    return with_speculation_rules(request, rules, assets.prepared_representation_response(request, &rep, policy, vary))"]], [[0,1258,"serve_prepared_pages matched /inbox to a compiled document of the active build."],[0.25,1260,"Run the page’s authorize callback first, when it has one. This example has none."],[0.5,1280,"Pick the language variant the application selects; otherwise the first, English."],[0.8,1313,"Send the prepared bytes with no-store. “Inbox” and the reload link work before any script runs."]]),

@@ -18,8 +18,8 @@
     {
       "name": "aws",
       "source": "https://github.com/dvrd/aws.git",
-      "tag": "v0.10.0",
-      "commit": "5b91136f62f630bed169083c172efd9b8d166498",
+      "tag": "v0.10.1",
+      "commit": "4ab41e7a91076e260693f85ab63d3499a308452f",
       "hash": "eae09adcf31ea5512d0ebeaa448bd2599a3d89f16e3d4a236066b9ca42b8f732"
     },
     {

@@ -665,6 +665,9 @@ http3_body_finish :: proc(state: ^Http3_Request, wire: ^http3.Server_Request) ->
 
 http3_body_answer :: proc(state: ^Http3_Request, status: HTTP_Status) -> Http3_Body {
 	state.receiving = false
+	// Nobody reads the refused body, and the answer needs room in the budget it
+	// may have filled.
+	release_request_body(&state.connection)
 	state.response = {
 		status = status,
 	}

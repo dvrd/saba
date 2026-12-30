@@ -50,13 +50,16 @@ if (engine !== "chromium" && !existsSync(type.executablePath())) {
 }
 
 const deadline = Number(seconds) * 1000;
-// Playwright turns Firefox's back/forward cache off; the native history
-// fixture needs the default, so it is restored. Playwright's WebKit build
-// never restores a page from its back/forward cache (see browser_test.odin).
+// Playwright turns Firefox's back/forward cache off, because it loses a page
+// that comes back from it: goBack times out and the page's address stays the
+// one it left. The native history fixture moves by itself and needs the cache,
+// so it is on where the driver only watches. Playwright's WebKit build never
+// restores a page from its back/forward cache (see browser_test.odin).
+const watches = ["dump", "navigate"].includes(mode);
 const browser = await type.launch({
   headless: true,
   executablePath: engine === "chromium" ? chromium : undefined,
-  firefoxUserPrefs: engine === "firefox" ? { "fission.bfcacheInParent": true } : undefined,
+  firefoxUserPrefs: engine === "firefox" && watches ? { "fission.bfcacheInParent": true } : undefined,
 });
 let closing = false;
 async function close(code) {

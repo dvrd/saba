@@ -11,16 +11,16 @@
     {
       "name": "auth",
       "source": "https://github.com/dvrd/auth.git",
-      "tag": "v0.3.0",
-      "commit": "3d4beb0bab1a5ab465651c5e3c61e750e5a3aff9",
+      "tag": "v0.3.1",
+      "commit": "5b4c53fcfe3a5841ab4339196a18ab26478230af",
       "hash": "01427296632ecde1b9d2863a679d856f618645eec178bfc30d8bc74b608b21c1"
     },
     {
       "name": "aws",
       "source": "https://github.com/dvrd/aws.git",
-      "tag": "v0.9.0",
-      "commit": "9ec682f709d95d943c2126097d099b1aa94df72e",
-      "hash": "766c5834fe269e92918c636674082bb9a832a7b31a027a42e8dba7971c9751b8"
+      "tag": "v0.10.0",
+      "commit": "5b91136f62f630bed169083c172efd9b8d166498",
+      "hash": "eae09adcf31ea5512d0ebeaa448bd2599a3d89f16e3d4a236066b9ca42b8f732"
     },
     {
       "name": "kakunou",
